@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 
@@ -34,6 +34,7 @@ const prismaError = (code: string): Prisma.PrismaClientKnownRequestError =>
   });
 
 describe('SkusService', () => {
+  const productFindUnique = jest.fn();
   const skuCreate = jest.fn();
   const skuFindFirst = jest.fn();
   const skuFindUnique = jest.fn();
@@ -44,6 +45,7 @@ describe('SkusService', () => {
   const evaluateStockCycle = jest.fn();
   const enqueueNotifications = jest.fn();
   const transactionClient = {
+    product: { findUnique: productFindUnique },
     productSku: {
       create: skuCreate,
       findUnique: skuFindUnique,
@@ -70,7 +72,11 @@ describe('SkusService', () => {
     jest.clearAllMocks();
     skuCreate.mockResolvedValue(SKU);
     skuFindFirst.mockResolvedValue(null);
-    skuFindUnique.mockResolvedValue({ productId: SKU.productId });
+    productFindUnique.mockResolvedValue({ deletedAt: null });
+    skuFindUnique.mockResolvedValue({
+      productId: SKU.productId,
+      skuCode: SKU.skuCode,
+    });
     skuUpdate.mockResolvedValue(SKU);
     queryRaw.mockResolvedValue([{ id: SKU.productId }]);
     transaction.mockImplementation(
@@ -455,7 +461,7 @@ describe('SkusService', () => {
 
     expect(skuFindUnique).toHaveBeenCalledWith({
       where: { id: SKU.id },
-      select: { productId: true },
+      select: { productId: true, skuCode: true },
     });
     const [lock] = queryRaw.mock.calls[0] as [Prisma.Sql];
     expect(lock.strings.join('')).toContain(
@@ -476,6 +482,57 @@ describe('SkusService', () => {
       enqueueNotifications.mock.invocationCallOrder[0],
     );
     expect(enqueueNotifications).toHaveBeenCalledWith(['notification-id']);
+  });
+
+  it("refuses to change a retired product's SKU code with 409, checked under the lock", async () => {
+    productFindUnique.mockResolvedValue({ deletedAt: NOW });
+
+    await expect(
+      service.update(SKU.id, { skuCode: 'CREW-BLUE-L' }),
+    ).rejects.toThrow(ConflictException);
+    expect(productFindUnique).toHaveBeenCalledWith({
+      where: { id: SKU.productId },
+      select: { deletedAt: true },
+    });
+    expect(queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      productFindUnique.mock.invocationCallOrder[0],
+    );
+    expect(skuUpdate).not.toHaveBeenCalled();
+    expect(evaluateStockCycle).not.toHaveBeenCalled();
+    expect(enqueueNotifications).not.toHaveBeenCalled();
+  });
+
+  it("lets a retired product's SKU change price and stock and repeat its own code", async () => {
+    productFindUnique.mockResolvedValue({ deletedAt: NOW });
+
+    await service.update(SKU.id, {
+      skuCode: SKU.skuCode,
+      price: '21.00',
+      stockQuantity: 2,
+    });
+
+    expect(productFindUnique).not.toHaveBeenCalled();
+    expect(skuUpdate).toHaveBeenCalledWith({
+      where: { id: SKU.id },
+      data: {
+        skuCode: SKU.skuCode,
+        size: undefined,
+        color: undefined,
+        price: '21.00',
+        stockQuantity: 2,
+      },
+    });
+  });
+
+  it("changes an unretired product's SKU code after checking the product", async () => {
+    await service.update(SKU.id, { skuCode: 'CREW-BLUE-L' });
+
+    expect(productFindUnique).toHaveBeenCalledTimes(1);
+    expect(skuUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ skuCode: 'CREW-BLUE-L' }) as object,
+      }),
+    );
   });
 
   it('keeps an unknown SKU as 404 without evaluating a cycle', async () => {
