@@ -326,6 +326,10 @@ Editor.
   operations do not declare: malformed JSON or multipart and a bad
   percent-encoding in a path answer 400, a JSON body over 100 kB answers 413,
   and an unsupported charset answers 415.
+- The low-stock email ignores the product's status. A stock change on an
+  inactive or retired product still warns its likers, who cannot buy it, and
+  they cannot unlike it to opt out: `PATCH /v1/products/{productId}/like`
+  answers 404 to a client for a product that is not active.
 
 ## Agent foundation
 
