@@ -86,15 +86,19 @@ export class SkusService {
   }
 
   async create(input: CreateSkuRequest): Promise<SkuResponse> {
-    const product = await this.prisma.product.findUnique({
-      where: { id: input.productId },
-      select: { id: true },
-    });
+    const sku = await this.prisma.$transaction(async (transaction) => {
+      // A new SKU adds to the product's total stock, so it takes the same
+      // product lock as every other stock change and can start a new cycle.
+      const locked = await transaction.$queryRaw<{ id: string }[]>(
+        Prisma.sql`SELECT id FROM products WHERE id = ${input.productId}::uuid FOR UPDATE`,
+      );
+      if (locked.length === 0) throw new NotFoundException();
 
-    if (!product) throw new NotFoundException();
-
-    return this.skuResponse(
-      await this.prisma.productSku.create({
+      const totalBefore = await this.stockCycle.totalStock(
+        transaction,
+        input.productId,
+      );
+      const created = await transaction.productSku.create({
         data: {
           productId: input.productId,
           skuCode: input.skuCode,
@@ -103,8 +107,24 @@ export class SkusService {
           price: input.price,
           stockQuantity: input.stockQuantity,
         },
-      }),
-    );
+      });
+      const totalAfter = await this.stockCycle.totalStock(
+        transaction,
+        input.productId,
+      );
+      // Stock only rises here, so the evaluation can raise the cycle but never
+      // queues an email.
+      await this.stockCycle.evaluate(
+        transaction,
+        input.productId,
+        totalBefore,
+        totalAfter,
+      );
+
+      return created;
+    });
+
+    return this.skuResponse(sku);
   }
 
   async get(
