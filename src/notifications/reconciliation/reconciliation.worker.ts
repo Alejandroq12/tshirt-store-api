@@ -14,7 +14,7 @@ import {
 } from '../stock-notification.queue';
 import { StockNotificationProducer } from '../delivery/stock-notification.producer';
 
-const BATCH_SIZE = 100;
+export const SCAN_PAGE_SIZE = 100;
 
 interface PendingRow {
   id: string;
@@ -48,44 +48,70 @@ export class ReconciliationWorker extends WorkerHost {
   }
 
   private async scanPending(): Promise<void> {
-    const [events, notifications] = await this.prisma.$transaction(
-      async (transaction) => {
-        const pendingEvents = await transaction.$queryRaw<PendingRow[]>(
+    const pendingStripeEvents = await this.claimAll(
+      (after) =>
+        this.prisma.$queryRaw<PendingRow[]>(
           Prisma.sql`
             SELECT id
             FROM stripe_webhook_events
             WHERE processed_at IS NULL
+            ${
+              after === null
+                ? Prisma.empty
+                : Prisma.sql`AND (created_at, id) > (
+                    SELECT created_at, id
+                    FROM stripe_webhook_events
+                    WHERE id = ${after}::uuid
+                  )`
+            }
             ORDER BY created_at, id
-            LIMIT ${BATCH_SIZE}
+            LIMIT ${SCAN_PAGE_SIZE}
             FOR UPDATE SKIP LOCKED
           `,
-        );
-        const pendingNotifications = await transaction.$queryRaw<PendingRow[]>(
+        ),
+      (ids) => this.reconciliation.enqueueStripeEvents(ids),
+    );
+    const pendingStockNotifications = await this.claimAll(
+      (after) =>
+        this.prisma.$queryRaw<PendingRow[]>(
           Prisma.sql`
             SELECT id
             FROM stock_notifications
             WHERE sent_at IS NULL
+            ${after === null ? Prisma.empty : Prisma.sql`AND id > ${after}::uuid`}
             ORDER BY id
-            LIMIT ${BATCH_SIZE}
+            LIMIT ${SCAN_PAGE_SIZE}
             FOR UPDATE SKIP LOCKED
           `,
-        );
-
-        return [pendingEvents, pendingNotifications] as const;
-      },
+        ),
+      (ids) => this.notifications.enqueue(ids),
     );
-
-    await Promise.all([
-      this.reconciliation.enqueueStripeEvents(events.map(({ id }) => id)),
-      this.notifications.enqueue(notifications.map(({ id }) => id)),
-    ]);
 
     this.logger.log(
-      {
-        pendingStripeEvents: events.length,
-        pendingStockNotifications: notifications.length,
-      },
+      { pendingStripeEvents, pendingStockNotifications },
       'reconciliation scan completed',
     );
+  }
+
+  /**
+   * Pages through every pending row by keyset. Rows that keep failing stay
+   * pending, so a scan limited to the first page would fill it with them and
+   * never reach newer rows. A short page means no unlocked row is left.
+   */
+  private async claimAll(
+    claimPage: (after: string | null) => Promise<PendingRow[]>,
+    enqueue: (ids: string[]) => Promise<void>,
+  ): Promise<number> {
+    let after: string | null = null;
+    let claimed = 0;
+
+    for (;;) {
+      const page = await claimPage(after);
+      await enqueue(page.map(({ id }) => id));
+      claimed += page.length;
+
+      if (page.length < SCAN_PAGE_SIZE) return claimed;
+      after = page[page.length - 1].id;
+    }
   }
 }

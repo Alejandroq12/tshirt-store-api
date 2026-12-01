@@ -287,6 +287,9 @@ Editor.
 - Permanent webhook errors have no dead-letter state. Only a succeeded Payment
   Intent that matches no local order — in practice the one Stripe emits
   alongside a Checkout Session — is marked processed, with the reason recorded.
+  Any other event that cannot succeed stays pending and is retried on every
+  reconciliation scan. The scan pages through all pending rows, so such events
+  do not hold back newer ones.
 - A Stripe Payment Link whose local insert fails is deactivated before the
   error is returned. If the deactivation also fails, it is logged and the link
   stays active at Stripe with no local row.
