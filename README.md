@@ -237,8 +237,12 @@ npm run db:studio          # inspect local data
 
 Do not edit an applied migration. Add a new one and keep `schema.prisma`, SQL,
 DBML, and lifecycle docs aligned. Prisma manages a connection pool per process.
-This repo does not set a fixed pool size. The seed is safe to rerun and its
-manager password is loaded only by the seed process.
+This repo does not set a fixed pool size. The seed's manager password is
+loaded only by the seed process. Rerunning the seed creates no duplicate rows,
+but it resets what it owns: the manager's password, category names, and each
+seeded SKU's price and stock, without the product lock or a low-stock check.
+Products are matched by name, so a seeded product renamed since is created
+again with no SKUs. Do not rerun it against a database with sales.
 
 ## Tests
 
@@ -325,6 +329,31 @@ Editor.
   operations do not declare: malformed JSON or multipart and a bad
   percent-encoding in a path answer 400, a JSON body over 100 kB answers 413,
   and an unsupported charset answers 415.
+- The low-stock email ignores the product's status. A stock change on an
+  inactive or retired product still warns its likers, who cannot buy it, and
+  they cannot unlike it to opt out: `PATCH /v1/products/{productId}/like`
+  answers 404 to a client for a product that is not active.
+- The webhook handles only the contract's two event types,
+  `checkout.session.completed` and `payment_intent.succeeded`. A correctly
+  signed event of any other type answers 400, which Stripe retries, so the
+  Stripe endpoint must subscribe to those two only. Payment Links are created
+  without `payment_method_types`: if the Stripe account enables a delayed
+  method, the session arrives with `payment_status: unpaid` and stays a pending
+  event, and the later `checkout.session.async_payment_succeeded` answers 400,
+  so that payment never becomes an order.
+- `POST /v1/payment-intents` returns the client secret once. If that response
+  is lost, a retry answers 409 because the order already has an intent, as
+  "Only one Payment Intent may exist per order" requires; the client cancels
+  the order and orders again.
+- A cart's `updatedAt` is the cart row's own timestamp. Adding, changing, or
+  removing an item writes only `cart_items`, so it does not move; the contract
+  does not say what the field tracks.
+- The secret scrubber runs in the exception filter and the startup handler
+  only. The four calls that catch and log a provider failure — Stripe's intent
+  cancel and link deactivation, the S3 delete of a failed upload, and the SMTP
+  send — log the library's message or stack as free text, which pino's path
+  redaction does not reach. A provider message that echoed a credential would
+  be logged as is.
 
 ## Agent foundation
 
