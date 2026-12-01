@@ -338,6 +338,10 @@ Editor.
   method, the session arrives with `payment_status: unpaid` and stays a pending
   event, and the later `checkout.session.async_payment_succeeded` answers 400,
   so that payment never becomes an order.
+- `POST /v1/payment-intents` returns the client secret once. If that response
+  is lost, a retry answers 409 because the order already has an intent, as
+  "Only one Payment Intent may exist per order" requires; the client cancels
+  the order and orders again.
 
 ## Agent foundation
 
