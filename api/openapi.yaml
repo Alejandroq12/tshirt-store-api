@@ -705,7 +705,7 @@ paths:
         '404':
           $ref: '#/components/responses/SkuNotFound'
         '409':
-          description: '`skuCode` is already used, or the size/color combination already exists'
+          description: '`skuCode` is already used, the size/color combination already exists, or the request changes the `skuCode` of a retired product''s SKU, which keeps its code'
           content:
             application/problem+json:
               schema:

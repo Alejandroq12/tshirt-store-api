@@ -445,4 +445,32 @@ describe('SKUs (e2e)', () => {
       prisma.productSku.findUnique({ where: { id: first.id } }),
     ).resolves.not.toBeNull();
   });
+
+  it("keeps a retired product's SKU code so it is never reused", async () => {
+    const category = await createCategory();
+    const retired = await createProduct(category.id, 'retired');
+    const other = await createProduct(category.id);
+    const sku = await createSku(retired.id, { skuCode: 'RETIRED-CODE' });
+    const manager = await login('MANAGER');
+    const patchSku = (body: object) =>
+      request(app.getHttpServer())
+        .patch(`/v1/skus/${sku.id}`)
+        .set('Authorization', `Bearer ${manager.accessToken}`)
+        .send(body);
+
+    const refused = await patchSku({ skuCode: 'FREED-CODE' })
+      .expect(409)
+      .expect('Content-Type', /application\/problem\+json/);
+    expect(refused.body).toMatchObject({ status: 409 });
+    await expect(
+      prisma.productSku.findUniqueOrThrow({ where: { id: sku.id } }),
+    ).resolves.toMatchObject({ skuCode: 'RETIRED-CODE' });
+
+    await patchSku({ skuCode: 'RETIRED-CODE', price: '24.00' }).expect(200);
+    await request(app.getHttpServer())
+      .post('/v1/skus')
+      .set('Authorization', `Bearer ${manager.accessToken}`)
+      .send({ ...createInput(other.id), skuCode: 'RETIRED-CODE' })
+      .expect(409);
+  });
 });
