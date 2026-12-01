@@ -342,6 +342,9 @@ Editor.
   is lost, a retry answers 409 because the order already has an intent, as
   "Only one Payment Intent may exist per order" requires; the client cancels
   the order and orders again.
+- A cart's `updatedAt` is the cart row's own timestamp. Adding, changing, or
+  removing an item writes only `cart_items`, so it does not move; the contract
+  does not say what the field tracks.
 
 ## Agent foundation
 
