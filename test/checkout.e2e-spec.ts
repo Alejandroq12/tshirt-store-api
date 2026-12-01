@@ -13,6 +13,7 @@ import {
   SCAN_PENDING_JOB,
   STOCK_NOTIFICATION_QUEUE,
 } from '../src/notifications/stock-notification.queue';
+import { SCAN_PAGE_SIZE } from '../src/notifications/reconciliation/reconciliation.worker';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { createTestApp } from './support/create-test-app';
 import { truncateAll } from './support/database';
@@ -234,6 +235,86 @@ describe('Checkout and Stripe payments (e2e)', () => {
     await expect(
       prisma.productSku.findUniqueOrThrow({ where: { id: sku.id } }),
     ).resolves.toMatchObject({ stockQuantity: 8 });
+  });
+
+  it('reaches a pending event queued behind a full page of events that keep failing', async () => {
+    const client = await createClient(prisma);
+    const token = await login(client);
+    const { sku } = await createProductWithSku(prisma, {
+      isActive: true,
+      stockQuantity: 10,
+    });
+    await request(app.getHttpServer())
+      .post('/v1/me/cart/items')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ skuId: sku.id, quantity: 2 })
+      .expect(201);
+    const orderResponse = await request(app.getHttpServer())
+      .post('/v1/orders')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(201);
+    const orderId = (orderResponse.body as CreatedOrderBody).id;
+    await request(app.getHttpServer())
+      .post('/v1/payment-intents')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ orderId })
+      .expect(201);
+
+    // An unpaid Checkout Session never processes, so these stay pending and
+    // fill the first scan page ahead of the newer payment.
+    const stuckSince = Date.now() - 60_000;
+    await prisma.stripeWebhookEvent.createMany({
+      data: Array.from({ length: SCAN_PAGE_SIZE }, (_, index) => {
+        const stripeEventId = `evt_stuck_${index}`;
+        return {
+          stripeEventId,
+          eventType: 'checkout.session.completed',
+          payload: {
+            id: stripeEventId,
+            type: 'checkout.session.completed',
+            data: {
+              object: {
+                id: `cs_stuck_${index}`,
+                payment_status: 'unpaid',
+                payment_link: null,
+                amount_total: null,
+                currency: 'usd',
+              },
+            },
+          },
+          createdAt: new Date(stuckSince + index),
+        };
+      }),
+    });
+    const event = paymentIntentEvent(orderId, 'pi_checkout', 3998);
+    await prisma.stripeWebhookEvent.create({
+      data: {
+        stripeEventId: event.id,
+        eventType: event.type,
+        payload: event,
+      },
+    });
+
+    const queue = app.get<Queue<Record<string, never>>>(
+      getQueueToken(RECONCILIATION_QUEUE),
+    );
+    await queue.add(
+      SCAN_PENDING_JOB,
+      {},
+      {
+        jobId: `scan-${randomUUID()}`,
+        removeOnComplete: true,
+        removeOnFail: true,
+      },
+    );
+
+    await waitForProcessedEvent(event.id);
+    await expect(
+      prisma.order.findUniqueOrThrow({ where: { id: orderId } }),
+    ).resolves.toMatchObject({ status: OrderStatus.PAID });
+    await expect(
+      prisma.stripeWebhookEvent.count({ where: { processedAt: null } }),
+    ).resolves.toBe(SCAN_PAGE_SIZE);
   });
 
   it('runs cart to order to Payment Intent to one idempotent stock decrement', async () => {
