@@ -34,7 +34,6 @@ const prismaError = (code: string): Prisma.PrismaClientKnownRequestError =>
   });
 
 describe('SkusService', () => {
-  const productFindUnique = jest.fn();
   const skuCreate = jest.fn();
   const skuFindFirst = jest.fn();
   const skuFindUnique = jest.fn();
@@ -45,15 +44,15 @@ describe('SkusService', () => {
   const evaluateStockCycle = jest.fn();
   const enqueueNotifications = jest.fn();
   const transactionClient = {
-    productSku: { findUnique: skuFindUnique, update: skuUpdate },
+    productSku: {
+      create: skuCreate,
+      findUnique: skuFindUnique,
+      update: skuUpdate,
+    },
     $queryRaw: queryRaw,
   };
   const prisma = {
-    product: { findUnique: productFindUnique },
-    productSku: {
-      create: skuCreate,
-      findFirst: skuFindFirst,
-    },
+    productSku: { findFirst: skuFindFirst },
     $transaction: transaction,
   } as unknown as PrismaService;
   const stockCycle = {
@@ -69,12 +68,11 @@ describe('SkusService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    productFindUnique.mockResolvedValue({ id: SKU.productId });
     skuCreate.mockResolvedValue(SKU);
     skuFindFirst.mockResolvedValue(null);
     skuFindUnique.mockResolvedValue({ productId: SKU.productId });
     skuUpdate.mockResolvedValue(SKU);
-    queryRaw.mockResolvedValue([]);
+    queryRaw.mockResolvedValue([{ id: SKU.productId }]);
     transaction.mockImplementation(
       (work: (client: Prisma.TransactionClient) => Promise<unknown>) =>
         work(transactionClient as unknown as Prisma.TransactionClient),
@@ -112,7 +110,7 @@ describe('SkusService', () => {
   });
 
   it('rejects creation when the product does not exist', async () => {
-    productFindUnique.mockResolvedValue(null);
+    queryRaw.mockResolvedValue([]);
 
     await expect(
       service.create({
@@ -125,6 +123,43 @@ describe('SkusService', () => {
       }),
     ).rejects.toThrow(NotFoundException);
     expect(skuCreate).not.toHaveBeenCalled();
+    expect(evaluateStockCycle).not.toHaveBeenCalled();
+  });
+
+  it('locks the product and evaluates the stock a new SKU adds in one transaction', async () => {
+    totalStock.mockResolvedValueOnce(2).mockResolvedValueOnce(22);
+
+    await service.create({
+      productId: SKU.productId,
+      skuCode: 'CREW-RED-M',
+      size: 'M',
+      color: 'Red',
+      price: '19.90',
+      stockQuantity: 20,
+    });
+
+    const [lock] = queryRaw.mock.calls[0] as [Prisma.Sql];
+    expect(lock.strings.join('')).toContain(
+      'SELECT id FROM products WHERE id = ',
+    );
+    expect(lock.strings.join('')).toContain('FOR UPDATE');
+    expect(lock.values).toEqual([SKU.productId]);
+    expect(queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      totalStock.mock.invocationCallOrder[0],
+    );
+    expect(totalStock.mock.invocationCallOrder[0]).toBeLessThan(
+      skuCreate.mock.invocationCallOrder[0],
+    );
+    expect(skuCreate.mock.invocationCallOrder[0]).toBeLessThan(
+      totalStock.mock.invocationCallOrder[1],
+    );
+    expect(evaluateStockCycle).toHaveBeenCalledWith(
+      transactionClient,
+      SKU.productId,
+      2,
+      22,
+    );
+    expect(enqueueNotifications).not.toHaveBeenCalled();
   });
 
   it('propagates a duplicate skuCode or size/color on create for the global 409 mapping', async () => {
@@ -142,6 +177,7 @@ describe('SkusService', () => {
       }),
     ).rejects.toBe(duplicate);
     expect(skuCreate).toHaveBeenCalledTimes(1);
+    expect(evaluateStockCycle).not.toHaveBeenCalled();
   });
 
   it('resolves product fallback images for an anonymous caller', async () => {
