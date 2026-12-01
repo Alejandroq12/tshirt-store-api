@@ -330,6 +330,14 @@ Editor.
   inactive or retired product still warns its likers, who cannot buy it, and
   they cannot unlike it to opt out: `PATCH /v1/products/{productId}/like`
   answers 404 to a client for a product that is not active.
+- The webhook handles only the contract's two event types,
+  `checkout.session.completed` and `payment_intent.succeeded`. A correctly
+  signed event of any other type answers 400, which Stripe retries, so the
+  Stripe endpoint must subscribe to those two only. Payment Links are created
+  without `payment_method_types`: if the Stripe account enables a delayed
+  method, the session arrives with `payment_status: unpaid` and stays a pending
+  event, and the later `checkout.session.async_payment_succeeded` answers 400,
+  so that payment never becomes an order.
 
 ## Agent foundation
 
