@@ -443,6 +443,73 @@ describe('Checkout and Stripe payments (e2e)', () => {
     ).toEqual([buyer.email, interested.email, interested.email].sort());
   });
 
+  it('starts a new low-stock cycle when a new SKU restocks the product', async () => {
+    const manager = await createManager(prisma);
+    const interested = await createClient(prisma, {
+      email: 'interested@example.com',
+    });
+    const managerToken = await login(manager);
+    const interestedToken = await login(interested);
+    const { product, sku } = await createProductWithSku(prisma, {
+      isActive: true,
+      stockQuantity: 5,
+    });
+    await prisma.productImage.create({
+      data: {
+        productId: product.id,
+        url: 'https://cdn.example.com/classic-crew.webp',
+        s3Key: `products/${product.id}/classic-crew.webp`,
+        isFallback: true,
+        isProductPrimary: true,
+      },
+    });
+    await request(app.getHttpServer())
+      .patch(`/v1/products/${product.id}/like`)
+      .set('Authorization', `Bearer ${interestedToken}`)
+      .send({ liked: true })
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .patch(`/v1/skus/${sku.id}`)
+      .set('Authorization', `Bearer ${managerToken}`)
+      .send({ stockQuantity: 2 })
+      .expect(200);
+    await waitForSentNotifications(1);
+
+    const created = await request(app.getHttpServer())
+      .post('/v1/skus')
+      .set('Authorization', `Bearer ${managerToken}`)
+      .send({
+        productId: product.id,
+        skuCode: `RESTOCK-${randomUUID()}`,
+        size: 'L',
+        color: 'red',
+        price: '19.99',
+        stockQuantity: 20,
+      })
+      .expect(201);
+    await expect(
+      prisma.product.findUniqueOrThrow({ where: { id: product.id } }),
+    ).resolves.toMatchObject({ lowStockCycle: 1 });
+
+    await request(app.getHttpServer())
+      .patch(`/v1/skus/${(created.body as { id: string }).id}`)
+      .set('Authorization', `Bearer ${managerToken}`)
+      .send({ stockQuantity: 1 })
+      .expect(200);
+
+    const cycles = await waitForSentNotifications(2);
+    expect(
+      cycles.map(({ clientId, lowStockCycle }) => ({
+        clientId,
+        lowStockCycle,
+      })),
+    ).toEqual([
+      { clientId: interested.id, lowStockCycle: 0 },
+      { clientId: interested.id, lowStockCycle: 1 },
+    ]);
+  });
+
   it('creates a paid Payment Link order only from the webhook and leaves the cart unchanged', async () => {
     const manager = await createManager(prisma);
     const client = await createClient(prisma, { email: 'buyer@example.com' });
