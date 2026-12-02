@@ -271,10 +271,14 @@ export class AuthService {
     const now = new Date();
 
     await this.prisma.$transaction(async (transaction) => {
-      await transaction.user.update({
-        where: { id: user.id },
+      // Only the hash just verified may be replaced. A reset that committed in
+      // between already revoked this caller's session, so it must not be
+      // overwritten.
+      const changed = await transaction.user.updateMany({
+        where: { id: user.id, passwordHash: stored.passwordHash },
         data: { passwordHash },
       });
+      if (changed.count !== 1) throw new UnauthorizedException();
 
       await transaction.session.updateMany({
         where: { userId: user.id, revokedAt: null },

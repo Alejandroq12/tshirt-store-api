@@ -547,8 +547,8 @@ describe('AuthService', () => {
       },
     );
 
-    expect(userUpdate).toHaveBeenCalledWith({
-      where: { id: USER.id },
+    expect(userUpdateMany).toHaveBeenCalledWith({
+      where: { id: USER.id, passwordHash: USER.passwordHash },
       data: { passwordHash: 'new-hash' },
     });
     expect(sessionUpdateMany).toHaveBeenCalledWith({
@@ -558,6 +558,30 @@ describe('AuthService', () => {
     expect(send).toHaveBeenCalledWith(
       expect.objectContaining({ to: USER.email }),
     );
+  });
+
+  it('refuses to overwrite a password reset that committed during the change', async () => {
+    userFindUnique.mockResolvedValue({
+      email: USER.email,
+      passwordHash: USER.passwordHash,
+    });
+    userUpdateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      serviceWith().changePassword(
+        {
+          id: USER.id,
+          role: UserRole.CLIENT,
+          sessionId: '22222222-2222-4222-8222-222222222222',
+        },
+        {
+          currentPassword: 'example-password',
+          newPassword: 'replacement-password',
+        },
+      ),
+    ).rejects.toThrow(UnauthorizedException);
+    expect(sessionUpdateMany).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('rejects an incorrect current password without changing anything', async () => {
@@ -580,7 +604,7 @@ describe('AuthService', () => {
         },
       ),
     ).rejects.toThrow(BadRequestException);
-    expect(userUpdate).not.toHaveBeenCalled();
+    expect(userUpdateMany).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -673,8 +697,8 @@ describe('AuthService', () => {
           },
         ),
       ).resolves.toBeUndefined();
-      expect(userUpdate).toHaveBeenCalledWith({
-        where: { id: USER.id },
+      expect(userUpdateMany).toHaveBeenCalledWith({
+        where: { id: USER.id, passwordHash: USER.passwordHash },
         data: { passwordHash: 'new-hash' },
       });
       expect(sessionUpdateMany).toHaveBeenCalledWith({
