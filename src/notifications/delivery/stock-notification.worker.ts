@@ -1,8 +1,9 @@
-import { Injectable } from '@nestjs/common';
-import { Processor, WorkerHost } from '@nestjs/bullmq';
+import { Injectable, Logger } from '@nestjs/common';
+import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import type { Job } from 'bullmq';
 
 import { MailService } from '../../mail/mail.service';
+import { jobFailureLog } from '../job-failure';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   SEND_STOCK_NOTIFICATION_JOB,
@@ -26,6 +27,8 @@ const escapeHtml = (value: string): string =>
 @Injectable()
 @Processor(STOCK_NOTIFICATION_QUEUE, { concurrency: 5 })
 export class StockNotificationWorker extends WorkerHost {
+  private readonly logger = new Logger(StockNotificationWorker.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly mail: MailService,
@@ -86,5 +89,23 @@ export class StockNotificationWorker extends WorkerHost {
       where: { id: notification.id, sentAt: null },
       data: { sentAt: new Date(), stockAtSend },
     });
+  }
+
+  @OnWorkerEvent('failed')
+  onFailed(job: Job<StockNotificationJob> | undefined, error: Error): void {
+    this.logger.warn(
+      jobFailureLog(job, error),
+      'stock notification job failed',
+    );
+  }
+
+  // With a listener, BullMQ stops writing connection errors to console.error,
+  // outside the redacting logger.
+  @OnWorkerEvent('error')
+  onError(error: Error): void {
+    this.logger.error(
+      jobFailureLog(undefined, error),
+      'stock notification worker error',
+    );
   }
 }

@@ -10,12 +10,31 @@ export const PROCESS_STRIPE_EVENT_JOB = 'process-stripe-event';
 export const RECONCILIATION_SCHEDULER_ID = 'pending-reconciliation';
 export const RECONCILIATION_INTERVAL_MS = 30_000;
 
+// Every scheduled scan run has its own job id, so keeping failed jobs forever
+// grew Redis without bound through each database outage, and a full Heroku
+// Redis mini (25 MB, noeviction) stops every queue. A failed job removed here
+// is added again by the next scan under the same id.
+export const FAILED_JOB_RETENTION = {
+  age: 7 * 24 * 60 * 60,
+  count: 1_000,
+} as const;
+
 export const RETRYABLE_JOB_OPTIONS = {
   attempts: 5,
   backoff: { type: 'exponential', delay: 2_000 },
   removeOnComplete: true,
-  removeOnFail: false,
+  removeOnFail: FAILED_JOB_RETENTION,
 } satisfies JobsOptions;
+
+// The scan restarts a job that used up its attempts, but no sooner than this
+// after it failed. Restarting on every 30 s scan re-ran five attempts each
+// time: about 14,400 SMTP attempts a day for one message a server refuses.
+export const FAILED_JOB_RETRY_AFTER_MS = 5 * 60_000;
+
+export const isDueForRetry = (
+  job: { finishedOn?: number },
+  now = Date.now(),
+): boolean => now - (job.finishedOn ?? 0) >= FAILED_JOB_RETRY_AFTER_MS;
 
 export interface StockNotificationJob {
   notificationId: string;

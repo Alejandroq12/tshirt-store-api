@@ -4,6 +4,7 @@ import type { Job, Queue } from 'bullmq';
 
 import { withEnqueueTimeout } from '../enqueue-timeout';
 import {
+  isDueForRetry,
   RETRYABLE_JOB_OPTIONS,
   SEND_STOCK_NOTIFICATION_JOB,
   STOCK_NOTIFICATION_QUEUE,
@@ -41,7 +42,9 @@ export class StockNotificationProducer {
   private async enqueueOne(notificationId: string): Promise<void> {
     const existing = await this.queue.getJob(notificationId);
     if (existing) {
-      if (await existing.isFailed()) await this.retry(existing);
+      if ((await existing.isFailed()) && isDueForRetry(existing)) {
+        await this.retry(existing);
+      }
       return;
     }
 

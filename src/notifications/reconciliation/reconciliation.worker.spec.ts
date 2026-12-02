@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { Job } from 'bullmq';
 
@@ -124,6 +125,27 @@ describe('ReconciliationWorker', () => {
     ]);
   });
 
+  it('logs a scan that found pending rows and stays quiet for an idle one', async () => {
+    const log = jest
+      .spyOn(Logger.prototype, 'log')
+      .mockImplementation(() => undefined);
+    queryRaw
+      .mockResolvedValueOnce([{ id: EVENT_ID }])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([]);
+
+    await scan();
+    await scan();
+
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith(
+      { pendingStripeEvents: 1, pendingStockNotifications: 0 },
+      'reconciliation scan completed',
+    );
+    log.mockRestore();
+  });
+
   it('reprocesses one durable Stripe event through the idempotent handler', async () => {
     await worker.process({
       name: PROCESS_STRIPE_EVENT_JOB,
@@ -153,5 +175,31 @@ describe('ReconciliationWorker', () => {
         data: {},
       } as Job<StripeReconciliationJob>),
     ).rejects.toThrow('Unsupported reconciliation job: unknown');
+  });
+
+  it('logs a failed job through the logger', () => {
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+
+    worker.onFailed(
+      {
+        id: `stripe-${EVENT_ID}`,
+        name: PROCESS_STRIPE_EVENT_JOB,
+        attemptsMade: 2,
+      } as Job<StripeReconciliationJob>,
+      new Error('Checkout Session is missing payment data'),
+    );
+
+    expect(warn).toHaveBeenCalledWith(
+      {
+        jobId: `stripe-${EVENT_ID}`,
+        job: PROCESS_STRIPE_EVENT_JOB,
+        attemptsMade: 2,
+        error: 'Error',
+      },
+      'reconciliation job failed',
+    );
+    warn.mockRestore();
   });
 });

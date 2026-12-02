@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import type { Job } from 'bullmq';
 
 import type { MailService } from '../../mail/mail.service';
@@ -172,5 +173,55 @@ describe('StockNotificationWorker', () => {
     await expect(worker.process(job('unknown'))).rejects.toThrow(
       'Unsupported stock notification job: unknown',
     );
+  });
+
+  it('logs a failed job through the logger without the error message', () => {
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+    const rejected = Object.assign(
+      new Error('550 5.1.1 <ana@example.com>: Recipient address rejected'),
+      { code: 'EENVELOPE', responseCode: 550 },
+    );
+
+    worker.onFailed(
+      {
+        id: 'notification-1',
+        name: SEND_STOCK_NOTIFICATION_JOB,
+        attemptsMade: 5,
+      } as Job<StockNotificationJob>,
+      rejected,
+    );
+
+    expect(warn).toHaveBeenCalledWith(
+      {
+        jobId: 'notification-1',
+        job: SEND_STOCK_NOTIFICATION_JOB,
+        attemptsMade: 5,
+        error: 'Error',
+        code: 'EENVELOPE',
+        responseCode: 550,
+      },
+      'stock notification job failed',
+    );
+    warn.mockRestore();
+  });
+
+  it('logs a worker connection error through the logger', () => {
+    const error = jest
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
+
+    worker.onError(
+      Object.assign(new Error('connect ECONNREFUSED'), {
+        code: 'ECONNREFUSED',
+      }),
+    );
+
+    expect(error).toHaveBeenCalledWith(
+      expect.objectContaining({ error: 'Error', code: 'ECONNREFUSED' }),
+      'stock notification worker error',
+    );
+    error.mockRestore();
   });
 });

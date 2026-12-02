@@ -129,7 +129,10 @@ transaction.
 Low stock means total Product stock crosses from above 3 to 3 or less. The
 worker emails clients who liked the Product and have not kept a paid purchase
 of it. The email includes a Product image. BullMQ retries five times with
-exponential backoff. A scan runs every 30 seconds to recover pending work.
+exponential backoff. A scan runs every 30 seconds to recover pending work; it
+restarts a job that used up its attempts no sooner than five minutes after it
+failed. Failed jobs stay in Redis for at most seven days and 1,000 per queue,
+and each one is logged with its id, attempts and error class.
 
 ## Production & Reliability
 
@@ -321,6 +324,10 @@ Editor.
   bytes carry the declared type's signature. The image is not decoded, so a
   file with a valid header and a corrupt body is stored, and there is no
   malware scan.
+- On SIGTERM, Nest runs each provider's destroy hook before it stops the HTTP
+  server, so a request still in flight during a restart can lose its S3 client
+  or SMTP transport and answer 500. Nothing commits half-way: transactions roll
+  back and pending events and notifications are recovered by the scan.
 - There is no app health endpoint or tracing. Heroku threshold alerts are not
   available on Basic dynos; metrics are in the Heroku dashboard.
 - `npm audit` is not clean. On 2026-12-01, after every in-range fix and the

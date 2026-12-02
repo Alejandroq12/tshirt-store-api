@@ -30,6 +30,9 @@ void bootstrap().catch((error: unknown) => {
     SECRET_VARIABLES.map((name) => process.env[name]),
   );
 
+  // The queue connections opened during start-up keep the event loop alive,
+  // so setting exitCode alone left a half-started process for Heroku's 60 s
+  // boot timeout to kill. Exit once the line is written.
   process.stderr.write(
     `${JSON.stringify({
       level: 'fatal',
@@ -38,7 +41,6 @@ void bootstrap().catch((error: unknown) => {
         error instanceof Error ? (error.stack ?? error.message) : String(error),
       ),
     })}\n`,
+    () => process.exit(1),
   );
-
-  process.exitCode = 1;
 });
