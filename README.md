@@ -322,9 +322,13 @@ Editor.
   malware scan.
 - There is no app health endpoint or tracing. Heroku threshold alerts are not
   available on Basic dynos; metrics are in the Heroku dashboard.
-- `npm audit` is not clean. On 2026-09-09 it reported 11 high dependency
-  nodes, or 9 with dev dependencies omitted. Recheck and upgrade safely before
-  release. Do not apply suggested major downgrades without testing.
+- `npm audit` is not clean. On 2026-12-01, after every in-range fix and the
+  move to nodemailer 10, production dependencies have 4 high advisories, all
+  in the Prisma CLI that runs migrations (`prisma`, `@prisma/config`,
+  `deepmerge-ts`, `effect`), fixed only in Prisma 7. Dev dependencies add 19
+  moderate ones that trace to a single `glob` advisory under Jest and
+  `@nestjs/cli`, fixed only in `@nestjs/cli` 12. Both majors need their own
+  migration and testing.
 - Errors raised while parsing a request keep their HTTP status, which most
   operations do not declare: malformed JSON or multipart and a bad
   percent-encoding in a path answer 400, a JSON body over 100 kB answers 413,
