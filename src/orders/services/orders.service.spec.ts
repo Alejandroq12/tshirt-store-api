@@ -799,8 +799,8 @@ describe('OrdersService', () => {
       expect(orderUpdateMany).toHaveBeenCalledTimes(1);
       expect(logError).toHaveBeenCalledTimes(1);
       expect(logError).toHaveBeenCalledWith(
-        `Payment Intent pi_pending of cancelled order ${ORDER_ID} was not cancelled at Stripe`,
-        'This PaymentIntent cannot be canceled',
+        { paymentIntentId: 'pi_pending', orderId: ORDER_ID, error: 'Error' },
+        'Payment Intent of a cancelled order was not cancelled at Stripe',
       );
       expect(JSON.stringify(logError.mock.calls)).not.toContain('secret');
     });
