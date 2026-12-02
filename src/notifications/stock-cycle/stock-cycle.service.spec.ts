@@ -74,6 +74,19 @@ describe('StockCycleService', () => {
     expect(query.values).toEqual([PRODUCT_ID]);
   });
 
+  it('warns only about a product clients can still buy', async () => {
+    queryRaw.mockResolvedValue([]);
+
+    await expect(
+      service.evaluate(transaction, PRODUCT_ID, 4, 3),
+    ).resolves.toEqual([]);
+
+    const [query] = queryRaw.mock.calls[0] as [Prisma.Sql];
+    const sql = query.strings.join(' ');
+    expect(sql).toContain('AND p.is_active');
+    expect(sql).toContain('AND p.deleted_at IS NULL');
+  });
+
   it.each([
     [3, 2],
     [2, 3],

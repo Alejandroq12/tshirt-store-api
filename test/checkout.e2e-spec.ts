@@ -524,6 +524,39 @@ describe('Checkout and Stripe payments (e2e)', () => {
     ).toEqual([buyer.email, interested.email, interested.email].sort());
   });
 
+  it('warns no one about a product that is not active but keeps its cycle', async () => {
+    const manager = await createManager(prisma);
+    const interested = await createClient(prisma, {
+      email: 'interested@example.com',
+    });
+    const managerToken = await login(manager);
+    const { product, sku } = await createProductWithSku(prisma, {
+      isActive: false,
+      stockQuantity: 5,
+    });
+    // The like predates the deactivation; clients cannot like it now.
+    await prisma.productLike.create({
+      data: { clientId: interested.id, productId: product.id },
+    });
+
+    await request(app.getHttpServer())
+      .patch(`/v1/skus/${sku.id}`)
+      .set('Authorization', `Bearer ${managerToken}`)
+      .send({ stockQuantity: 2 })
+      .expect(200);
+    await request(app.getHttpServer())
+      .patch(`/v1/skus/${sku.id}`)
+      .set('Authorization', `Bearer ${managerToken}`)
+      .send({ stockQuantity: 8 })
+      .expect(200);
+
+    await expect(prisma.stockNotification.count()).resolves.toBe(0);
+    await expect(
+      prisma.product.findUniqueOrThrow({ where: { id: product.id } }),
+    ).resolves.toMatchObject({ lowStockCycle: 1 });
+    expect(sendMail).not.toHaveBeenCalled();
+  });
+
   it('starts a new low-stock cycle when a new SKU restocks the product', async () => {
     const manager = await createManager(prisma);
     const interested = await createClient(prisma, {

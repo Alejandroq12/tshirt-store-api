@@ -50,6 +50,8 @@ export class StockCycleService {
           JOIN product_likes pl ON pl.product_id = p.id
           JOIN users u ON u.id = pl.client_id
           WHERE p.id = ${productId}::uuid
+            AND p.is_active
+            AND p.deleted_at IS NULL
             AND u.role = 'CLIENT'
             AND NOT EXISTS (
               SELECT 1

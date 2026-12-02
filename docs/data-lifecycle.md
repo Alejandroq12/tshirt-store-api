@@ -106,9 +106,11 @@ operation; it does not expose a DELETE unlike operation.
   its SKU rows. Low stock is the aggregate SKU stock crossing from `> 3` to `<= 3`;
   this includes jumps such as 5 to 2. Staying at or below 3 does not trigger
   another notification.
-- A client is in the audience when they like the product and have no order line
-  for any of its SKUs in an order that is paid and not cancelled. A
-  paid-then-cancelled order therefore does not count as a purchase.
+- A client is in the audience when the product is active, they like it, and
+  they have no order line for any of its SKUs in an order that is paid and not
+  cancelled. A paid-then-cancelled order therefore does not count as a
+  purchase. An inactive or retired product warns no one, because no client can
+  buy it, but its cycle still advances.
 - `products.low_stock_cycle` increments exactly once when aggregate stock
   crosses from `<= 3` to `> 3`. Staying above 3 does not increment it.
   `uq_stock_notice_cycle` allows one email per client, product, and cycle, so a
