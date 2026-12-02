@@ -361,10 +361,17 @@ describe('ImagesService', () => {
   });
 
   it('keeps the persistence error when removing the uploaded object fails', async () => {
-    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const logError = jest
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
     const failure = new Error('database failed');
     transaction.mockRejectedValueOnce(failure);
-    storageRemove.mockRejectedValueOnce(new Error('storage failed'));
+    storageRemove.mockRejectedValueOnce(
+      Object.assign(new Error('storage failed'), {
+        name: 'AccessDenied',
+        $metadata: { httpStatusCode: 403, requestId: 'AWS123' },
+      }),
+    );
 
     await expect(
       service.upload(
@@ -374,5 +381,15 @@ describe('ImagesService', () => {
       ),
     ).rejects.toBe(failure);
     expect(storageRemove).toHaveBeenCalledWith(STORED.key);
+    expect(logError).toHaveBeenCalledWith(
+      {
+        key: STORED.key,
+        error: 'AccessDenied',
+        statusCode: 403,
+        requestId: 'AWS123',
+      },
+      'The object of a failed image upload was not removed',
+    );
+    logError.mockRestore();
   });
 });
