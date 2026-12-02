@@ -98,6 +98,11 @@ operation; it does not expose a DELETE unlike operation.
 - The refresh token is not rotated; refreshing issues a new access token only.
 - A password change or a password reset revokes every session belonging to that
   user, including the caller's own session on a change.
+- Sign-in stores its session only while the password hash it verified is still
+  current, read under a share lock on the user row, so a change or reset that
+  commits meanwhile either refuses the sign-in or revokes its new session. A
+  change replaces only the hash it verified, so it never overwrites a reset
+  that committed first.
 
 ## Low-stock notifications
 

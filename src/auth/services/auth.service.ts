@@ -7,7 +7,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { type User, UserRole } from '@prisma/client';
+import { Prisma, type User, UserRole } from '@prisma/client';
 
 import type { EnvironmentVariables } from '../../config/env.validation';
 import { type EmailMessage, MailService } from '../../mail/mail.service';
@@ -120,7 +120,22 @@ export class AuthService {
     }
 
     const issued = await this.issueSession(user);
-    await this.prisma.session.create({ data: issued.session });
+    await this.prisma.$transaction(async (transaction) => {
+      // A reset or change that commits after the verify above revokes every
+      // session but this one, which does not exist yet. FOR SHARE waits for
+      // such an update to commit, or holds it until this insert commits so its
+      // revocation sees the new session.
+      const [current] = await transaction.$queryRaw<
+        { password_hash: string }[]
+      >(
+        Prisma.sql`SELECT password_hash FROM users WHERE id = ${user.id}::uuid FOR SHARE`,
+      );
+      if (current?.password_hash !== user.passwordHash) {
+        throw new UnauthorizedException();
+      }
+
+      await transaction.session.create({ data: issued.session });
+    });
 
     return issued.response;
   }
@@ -256,10 +271,15 @@ export class AuthService {
     const now = new Date();
 
     await this.prisma.$transaction(async (transaction) => {
-      await transaction.user.update({
-        where: { id: user.id },
+      // Only the hash just verified may be replaced. A reset that committed in
+      // between already revoked this caller's session, so it must not be
+      // overwritten.
+      const changed = await transaction.user.updateMany({
+        where: { id: user.id, passwordHash: stored.passwordHash },
         data: { passwordHash },
       });
+      if (changed.count !== 1) throw new UnauthorizedException();
+
       await transaction.session.updateMany({
         where: { userId: user.id, revokedAt: null },
         data: { revokedAt: now },

@@ -31,6 +31,8 @@ describe('AuthService', () => {
   const userFindUnique = jest.fn();
   const userCreate = jest.fn();
   const userUpdate = jest.fn();
+  const userUpdateMany = jest.fn();
+  const queryRaw = jest.fn();
   const sessionCreate = jest.fn();
   const sessionFindFirst = jest.fn();
   const sessionUpdateMany = jest.fn();
@@ -38,7 +40,12 @@ describe('AuthService', () => {
   const resetFindUnique = jest.fn();
   const resetUpdateMany = jest.fn();
   const transaction = {
-    user: { create: userCreate, update: userUpdate },
+    $queryRaw: queryRaw,
+    user: {
+      create: userCreate,
+      update: userUpdate,
+      updateMany: userUpdateMany,
+    },
     session: { create: sessionCreate, updateMany: sessionUpdateMany },
     passwordResetToken: {
       findUnique: resetFindUnique,
@@ -110,6 +117,8 @@ describe('AuthService', () => {
     });
     userCreate.mockResolvedValue(USER);
     userUpdate.mockResolvedValue(USER);
+    userUpdateMany.mockResolvedValue({ count: 1 });
+    queryRaw.mockResolvedValue([{ password_hash: USER.passwordHash }]);
     sessionCreate.mockResolvedValue(undefined);
     sessionUpdateMany.mockResolvedValue({ count: 1 });
     resetCreate.mockResolvedValue(undefined);
@@ -226,6 +235,38 @@ describe('AuthService', () => {
       serviceWith().login({
         email: USER.email,
         password: 'wrong-password',
+      }),
+    ).rejects.toThrow(UnauthorizedException);
+    expect(sessionCreate).not.toHaveBeenCalled();
+  });
+
+  it('checks the verified hash under a share lock before storing the session', async () => {
+    userFindUnique.mockResolvedValue(USER);
+
+    await serviceWith().login({
+      email: USER.email,
+      password: 'example-password',
+    });
+
+    const [lock] = queryRaw.mock.calls[0] as [Prisma.Sql];
+    expect(lock.strings.join('')).toContain(
+      'SELECT password_hash FROM users WHERE id = ',
+    );
+    expect(lock.strings.join('')).toContain('FOR SHARE');
+    expect(lock.values).toEqual([USER.id]);
+    expect(queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      sessionCreate.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('refuses a login whose password changed after it was verified', async () => {
+    userFindUnique.mockResolvedValue(USER);
+    queryRaw.mockResolvedValue([{ password_hash: 'reset-hash' }]);
+
+    await expect(
+      serviceWith().login({
+        email: USER.email,
+        password: 'example-password',
       }),
     ).rejects.toThrow(UnauthorizedException);
     expect(sessionCreate).not.toHaveBeenCalled();
@@ -506,8 +547,8 @@ describe('AuthService', () => {
       },
     );
 
-    expect(userUpdate).toHaveBeenCalledWith({
-      where: { id: USER.id },
+    expect(userUpdateMany).toHaveBeenCalledWith({
+      where: { id: USER.id, passwordHash: USER.passwordHash },
       data: { passwordHash: 'new-hash' },
     });
     expect(sessionUpdateMany).toHaveBeenCalledWith({
@@ -517,6 +558,30 @@ describe('AuthService', () => {
     expect(send).toHaveBeenCalledWith(
       expect.objectContaining({ to: USER.email }),
     );
+  });
+
+  it('refuses to overwrite a password reset that committed during the change', async () => {
+    userFindUnique.mockResolvedValue({
+      email: USER.email,
+      passwordHash: USER.passwordHash,
+    });
+    userUpdateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      serviceWith().changePassword(
+        {
+          id: USER.id,
+          role: UserRole.CLIENT,
+          sessionId: '22222222-2222-4222-8222-222222222222',
+        },
+        {
+          currentPassword: 'example-password',
+          newPassword: 'replacement-password',
+        },
+      ),
+    ).rejects.toThrow(UnauthorizedException);
+    expect(sessionUpdateMany).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('rejects an incorrect current password without changing anything', async () => {
@@ -539,7 +604,7 @@ describe('AuthService', () => {
         },
       ),
     ).rejects.toThrow(BadRequestException);
-    expect(userUpdate).not.toHaveBeenCalled();
+    expect(userUpdateMany).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -632,8 +697,8 @@ describe('AuthService', () => {
           },
         ),
       ).resolves.toBeUndefined();
-      expect(userUpdate).toHaveBeenCalledWith({
-        where: { id: USER.id },
+      expect(userUpdateMany).toHaveBeenCalledWith({
+        where: { id: USER.id, passwordHash: USER.passwordHash },
         data: { passwordHash: 'new-hash' },
       });
       expect(sessionUpdateMany).toHaveBeenCalledWith({
