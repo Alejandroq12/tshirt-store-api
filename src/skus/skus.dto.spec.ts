@@ -216,3 +216,22 @@ describe('SkuIdParams', () => {
     ]);
   });
 });
+
+describe.each([
+  ['CreateSkuRequest', CreateSkuRequest, SKU],
+  ['UpdateSkuRequest', UpdateSkuRequest, {}],
+] as const)('%s text a database column must store', (_name, cls, base) => {
+  it.each(['M\u0000', 'M\uD83D'])(
+    'rejects skuCode, size and color of %p',
+    (text) => {
+      expect(
+        failingProperties(cls, {
+          ...base,
+          skuCode: text,
+          size: text,
+          color: text,
+        }).sort(),
+      ).toEqual(['color', 'size', 'skuCode']);
+    },
+  );
+});

@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { OrderStatus, PaymentMethod, Prisma, UserRole } from '@prisma/client';
+import { isUUID } from 'class-validator';
 import type Stripe from 'stripe';
 
 import { fromMinorUnits, toMinorUnits } from '../../common/money/minor-units';
@@ -218,8 +219,14 @@ export class StripeWebhookService {
       throw processingError('Payment Intent event is missing payment data');
     }
 
+    // Every intent this API creates carries its order's UUID. Any other value
+    // comes from elsewhere on the Stripe account and would make the lookup
+    // throw, keeping the event pending forever, so match it by intent id.
     const order = await transaction.order.findUnique({
-      where: orderId ? { id: orderId } : { stripePaymentIntentId: intent.id },
+      where:
+        orderId && isUUID(orderId)
+          ? { id: orderId }
+          : { stripePaymentIntentId: intent.id },
       select: ORDER_FOR_PAYMENT_SELECT,
     });
     if (!order) {

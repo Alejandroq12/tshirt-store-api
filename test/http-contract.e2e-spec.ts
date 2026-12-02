@@ -143,6 +143,51 @@ describe('HTTP contract (e2e)', () => {
     });
   });
 
+  describe('text PostgreSQL cannot store returns 422, not 500', () => {
+    // Written as JSON text so the parser, not the test, produces the lone
+    // surrogate and the NUL.
+    const postRaw = (path: string, json: string) =>
+      request(app.getHttpServer())
+        .post(path)
+        .set('Content-Type', 'application/json')
+        .send(json);
+
+    it('answers 422 for an email with an unpaired surrogate on login', async () => {
+      const response = await postRaw(
+        '/v1/auth/login',
+        '{"email":"\\ud800@example.com","password":"secret"}',
+      ).expect(422);
+
+      expect(response.body).toMatchObject({
+        status: 422,
+        errors: [{ field: 'email' }],
+      });
+    });
+
+    it('answers 422 for a NUL in a sign-up name', async () => {
+      const response = await postRaw(
+        '/v1/auth/sign-up',
+        '{"email":"ana@example.com","password":"long-enough","firstName":"Ana\\u0000","lastName":"Rivera"}',
+      ).expect(422);
+
+      expect(response.body).toMatchObject({
+        status: 422,
+        errors: [{ field: 'firstName' }],
+      });
+    });
+
+    it('answers 422 for a NUL in the public category filter', async () => {
+      const response = await request(app.getHttpServer())
+        .get('/v1/products?limit=1&offset=0&category=%00')
+        .expect(422);
+
+      expect(response.body).toMatchObject({
+        status: 422,
+        errors: [{ field: 'category' }],
+      });
+    });
+  });
+
   describe('an unknown property is rejected, not ignored', () => {
     it('refuses a body that is otherwise valid', async () => {
       const response = await post('/v1/probe', {

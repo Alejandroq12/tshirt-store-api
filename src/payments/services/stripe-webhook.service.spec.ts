@@ -964,6 +964,35 @@ describe('StripeWebhookService', () => {
     expect(eventUpdateOutside).not.toHaveBeenCalled();
   });
 
+  it('matches a metadata order id that is not a UUID by the stored intent id', async () => {
+    const foreignIntentEvent = {
+      ...paymentIntentEvent,
+      id: 'evt_intent_foreign',
+      data: {
+        object: {
+          ...paymentIntentEvent.data.object,
+          metadata: { orderId: 'ord_from_another_integration' },
+        },
+      },
+    } as unknown as Stripe.PaymentIntentSucceededEvent;
+    eventFindUnique.mockResolvedValue(storedEvent(foreignIntentEvent));
+    orderFindUnique.mockResolvedValue(null);
+
+    await expect(service.process(STORED_EVENT_ID)).resolves.toBeUndefined();
+    expect(orderFindUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { stripePaymentIntentId: 'pi_1' } }),
+    );
+    expect(eventUpdate).toHaveBeenCalledWith({
+      where: { id: STORED_EVENT_ID },
+      data: {
+        orderId: null,
+        processedAt: expect.any(Date) as Date,
+        errorMessage:
+          'Payment Intent is not associated with a local order; no business action was applied',
+      },
+    });
+  });
+
   it('still refuses an intent whose order was paid by Payment Link', async () => {
     orderFindUnique.mockResolvedValue({
       ...intentOrder,

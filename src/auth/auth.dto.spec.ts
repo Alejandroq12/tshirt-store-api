@@ -32,6 +32,9 @@ function emailOfLength(length: number): string {
 // minLength and maxLength and the varchar column count two code points.
 const VARIATION_PAIR = 'A\uFE0F';
 
+// JSON can carry a lone surrogate; validator.js isEmail threw on it.
+const UNPAIRED_SURROGATE_EMAIL = '\uD800@example.com';
+
 const SIGN_UP = {
   email: 'ana@example.com',
   password: 'x'.repeat(8),
@@ -137,6 +140,15 @@ describe('SignUpRequest', () => {
     ).toEqual(['email']);
   });
 
+  it('rejects an email with an unpaired surrogate instead of throwing', () => {
+    expect(
+      failingProperties(SignUpRequest, {
+        ...SIGN_UP,
+        email: UNPAIRED_SURROGATE_EMAIL,
+      }),
+    ).toEqual(['email']);
+  });
+
   // @IsEmail() already rejects an address over 254 characters, so a
   // 255-character one is not a useful acceptance case.
   it('accepts a 254-character email and rejects a 256-character one', () => {
@@ -151,6 +163,19 @@ describe('SignUpRequest', () => {
     expect(
       failingProperties(SignUpRequest, { ...SIGN_UP, email: tooLong }),
     ).toEqual(['email']);
+  });
+
+  it.each([
+    ['a NUL character', 'Ana\u0000'],
+    ['an unpaired surrogate', 'Ana\uD83D'],
+  ])('rejects first and last names with %s', (_label, name) => {
+    expect(
+      failingProperties(SignUpRequest, {
+        ...SIGN_UP,
+        firstName: name,
+        lastName: name,
+      }).sort(),
+    ).toEqual(['firstName', 'lastName']);
   });
 
   it('reports every required property of an empty body', () => {
@@ -188,11 +213,14 @@ describe('LoginRequest', () => {
     ).toEqual([]);
   });
 
-  it('rejects a malformed email', () => {
-    expect(
-      failingProperties(LoginRequest, { ...LOGIN, email: 'not-an-email' }),
-    ).toEqual(['email']);
-  });
+  it.each(['not-an-email', UNPAIRED_SURROGATE_EMAIL])(
+    'rejects the email %p',
+    (email) => {
+      expect(failingProperties(LoginRequest, { ...LOGIN, email })).toEqual([
+        'email',
+      ]);
+    },
+  );
 });
 
 describe('RefreshTokenRequest', () => {
@@ -204,7 +232,7 @@ describe('RefreshTokenRequest', () => {
 });
 
 describe('ForgotPasswordRequest', () => {
-  it.each([{ email: 'not-an-email' }, {}])(
+  it.each([{ email: 'not-an-email' }, { email: UNPAIRED_SURROGATE_EMAIL }, {}])(
     'rejects a malformed or missing email: %p',
     (value) => {
       expect(failingProperties(ForgotPasswordRequest, value)).toEqual([

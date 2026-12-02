@@ -9,6 +9,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Prisma, type User, UserRole } from '@prisma/client';
 
+import { ValidationProblemException } from '../../common/problems';
 import type { EnvironmentVariables } from '../../config/env.validation';
 import { type EmailMessage, MailService } from '../../mail/mail.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -58,6 +59,10 @@ const durationMilliseconds = (duration: string): number => {
 
 const normalizeEmail = (email: string): string => email.trim().toLowerCase();
 
+// users.email is varchar(255). Lowercasing can lengthen an address: U+0130
+// becomes two code points, so the DTO's check on the raw value is not enough.
+const EMAIL_MAX_CODE_POINTS = 255;
+
 const userResponse = (user: SessionUser): UserResponse => ({
   id: user.id,
   email: user.email,
@@ -85,10 +90,20 @@ export class AuthService {
   }
 
   async signUp(input: SignUpRequest): Promise<AuthSessionResponse> {
+    const email = normalizeEmail(input.email);
+    if ([...email].length > EMAIL_MAX_CODE_POINTS) {
+      throw new ValidationProblemException([
+        {
+          field: 'email',
+          message: `email must be shorter than or equal to ${EMAIL_MAX_CODE_POINTS} characters`,
+        },
+      ]);
+    }
+
     const passwordHash = await this.passwords.hash(input.password);
     const user: SessionUser = {
       id: randomUUID(),
-      email: normalizeEmail(input.email),
+      email,
       firstName: input.firstName,
       lastName: input.lastName,
       role: UserRole.CLIENT,

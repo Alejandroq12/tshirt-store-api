@@ -163,3 +163,42 @@ describe('ProductIdParams', () => {
     ).toEqual(['productId']);
   });
 });
+
+describe('text a database column must store', () => {
+  const MALFORMED = ['Crew\u0000', 'Crew\uD83D'];
+
+  it.each(MALFORMED)('rejects the category filter %p', (category) => {
+    expect(
+      failedProperties(ListProductsQuery, {
+        limit: '1',
+        offset: '0',
+        category,
+      }),
+    ).toEqual(['category']);
+  });
+
+  it.each(MALFORMED)(
+    'rejects a product name and description of %p on create and update',
+    (text) => {
+      expect(
+        failedProperties(CreateProductRequest, {
+          ...CREATE,
+          name: text,
+          description: text,
+        }).sort(),
+      ).toEqual(['description', 'name']);
+      expect(
+        failedProperties(UpdateProductRequest, {
+          name: text,
+          description: text,
+        }).sort(),
+      ).toEqual(['description', 'name']);
+    },
+  );
+
+  it('still accepts a null description', () => {
+    expect(
+      failedProperties(CreateProductRequest, { ...CREATE, description: null }),
+    ).toEqual([]);
+  });
+});
