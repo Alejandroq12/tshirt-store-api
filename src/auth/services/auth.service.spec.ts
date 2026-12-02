@@ -191,6 +191,27 @@ describe('AuthService', () => {
     ).rejects.toBe(duplicate);
   });
 
+  it('measures a sign-up email after lowercasing it, as the column stores it', async () => {
+    // A valid 254-code-point address the DTO accepts; U+0130 lowercases to
+    // two code points, so it becomes 286.
+    const domain = `${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(63)}.${'e'.repeat(25)}.com`;
+    const email = `${'\u0130'.repeat(32)}@${domain}`;
+    expect([...email]).toHaveLength(254);
+
+    await expect(
+      serviceWith().signUp({
+        email,
+        password: 'example-password',
+        firstName: 'Ana',
+        lastName: 'Rivera',
+      }),
+    ).rejects.toMatchObject({
+      problem: { status: 422, errors: [{ field: 'email' }] },
+    });
+    expect(hash).not.toHaveBeenCalled();
+    expect(userCreate).not.toHaveBeenCalled();
+  });
+
   it('logs a manager in and stores a new session', async () => {
     userFindUnique.mockResolvedValue({ ...USER, role: UserRole.MANAGER });
 
