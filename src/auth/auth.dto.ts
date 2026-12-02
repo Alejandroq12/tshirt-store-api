@@ -1,10 +1,11 @@
-import { IsEmail, IsString } from 'class-validator';
+import { IsString } from 'class-validator';
 
 import { MaxCodePoints } from '../common/validation/max-code-points.decorator';
 import { MinCodePoints } from '../common/validation/min-code-points.decorator';
+import { IsWellFormedEmail } from '../common/validation/well-formed-text.decorator';
 
 export class SignUpRequest {
-  @IsEmail()
+  @IsWellFormedEmail()
   @MaxCodePoints(255)
   email!: string;
 
@@ -25,7 +26,7 @@ export class SignUpRequest {
 }
 
 export class LoginRequest {
-  @IsEmail()
+  @IsWellFormedEmail()
   email!: string;
 
   @IsString()
@@ -40,7 +41,7 @@ export class RefreshTokenRequest {
 }
 
 export class ForgotPasswordRequest {
-  @IsEmail()
+  @IsWellFormedEmail()
   email!: string;
 }
 
