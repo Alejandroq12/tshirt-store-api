@@ -4,6 +4,11 @@ import Stripe from 'stripe';
 
 import type { EnvironmentVariables } from '../../config/env.validation';
 
+// Heroku's router answers 503 after 30 s. Two 10 s attempts end first, so a
+// stalled Stripe call becomes the declared 502 before anything is stored.
+export const STRIPE_TIMEOUT_MS = 10_000;
+export const STRIPE_MAX_NETWORK_RETRIES = 1;
+
 @Injectable()
 export class StripeClient {
   private readonly client: Stripe;
@@ -14,6 +19,8 @@ export class StripeClient {
         infer: true,
       }),
       typescript: true,
+      timeout: STRIPE_TIMEOUT_MS,
+      maxNetworkRetries: STRIPE_MAX_NETWORK_RETRIES,
     });
   }
 

@@ -2,7 +2,11 @@ import { ConfigService } from '@nestjs/config';
 import Stripe from 'stripe';
 
 import type { EnvironmentVariables } from '../../config/env.validation';
-import { StripeClient } from './stripe.client';
+import {
+  STRIPE_MAX_NETWORK_RETRIES,
+  STRIPE_TIMEOUT_MS,
+  StripeClient,
+} from './stripe.client';
 
 const WEBHOOK_SECRET = 'whsec_test_client';
 
@@ -32,6 +36,18 @@ const sign = (payload: string, secret = WEBHOOK_SECRET, timestamp?: number) =>
 describe('StripeClient', () => {
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  describe('configuration', () => {
+    it('ends every attempt at a Stripe call before the 30 s router timeout', () => {
+      const stripe = clientWith()['client'];
+
+      expect(stripe.getApiField('timeout')).toBe(STRIPE_TIMEOUT_MS);
+      expect(stripe.getMaxNetworkRetries()).toBe(STRIPE_MAX_NETWORK_RETRIES);
+      expect(STRIPE_TIMEOUT_MS * (STRIPE_MAX_NETWORK_RETRIES + 1)).toBeLessThan(
+        30_000,
+      );
+    });
   });
 
   describe('constructEvent', () => {
