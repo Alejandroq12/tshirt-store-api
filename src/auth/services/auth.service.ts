@@ -11,6 +11,7 @@ import { Prisma, type User, UserRole } from '@prisma/client';
 
 import type { EnvironmentVariables } from '../../config/env.validation';
 import { type EmailMessage, MailService } from '../../mail/mail.service';
+import { providerErrorLog } from '../../logging/provider-error';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { SessionPrincipal } from '../types/session-principal';
 import {
@@ -355,8 +356,8 @@ export class AuthService {
       await this.mail.send(message);
     } catch (error) {
       this.logger.error(
+        providerErrorLog(error),
         `${purpose} notification was not delivered`,
-        error instanceof Error ? error.message : String(error),
       );
     }
   }
