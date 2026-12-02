@@ -6,7 +6,11 @@ import {
 import { ConfigService } from '@nestjs/config';
 
 import type { EnvironmentVariables } from '../config/env.validation';
-import { S3StorageService } from './s3-storage.service';
+import {
+  S3_MAX_ATTEMPTS,
+  S3_REQUEST_HANDLER,
+  S3StorageService,
+} from './s3-storage.service';
 
 const BASE_ENVIRONMENT: Partial<EnvironmentVariables> = {
   AWS_REGION: 'us-east-1',
@@ -36,6 +40,25 @@ describe('S3StorageService', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  describe('client', () => {
+    it('bounds connection, idle time and attempts below the router timeout', async () => {
+      const client = serviceWith()['client'];
+      const handler = client.config.requestHandler as unknown as {
+        configProvider: Promise<Record<string, unknown>>;
+      };
+
+      await expect(handler.configProvider).resolves.toMatchObject(
+        S3_REQUEST_HANDLER,
+      );
+      await expect(client.config.maxAttempts()).resolves.toBe(S3_MAX_ATTEMPTS);
+      expect(
+        S3_MAX_ATTEMPTS *
+          (S3_REQUEST_HANDLER.connectionTimeout +
+            S3_REQUEST_HANDLER.requestTimeout),
+      ).toBeLessThan(30_000);
+    });
   });
 
   describe('upload', () => {

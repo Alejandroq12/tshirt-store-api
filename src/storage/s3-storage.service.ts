@@ -25,6 +25,15 @@ export interface UploadRequest {
   prefix?: string;
 }
 
+// Without limits a stalled PUT outlives Heroku's 30 s router timeout and may
+// still store the image after the manager saw a failure. requestTimeout is
+// socket idle time, so a slow but moving upload is not cut off.
+export const S3_REQUEST_HANDLER = {
+  connectionTimeout: 3_000,
+  requestTimeout: 8_000,
+} as const;
+export const S3_MAX_ATTEMPTS = 2;
+
 @Injectable()
 export class S3StorageService implements OnModuleDestroy {
   private readonly client: S3Client;
@@ -37,7 +46,11 @@ export class S3StorageService implements OnModuleDestroy {
     this.bucket = config.get('AWS_S3_BUCKET', { infer: true });
     this.publicBaseUrl = config.get('AWS_S3_PUBLIC_BASE_URL', { infer: true });
 
-    this.client = new S3Client({ region: this.region });
+    this.client = new S3Client({
+      region: this.region,
+      maxAttempts: S3_MAX_ATTEMPTS,
+      requestHandler: S3_REQUEST_HANDLER,
+    });
   }
 
   onModuleDestroy(): void {
