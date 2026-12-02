@@ -1,4 +1,7 @@
+import { Logger } from '@nestjs/common';
 import type { Queue } from 'bullmq';
+
+import { ENQUEUE_TIMEOUT_MS } from '../enqueue-timeout';
 
 import {
   RETRYABLE_JOB_OPTIONS,
@@ -62,6 +65,25 @@ describe('StockNotificationProducer', () => {
     add.mockRejectedValue(new Error('Redis unavailable'));
 
     await expect(producer.enqueue([NOTIFICATION_ID])).resolves.toBeUndefined();
+  });
+
+  it('gives up on a Redis that does not answer instead of holding the caller', async () => {
+    jest.useFakeTimers();
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+    getJob.mockReturnValue(new Promise(() => undefined));
+
+    const enqueued = producer.enqueue([NOTIFICATION_ID]);
+    await jest.advanceTimersByTimeAsync(ENQUEUE_TIMEOUT_MS);
+
+    await expect(enqueued).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalledWith(
+      { requested: 1, failed: 1 },
+      'stock notification jobs were not enqueued',
+    );
+    warn.mockRestore();
+    jest.useRealTimers();
   });
 
   it('does not access Redis for an empty set', async () => {

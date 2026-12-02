@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import type { Job, Queue } from 'bullmq';
 
+import { withEnqueueTimeout } from '../enqueue-timeout';
 import {
   RETRYABLE_JOB_OPTIONS,
   SEND_STOCK_NOTIFICATION_JOB,
@@ -23,7 +24,9 @@ export class StockNotificationProducer {
     if (ids.length === 0) return;
 
     const results = await Promise.allSettled(
-      ids.map((notificationId) => this.enqueueOne(notificationId)),
+      ids.map((notificationId) =>
+        withEnqueueTimeout(this.enqueueOne(notificationId)),
+      ),
     );
     const failed = results.filter(({ status }) => status === 'rejected').length;
 
