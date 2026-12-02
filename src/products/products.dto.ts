@@ -11,6 +11,7 @@ import { IntegerQuery } from '../common/validation/integer-query.decorator';
 import { MaxCodePoints } from '../common/validation/max-code-points.decorator';
 import { MinCodePoints } from '../common/validation/min-code-points.decorator';
 import { OptionalProperty } from '../common/validation/optional-property.decorator';
+import { WellFormedText } from '../common/validation/well-formed-text.decorator';
 
 export enum ProductStatus {
   ACTIVE = 'active',
@@ -29,6 +30,7 @@ export class ListProductsQuery {
 
   @IsOptional()
   @IsString()
+  @WellFormedText()
   @MinCodePoints(1)
   category?: string;
 }
@@ -48,12 +50,14 @@ export class CreateProductRequest {
   categoryId!: string;
 
   @IsString()
+  @WellFormedText()
   @MinCodePoints(1)
   @MaxCodePoints(200)
   name!: string;
 
   @IsOptional()
   @IsString()
+  @WellFormedText()
   description?: string | null;
 }
 
@@ -64,12 +68,14 @@ export class UpdateProductRequest {
 
   @OptionalProperty()
   @IsString()
+  @WellFormedText()
   @MinCodePoints(1)
   @MaxCodePoints(200)
   name?: string;
 
   @IsOptional()
   @IsString()
+  @WellFormedText()
   description?: string | null;
 
   @OptionalProperty()
