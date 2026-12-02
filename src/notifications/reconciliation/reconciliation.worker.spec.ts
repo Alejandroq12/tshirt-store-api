@@ -125,6 +125,27 @@ describe('ReconciliationWorker', () => {
     ]);
   });
 
+  it('logs a scan that found pending rows and stays quiet for an idle one', async () => {
+    const log = jest
+      .spyOn(Logger.prototype, 'log')
+      .mockImplementation(() => undefined);
+    queryRaw
+      .mockResolvedValueOnce([{ id: EVENT_ID }])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([]);
+
+    await scan();
+    await scan();
+
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith(
+      { pendingStripeEvents: 1, pendingStockNotifications: 0 },
+      'reconciliation scan completed',
+    );
+    log.mockRestore();
+  });
+
   it('reprocesses one durable Stripe event through the idempotent handler', async () => {
     await worker.process({
       name: PROCESS_STRIPE_EVENT_JOB,

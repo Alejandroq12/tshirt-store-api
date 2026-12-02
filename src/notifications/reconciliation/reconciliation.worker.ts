@@ -88,10 +88,13 @@ export class ReconciliationWorker extends WorkerHost {
       (ids) => this.notifications.enqueue(ids),
     );
 
-    this.logger.log(
-      { pendingStripeEvents, pendingStockNotifications },
-      'reconciliation scan completed',
-    );
+    // The scan runs every 30 s; an idle one would log 2,880 lines a day.
+    if (pendingStripeEvents > 0 || pendingStockNotifications > 0) {
+      this.logger.log(
+        { pendingStripeEvents, pendingStockNotifications },
+        'reconciliation scan completed',
+      );
+    }
   }
 
   /**
