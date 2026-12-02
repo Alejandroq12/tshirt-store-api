@@ -348,12 +348,6 @@ Editor.
 - A cart's `updatedAt` is the cart row's own timestamp. Adding, changing, or
   removing an item writes only `cart_items`, so it does not move; the contract
   does not say what the field tracks.
-- The secret scrubber runs in the exception filter and the startup handler
-  only. The four calls that catch and log a provider failure — Stripe's intent
-  cancel and link deactivation, the S3 delete of a failed upload, and the SMTP
-  send — log the library's message or stack as free text, which pino's path
-  redaction does not reach. A provider message that echoed a credential would
-  be logged as is.
 
 ## Agent foundation
 
