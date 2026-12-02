@@ -48,10 +48,19 @@ async function seed(): Promise<void> {
     });
 
     for (const product of entry.products) {
-      const existing = await prisma.product.findFirst({
-        where: { name: product.name },
-        select: { id: true },
+      // SKU codes are unique and never reused, while a manager may rename a
+      // product, so a seeded product is found through its codes first and
+      // by name only if none of them exists yet.
+      const seededSku = await prisma.productSku.findFirst({
+        where: { skuCode: { in: product.skus.map(({ skuCode }) => skuCode) } },
+        select: { productId: true },
       });
+      const existing = seededSku
+        ? { id: seededSku.productId }
+        : await prisma.product.findFirst({
+            where: { name: product.name },
+            select: { id: true },
+          });
 
       const record =
         existing ??
