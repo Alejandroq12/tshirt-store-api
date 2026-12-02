@@ -208,14 +208,20 @@ describe('PaymentsService', () => {
     expect(deactivatePaymentLink).toHaveBeenCalledWith('plink_1');
     expect(logError).toHaveBeenCalledTimes(1);
     expect(logError).toHaveBeenCalledWith(
-      'Payment Link plink_1 has no local row and was not deactivated at Stripe',
-      'Stripe unavailable',
+      { stripePaymentLinkId: 'plink_1', error: 'Error' },
+      'Payment Link has no local row and was not deactivated at Stripe',
     );
   });
 
   it('turns a Payment Link provider failure into a detail-free 502', async () => {
+    const logWarn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
     createPaymentLink.mockRejectedValue(
-      new Error('Stripe failed with sk_test_private'),
+      Object.assign(new Error('Stripe failed with sk_test_private'), {
+        type: 'StripeAPIError',
+        requestId: 'req_link',
+      }),
     );
 
     const error = await service
@@ -228,6 +234,17 @@ describe('PaymentsService', () => {
       JSON.stringify((error as BadGatewayException).getResponse()),
     ).not.toContain('sk_test_private');
     expect(paymentLinkCreate).not.toHaveBeenCalled();
+    expect(logWarn).toHaveBeenCalledWith(
+      {
+        skuId: SKU_ID,
+        error: 'Error',
+        type: 'StripeAPIError',
+        requestId: 'req_link',
+      },
+      'Stripe did not create the Payment Link',
+    );
+    expect(JSON.stringify(logWarn.mock.calls)).not.toContain('sk_test_private');
+    logWarn.mockRestore();
   });
 
   it('hides an order that does not belong to the client', async () => {
@@ -447,7 +464,14 @@ describe('PaymentsService', () => {
   });
 
   it('turns a Payment Intent provider failure into a detail-free 502', async () => {
-    createPaymentIntent.mockRejectedValue(new Error('provider secret detail'));
+    const logWarn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+    createPaymentIntent.mockRejectedValue(
+      Object.assign(new Error('provider secret detail'), {
+        type: 'StripeConnectionError',
+      }),
+    );
 
     const error = await service
       .createIntent({ orderId: ORDER_ID }, CLIENT)
@@ -459,6 +483,14 @@ describe('PaymentsService', () => {
       JSON.stringify((error as BadGatewayException).getResponse()),
     ).not.toContain('provider secret detail');
     expect(orderUpdateMany).not.toHaveBeenCalled();
+    expect(logWarn).toHaveBeenCalledWith(
+      { orderId: ORDER_ID, error: 'Error', type: 'StripeConnectionError' },
+      'Stripe did not create the Payment Intent',
+    );
+    expect(JSON.stringify(logWarn.mock.calls)).not.toContain(
+      'provider secret detail',
+    );
+    logWarn.mockRestore();
   });
 
   it.each([
