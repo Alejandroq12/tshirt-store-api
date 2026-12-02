@@ -16,6 +16,7 @@ import {
   ProblemException,
 } from '../../common/problems';
 import type { EnvironmentVariables } from '../../config/env.validation';
+import { providerErrorLog } from '../../logging/provider-error';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   PaymentIntentCreateRequest,
@@ -125,7 +126,11 @@ export class PaymentsService {
           quantity: String(input.quantity),
         },
       });
-    } catch {
+    } catch (error) {
+      this.logger.warn(
+        { skuId: sku.id, ...providerErrorLog(error) },
+        'Stripe did not create the Payment Link',
+      );
       throw new BadGatewayException();
     }
 
@@ -200,7 +205,11 @@ export class PaymentsService {
         },
         { idempotencyKey: order.id },
       );
-    } catch {
+    } catch (error) {
+      this.logger.warn(
+        { orderId: order.id, ...providerErrorLog(error) },
+        'Stripe did not create the Payment Intent',
+      );
       throw new BadGatewayException();
     }
 
@@ -237,8 +246,8 @@ export class PaymentsService {
       await this.stripe.deactivatePaymentLink(stripePaymentLinkId);
     } catch (error) {
       this.logger.error(
-        `Payment Link ${stripePaymentLinkId} has no local row and was not deactivated at Stripe`,
-        error instanceof Error ? error.message : String(error),
+        { stripePaymentLinkId, ...providerErrorLog(error) },
+        'Payment Link has no local row and was not deactivated at Stripe',
       );
     }
   }

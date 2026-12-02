@@ -672,6 +672,27 @@ describe('AuthService', () => {
       });
     });
 
+    it('logs the SMTP failure by code, without the quoted recipient', async () => {
+      const logError = jest
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      userFindUnique.mockResolvedValue({ id: USER.id, email: USER.email });
+      send.mockRejectedValue(
+        Object.assign(
+          new Error(`550 5.1.1 <${USER.email}>: Recipient address rejected`),
+          { code: 'EENVELOPE', responseCode: 550 },
+        ),
+      );
+
+      await serviceWith().forgotPassword(USER.email);
+
+      expect(logError).toHaveBeenCalledWith(
+        { error: 'Error', code: 'EENVELOPE', responseCode: 550 },
+        'password reset notification was not delivered',
+      );
+      expect(JSON.stringify(logError.mock.calls)).not.toContain(USER.email);
+    });
+
     it('keeps a committed reset when the rejection is not an Error', async () => {
       resetFindUnique.mockResolvedValue({
         id: '33333333-3333-4333-8333-333333333333',

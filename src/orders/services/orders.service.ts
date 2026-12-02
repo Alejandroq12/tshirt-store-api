@@ -26,6 +26,7 @@ import { StockCycleService } from '../../notifications/stock-cycle/stock-cycle.s
 import { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
 import { StripeClient } from '../../payments/services/stripe.client';
 import { isUniqueViolation } from '../../prisma/prisma-errors';
+import { providerErrorLog } from '../../logging/provider-error';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   ListMyOrdersQuery,
@@ -367,8 +368,8 @@ export class OrdersService {
       await this.stripe.cancelPaymentIntent(paymentIntentId);
     } catch (error) {
       this.logger.error(
-        `Payment Intent ${paymentIntentId} of cancelled order ${orderId} was not cancelled at Stripe`,
-        error instanceof Error ? error.message : String(error),
+        { paymentIntentId, orderId, ...providerErrorLog(error) },
+        'Payment Intent of a cancelled order was not cancelled at Stripe',
       );
     }
   }

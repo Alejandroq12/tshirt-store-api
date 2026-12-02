@@ -1,6 +1,7 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma, type ProductImage } from '@prisma/client';
 
+import { providerErrorLog } from '../../logging/provider-error';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   S3StorageService,
@@ -180,8 +181,8 @@ export class ImagesService {
       await this.storage.remove(key);
     } catch (error) {
       this.logger.error(
-        `Failed to remove image object ${key}`,
-        error instanceof Error ? error.stack : String(error),
+        { key, ...providerErrorLog(error) },
+        'The object of a failed image upload was not removed',
       );
     }
   }
