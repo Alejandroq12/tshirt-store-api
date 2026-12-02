@@ -10,6 +10,7 @@ const SENTINEL = 'sentinel-secret-value';
 interface Started {
   code: number;
   output: string;
+  killed: boolean;
 }
 
 const start = async (environment: Record<string, string>): Promise<Started> => {
@@ -23,16 +24,18 @@ const start = async (environment: Record<string, string>): Promise<Started> => {
         timeout: 60_000,
       },
     );
-    return { code: 0, output: stdout + stderr };
+    return { code: 0, output: stdout + stderr, killed: false };
   } catch (error) {
     const failure = error as {
       code?: number;
+      killed?: boolean;
       stdout?: string;
       stderr?: string;
     };
     return {
       code: failure.code ?? 1,
       output: `${failure.stdout ?? ''}${failure.stderr ?? ''}`,
+      killed: failure.killed ?? false,
     };
   }
 };
@@ -59,6 +62,10 @@ describe('a failure during start-up (e2e)', () => {
 
     it('exits non-zero', () => {
       expect(started.code).not.toBe(0);
+    });
+
+    it('exits by itself instead of waiting to be killed', () => {
+      expect(started.killed).toBe(false);
     });
 
     it('reports the failure as one structured line', () => {
