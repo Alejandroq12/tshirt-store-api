@@ -239,11 +239,10 @@ npm run db:studio          # inspect local data
 Do not edit an applied migration. Add a new one and keep `schema.prisma`, SQL,
 DBML, and lifecycle docs aligned. Prisma manages a connection pool per process.
 This repo does not set a fixed pool size. The seed's manager password is
-loaded only by the seed process. Rerunning the seed creates no duplicate rows,
-but it resets what it owns: the manager's password, category names, and each
-seeded SKU's price and stock, without the product lock or a low-stock check.
-Products are matched by name, so a seeded product renamed since is created
-again with no SKUs. Do not rerun it against a database with sales.
+loaded only by the seed process. Rerunning the seed creates only what is
+missing. It keeps each existing SKU's price and stock, finds a seeded product
+through its SKU codes even after a rename, and resets only the manager's
+password and the category names.
 
 ## Tests
 
