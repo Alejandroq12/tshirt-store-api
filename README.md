@@ -142,6 +142,7 @@ keeps only what the API needs to run.
 - **Disaster recovery tested:** On 2026-09-09 a production backup was restored and verified in the staging app that existed then.
 - **Shared infrastructure:** PostgreSQL as durable state and Heroku Redis `mini` for BullMQ background processing.
 - **Monitoring:** Heroku application metrics in the dashboard. A Basic dyno keeps 24 hours of them at 10-minute resolution and cannot use Heroku threshold alerts.
+- **Time limits:** Heroku's router answers 503 after 30 s, so every outbound wait ends sooner. Stripe calls time out at 10 s with one retry, SMTP at 5 s to connect, 5 s for the greeting and 10 s idle, S3 at 3 s to connect and 8 s idle over two attempts, and a BullMQ enqueue is abandoned after 2 s, leaving the stored row for the 30 s reconciliation scan. Idle HTTP connections stay open 95 s, longer than the router's 90 s.
 
 To cut cost, the deployment gave up a second web dyno, Heroku Preboot, the
 staging app with its own PostgreSQL and Redis, and the pipeline that promoted
