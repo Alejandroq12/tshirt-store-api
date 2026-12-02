@@ -329,6 +329,11 @@ Editor.
   moderate ones that trace to a single `glob` advisory under Jest and
   `@nestjs/cli`, fixed only in `@nestjs/cli` 12. Both majors need their own
   migration and testing.
+- Text fields that reach PostgreSQL refuse a NUL character or an unpaired
+  surrogate with 422: names, emails, product text, the category filter and
+  SKU code, size and color. PostgreSQL text cannot hold either, and the
+  contract's string schemas do not state the rule. A sign-up email is also
+  measured after lowercasing, because that is the form the column stores.
 - Errors raised while parsing a request keep their HTTP status, which most
   operations do not declare: malformed JSON or multipart and a bad
   percent-encoding in a path answer 400, a JSON body over 100 kB answers 413,
