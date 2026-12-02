@@ -26,6 +26,16 @@ export const RETRYABLE_JOB_OPTIONS = {
   removeOnFail: FAILED_JOB_RETENTION,
 } satisfies JobsOptions;
 
+// The scan restarts a job that used up its attempts, but no sooner than this
+// after it failed. Restarting on every 30 s scan re-ran five attempts each
+// time: about 14,400 SMTP attempts a day for one message a server refuses.
+export const FAILED_JOB_RETRY_AFTER_MS = 5 * 60_000;
+
+export const isDueForRetry = (
+  job: { finishedOn?: number },
+  now = Date.now(),
+): boolean => now - (job.finishedOn ?? 0) >= FAILED_JOB_RETRY_AFTER_MS;
+
 export interface StockNotificationJob {
   notificationId: string;
 }

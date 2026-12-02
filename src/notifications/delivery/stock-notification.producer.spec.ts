@@ -4,6 +4,7 @@ import type { Queue } from 'bullmq';
 import { ENQUEUE_TIMEOUT_MS } from '../enqueue-timeout';
 
 import {
+  FAILED_JOB_RETRY_AFTER_MS,
   RETRYABLE_JOB_OPTIONS,
   SEND_STOCK_NOTIFICATION_JOB,
   type StockNotificationJob,
@@ -48,6 +49,20 @@ describe('StockNotificationProducer', () => {
       resetAttemptsMade: true,
       resetAttemptsStarted: true,
     });
+    expect(add).not.toHaveBeenCalled();
+  });
+
+  it('leaves a job that failed less than the retry interval ago alone', async () => {
+    const retry = jest.fn();
+    getJob.mockResolvedValue({
+      isFailed: jest.fn().mockResolvedValue(true),
+      finishedOn: Date.now() - FAILED_JOB_RETRY_AFTER_MS + 60_000,
+      retry,
+    });
+
+    await producer.enqueue([NOTIFICATION_ID]);
+
+    expect(retry).not.toHaveBeenCalled();
     expect(add).not.toHaveBeenCalled();
   });
 

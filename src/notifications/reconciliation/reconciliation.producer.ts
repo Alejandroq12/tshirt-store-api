@@ -4,6 +4,7 @@ import type { Job, Queue } from 'bullmq';
 
 import { withEnqueueTimeout } from '../enqueue-timeout';
 import {
+  isDueForRetry,
   PROCESS_STRIPE_EVENT_JOB,
   RECONCILIATION_INTERVAL_MS,
   RECONCILIATION_QUEUE,
@@ -75,7 +76,9 @@ export class ReconciliationProducer implements OnApplicationBootstrap {
     const jobId = `stripe-${eventId}`;
     const existing = await this.queue.getJob(jobId);
     if (existing) {
-      if (await existing.isFailed()) await this.retry(existing);
+      if ((await existing.isFailed()) && isDueForRetry(existing)) {
+        await this.retry(existing);
+      }
       return;
     }
 

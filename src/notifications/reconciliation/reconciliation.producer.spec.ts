@@ -4,6 +4,7 @@ import type { Queue } from 'bullmq';
 import { ENQUEUE_TIMEOUT_MS } from '../enqueue-timeout';
 import { ReconciliationProducer } from './reconciliation.producer';
 import {
+  FAILED_JOB_RETRY_AFTER_MS,
   PROCESS_STRIPE_EVENT_JOB,
   RECONCILIATION_INTERVAL_MS,
   RECONCILIATION_SCHEDULER_ID,
@@ -164,6 +165,20 @@ describe('ReconciliationProducer', () => {
     );
     warn.mockRestore();
     jest.useRealTimers();
+  });
+
+  it('leaves a job that failed less than the retry interval ago alone', async () => {
+    const retry = jest.fn();
+    getJob.mockResolvedValue({
+      isFailed: jest.fn().mockResolvedValue(true),
+      finishedOn: Date.now() - FAILED_JOB_RETRY_AFTER_MS + 60_000,
+      retry,
+    });
+
+    await producer.enqueueStripeEvents([EVENT_ID]);
+
+    expect(retry).not.toHaveBeenCalled();
+    expect(add).not.toHaveBeenCalled();
   });
 
   it('neither duplicates nor restarts a job that is still queued', async () => {
