@@ -165,6 +165,19 @@ describe('SignUpRequest', () => {
     ).toEqual(['email']);
   });
 
+  it.each([
+    ['a NUL character', 'Ana\u0000'],
+    ['an unpaired surrogate', 'Ana\uD83D'],
+  ])('rejects first and last names with %s', (_label, name) => {
+    expect(
+      failingProperties(SignUpRequest, {
+        ...SIGN_UP,
+        firstName: name,
+        lastName: name,
+      }).sort(),
+    ).toEqual(['firstName', 'lastName']);
+  });
+
   it('reports every required property of an empty body', () => {
     expect(failingProperties(SignUpRequest, {}).sort()).toEqual([
       'email',
