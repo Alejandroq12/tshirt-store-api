@@ -2,6 +2,7 @@ import { HttpStatus, INestApplication, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ValidationError } from 'class-validator';
 import type { Application } from 'express';
+import type { Server } from 'node:http';
 import helmet from 'helmet';
 import { Logger } from 'nestjs-pino';
 
@@ -16,6 +17,13 @@ import type { AppConfigService } from './config/config.module';
 
 export const API_PREFIX = 'v1';
 
+// Heroku's router keeps idle connections to the dyno open for 90 s. A server
+// that closes them sooner (Node's default is 5 s) races the router reusing
+// one and the request fails with a router 503 (H13/H18). Stay above 90 s, and
+// keep headersTimeout above keepAliveTimeout as Node requires.
+export const KEEP_ALIVE_TIMEOUT_MS = 95_000;
+export const HEADERS_TIMEOUT_MS = 96_000;
+
 const parseOrigins = (value: string): string[] =>
   value
     .split(',')
@@ -28,6 +36,10 @@ export function configureApp(app: INestApplication): INestApplication {
   app.useLogger(app.get(Logger));
 
   app.setGlobalPrefix(API_PREFIX);
+
+  const server = app.getHttpServer() as Server;
+  server.keepAliveTimeout = KEEP_ALIVE_TIMEOUT_MS;
+  server.headersTimeout = HEADERS_TIMEOUT_MS;
 
   const expressApp = app.getHttpAdapter().getInstance() as Application;
   expressApp.set('trust proxy', config.get('TRUST_PROXY', { infer: true }));

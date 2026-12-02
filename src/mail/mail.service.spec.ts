@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { createTransport } from 'nodemailer';
 
 import type { EnvironmentVariables } from '../config/env.validation';
-import { MailService } from './mail.service';
+import { MailService, SMTP_TIMEOUTS } from './mail.service';
 
 jest.mock('nodemailer', () => ({
   createTransport: jest.fn(),
@@ -55,6 +55,19 @@ describe('MailService', () => {
           secure: false,
         }),
       );
+    });
+
+    it('bounds the connection, greeting and idle socket waits', () => {
+      serviceWith();
+
+      expect(createTransportMock).toHaveBeenCalledWith(
+        expect.objectContaining(SMTP_TIMEOUTS),
+      );
+      expect(
+        SMTP_TIMEOUTS.connectionTimeout +
+          SMTP_TIMEOUTS.greetingTimeout +
+          SMTP_TIMEOUTS.socketTimeout,
+      ).toBeLessThan(30_000);
     });
 
     it('sends no credentials when none are configured', () => {

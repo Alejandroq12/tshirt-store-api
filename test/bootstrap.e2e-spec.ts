@@ -3,6 +3,9 @@ import { ConfigService } from '@nestjs/config';
 import request from 'supertest';
 import type { App } from 'supertest/types';
 
+import type { Server } from 'node:http';
+
+import { HEADERS_TIMEOUT_MS, KEEP_ALIVE_TIMEOUT_MS } from '../src/bootstrap';
 import type { AppConfigService } from '../src/config/config.module';
 import { createTestApp } from './support/create-test-app';
 
@@ -22,6 +25,17 @@ describe('Application bootstrap (e2e)', () => {
   });
 
   const get = (path: string) => request(app.getHttpServer()).get(path);
+
+  describe('HTTP server', () => {
+    it("keeps idle connections open longer than Heroku's 90 s router", () => {
+      const server = app.getHttpServer() as unknown as Server;
+
+      expect(server.keepAliveTimeout).toBe(KEEP_ALIVE_TIMEOUT_MS);
+      expect(KEEP_ALIVE_TIMEOUT_MS).toBeGreaterThan(90_000);
+      expect(server.headersTimeout).toBe(HEADERS_TIMEOUT_MS);
+      expect(HEADERS_TIMEOUT_MS).toBeGreaterThan(KEEP_ALIVE_TIMEOUT_MS);
+    });
+  });
 
   describe('security headers', () => {
     it('sends the headers helmet is here for', async () => {

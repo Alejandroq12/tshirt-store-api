@@ -10,6 +10,14 @@ const maskAddress = (address: string): string => {
   return `${address.slice(0, 1)}***${address.slice(at)}`;
 };
 
+// Password emails are sent inside the request, so each SMTP wait is bounded
+// well under Heroku's 30 s router limit; nodemailer's defaults run to minutes.
+export const SMTP_TIMEOUTS = {
+  connectionTimeout: 5_000,
+  greetingTimeout: 5_000,
+  socketTimeout: 10_000,
+} as const;
+
 export interface EmailMessage {
   to: string;
   subject: string;
@@ -32,6 +40,7 @@ export class MailService implements OnModuleDestroy {
       host: config.get('SMTP_HOST', { infer: true }),
       port: config.get('SMTP_PORT', { infer: true }),
       secure: config.get('SMTP_SECURE', { infer: true }),
+      ...SMTP_TIMEOUTS,
       ...(user && pass ? { auth: { user, pass } } : {}),
     });
   }

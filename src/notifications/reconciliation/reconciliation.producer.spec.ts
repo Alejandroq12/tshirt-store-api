@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import type { Queue } from 'bullmq';
 
+import { ENQUEUE_TIMEOUT_MS } from '../enqueue-timeout';
 import { ReconciliationProducer } from './reconciliation.producer';
 import {
   PROCESS_STRIPE_EVENT_JOB,
@@ -144,6 +145,25 @@ describe('ReconciliationProducer', () => {
     await expect(
       producer.enqueueStripeEvents([EVENT_ID]),
     ).resolves.toBeUndefined();
+  });
+
+  it('gives up on a Redis that does not answer instead of holding the caller', async () => {
+    jest.useFakeTimers();
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+    getJob.mockReturnValue(new Promise(() => undefined));
+
+    const enqueued = producer.enqueueStripeEvents([EVENT_ID]);
+    await jest.advanceTimersByTimeAsync(ENQUEUE_TIMEOUT_MS);
+
+    await expect(enqueued).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalledWith(
+      { requested: 1, failed: 1 },
+      'Stripe reconciliation jobs were not enqueued',
+    );
+    warn.mockRestore();
+    jest.useRealTimers();
   });
 
   it('neither duplicates nor restarts a job that is still queued', async () => {

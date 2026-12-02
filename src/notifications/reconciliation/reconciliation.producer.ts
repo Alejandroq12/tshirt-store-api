@@ -2,6 +2,7 @@ import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import type { Job, Queue } from 'bullmq';
 
+import { withEnqueueTimeout } from '../enqueue-timeout';
 import {
   PROCESS_STRIPE_EVENT_JOB,
   RECONCILIATION_INTERVAL_MS,
@@ -58,7 +59,7 @@ export class ReconciliationProducer implements OnApplicationBootstrap {
     if (ids.length === 0) return;
 
     const results = await Promise.allSettled(
-      ids.map((eventId) => this.enqueueOne(eventId)),
+      ids.map((eventId) => withEnqueueTimeout(this.enqueueOne(eventId))),
     );
     const failed = results.filter(({ status }) => status === 'rejected').length;
 
