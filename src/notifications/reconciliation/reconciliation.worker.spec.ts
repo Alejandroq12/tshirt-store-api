@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { Job } from 'bullmq';
 
@@ -153,5 +154,31 @@ describe('ReconciliationWorker', () => {
         data: {},
       } as Job<StripeReconciliationJob>),
     ).rejects.toThrow('Unsupported reconciliation job: unknown');
+  });
+
+  it('logs a failed job through the logger', () => {
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+
+    worker.onFailed(
+      {
+        id: `stripe-${EVENT_ID}`,
+        name: PROCESS_STRIPE_EVENT_JOB,
+        attemptsMade: 2,
+      } as Job<StripeReconciliationJob>,
+      new Error('Checkout Session is missing payment data'),
+    );
+
+    expect(warn).toHaveBeenCalledWith(
+      {
+        jobId: `stripe-${EVENT_ID}`,
+        job: PROCESS_STRIPE_EVENT_JOB,
+        attemptsMade: 2,
+        error: 'Error',
+      },
+      'reconciliation job failed',
+    );
+    warn.mockRestore();
   });
 });

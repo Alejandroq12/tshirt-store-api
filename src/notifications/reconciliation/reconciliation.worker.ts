@@ -1,10 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { Processor, WorkerHost } from '@nestjs/bullmq';
+import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Prisma } from '@prisma/client';
 import type { Job } from 'bullmq';
 
 import { StripeWebhookService } from '../../payments/services/stripe-webhook.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { jobFailureLog } from '../job-failure';
 import { ReconciliationProducer } from './reconciliation.producer';
 import {
   PROCESS_STRIPE_EVENT_JOB,
@@ -113,5 +114,18 @@ export class ReconciliationWorker extends WorkerHost {
       if (page.length < SCAN_PAGE_SIZE) return claimed;
       after = page[page.length - 1].id;
     }
+  }
+
+  @OnWorkerEvent('failed')
+  onFailed(job: Job<StripeReconciliationJob> | undefined, error: Error): void {
+    this.logger.warn(jobFailureLog(job, error), 'reconciliation job failed');
+  }
+
+  @OnWorkerEvent('error')
+  onError(error: Error): void {
+    this.logger.error(
+      jobFailureLog(undefined, error),
+      'reconciliation worker error',
+    );
   }
 }
