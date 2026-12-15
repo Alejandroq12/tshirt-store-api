@@ -40,28 +40,32 @@ describe('ProductsService', () => {
   const productFindMany = jest.fn();
   const productCount = jest.fn();
   const productFindFirst = jest.fn();
-  const productFindUnique = jest.fn();
   const productFindUniqueOrThrow = jest.fn();
   const productCreate = jest.fn();
-  const productUpdateMany = jest.fn();
+  const productUpdate = jest.fn();
+  const queryRaw = jest.fn();
   const categoryFindUnique = jest.fn();
   const likeFindMany = jest.fn();
   const likeFindFirst = jest.fn();
   const likeUpsert = jest.fn();
   const likeDeleteMany = jest.fn();
   const imageFindFirst = jest.fn();
-  const transaction = jest.fn(async (operations: Array<Promise<unknown>>) =>
-    Promise.all(operations),
+  const transaction = jest.fn(
+    (
+      operations: Array<Promise<unknown>> | ((client: unknown) => unknown),
+    ): Promise<unknown> =>
+      typeof operations === 'function'
+        ? Promise.resolve(operations(prisma))
+        : Promise.all(operations),
   );
   const prisma = {
     product: {
       findMany: productFindMany,
       count: productCount,
       findFirst: productFindFirst,
-      findUnique: productFindUnique,
       findUniqueOrThrow: productFindUniqueOrThrow,
       create: productCreate,
-      updateMany: productUpdateMany,
+      update: productUpdate,
     },
     category: { findUnique: categoryFindUnique },
     productLike: {
@@ -72,6 +76,7 @@ describe('ProductsService', () => {
     },
     productImage: { findFirst: imageFindFirst },
     $transaction: transaction,
+    $queryRaw: queryRaw,
   } as unknown as PrismaService;
   const service = new ProductsService(prisma, {
     get: () => 'USD',
@@ -87,10 +92,10 @@ describe('ProductsService', () => {
     productFindMany.mockResolvedValue([]);
     productCount.mockResolvedValue(0);
     productFindFirst.mockResolvedValue(null);
-    productFindUnique.mockResolvedValue(PRODUCT);
     productFindUniqueOrThrow.mockResolvedValue(PRODUCT);
     productCreate.mockResolvedValue(PRODUCT);
-    productUpdateMany.mockResolvedValue({ count: 1 });
+    productUpdate.mockResolvedValue(PRODUCT);
+    queryRaw.mockResolvedValue([{ id: PRODUCT.id }]);
     categoryFindUnique.mockResolvedValue({ id: CATEGORY.id });
     likeFindMany.mockResolvedValue([]);
     likeFindFirst.mockResolvedValue(null);
@@ -530,14 +535,11 @@ describe('ProductsService', () => {
     await expect(
       service.update(PRODUCT.id, { status: ProductStatus.ACTIVE }),
     ).rejects.toThrow(ConflictException);
-    expect(productUpdateMany).not.toHaveBeenCalled();
+    expect(productUpdate).not.toHaveBeenCalled();
   });
 
   it('activates a live product only when the usable image exists', async () => {
-    productFindUniqueOrThrow.mockResolvedValue({
-      ...PRODUCT,
-      isActive: true,
-    });
+    productUpdate.mockResolvedValue({ ...PRODUCT, isActive: true });
 
     const response = await service.update(PRODUCT.id, {
       status: ProductStatus.ACTIVE,
@@ -554,8 +556,8 @@ describe('ProductsService', () => {
       },
       select: { id: true },
     });
-    expect(productUpdateMany).toHaveBeenCalledWith({
-      where: { id: PRODUCT.id, deletedAt: null },
+    expect(productUpdate).toHaveBeenCalledWith({
+      where: { id: PRODUCT.id },
       data: {
         categoryId: undefined,
         name: undefined,
@@ -568,7 +570,7 @@ describe('ProductsService', () => {
   });
 
   it('disables and retires products through lifecycle updates', async () => {
-    productFindUniqueOrThrow
+    productUpdate
       .mockResolvedValueOnce({ ...PRODUCT, isActive: false })
       .mockResolvedValueOnce({ ...PRODUCT, deletedAt: NOW });
 
@@ -586,8 +588,8 @@ describe('ProductsService', () => {
 
   it('keeps retirement terminal while allowing field edits', async () => {
     const retired = { ...PRODUCT, isActive: false, deletedAt: NOW };
-    productFindUnique.mockResolvedValue(retired);
-    productFindUniqueOrThrow.mockResolvedValue({
+    productFindUniqueOrThrow.mockResolvedValue(retired);
+    productUpdate.mockResolvedValue({
       ...retired,
       name: 'Edited after retirement',
     });
@@ -595,7 +597,7 @@ describe('ProductsService', () => {
     await expect(
       service.update(PRODUCT.id, { status: ProductStatus.INACTIVE }),
     ).rejects.toThrow(ConflictException);
-    expect(productUpdateMany).not.toHaveBeenCalled();
+    expect(productUpdate).not.toHaveBeenCalled();
 
     const response = await service.update(PRODUCT.id, {
       name: 'Edited after retirement',
@@ -605,7 +607,7 @@ describe('ProductsService', () => {
   });
 
   it('refuses reactivation of a retired product before any image lookup', async () => {
-    productFindUnique.mockResolvedValue({
+    productFindUniqueOrThrow.mockResolvedValue({
       ...PRODUCT,
       isActive: false,
       deletedAt: NOW,
@@ -615,20 +617,20 @@ describe('ProductsService', () => {
       service.update(PRODUCT.id, { status: ProductStatus.ACTIVE }),
     ).rejects.toThrow(ConflictException);
     expect(imageFindFirst).not.toHaveBeenCalled();
-    expect(productUpdateMany).not.toHaveBeenCalled();
+    expect(productUpdate).not.toHaveBeenCalled();
   });
 
   it('keeps the original timestamp when a retired product is retired again', async () => {
     const earlier = new Date('2026-08-01T09:30:00.000Z');
     const retired = { ...PRODUCT, isActive: false, deletedAt: earlier };
-    productFindUnique.mockResolvedValue(retired);
     productFindUniqueOrThrow.mockResolvedValue(retired);
+    productUpdate.mockResolvedValue(retired);
 
     const response = await service.update(PRODUCT.id, {
       status: ProductStatus.RETIRED,
     });
 
-    expect(productUpdateMany).toHaveBeenCalledWith({
+    expect(productUpdate).toHaveBeenCalledWith({
       where: { id: PRODUCT.id },
       data: {
         categoryId: undefined,
@@ -643,7 +645,7 @@ describe('ProductsService', () => {
   });
 
   it('returns 404 for a missing product or replacement category', async () => {
-    productFindUnique.mockResolvedValueOnce(null);
+    queryRaw.mockResolvedValueOnce([]);
     await expect(
       service.update(PRODUCT.id, { name: 'Updated' }),
     ).rejects.toThrow(NotFoundException);
@@ -652,11 +654,12 @@ describe('ProductsService', () => {
     await expect(
       service.update(PRODUCT.id, { categoryId: CATEGORY.id }),
     ).rejects.toThrow(NotFoundException);
+    expect(productUpdate).not.toHaveBeenCalled();
   });
 
   it('moves a product to an existing replacement category', async () => {
     const categoryId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
-    productFindUniqueOrThrow.mockResolvedValue({ ...PRODUCT, categoryId });
+    productUpdate.mockResolvedValue({ ...PRODUCT, categoryId });
 
     const response = await service.update(PRODUCT.id, { categoryId });
 
@@ -664,7 +667,7 @@ describe('ProductsService', () => {
       where: { id: categoryId },
       select: { id: true },
     });
-    expect(productUpdateMany).toHaveBeenCalledWith({
+    expect(productUpdate).toHaveBeenCalledWith({
       where: { id: PRODUCT.id },
       data: {
         categoryId,
@@ -675,12 +678,28 @@ describe('ProductsService', () => {
     expect(response.categoryId).toBe(categoryId);
   });
 
-  it('turns a concurrent retirement into a conflict instead of reactivating it', async () => {
-    productUpdateMany.mockResolvedValue({ count: 0 });
+  it('reads the status it checks and keeps only under the product lock', async () => {
+    await service.update(PRODUCT.id, { status: ProductStatus.RETIRED });
 
-    await expect(
-      service.update(PRODUCT.id, { status: ProductStatus.ACTIVE }),
-    ).rejects.toThrow(ConflictException);
+    const [lock] = queryRaw.mock.calls[0] as [Prisma.Sql];
+    expect(lock.sql).toContain('FOR UPDATE');
+    expect(queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      productFindUniqueOrThrow.mock.invocationCallOrder[0],
+    );
+    expect(productFindUniqueOrThrow).toHaveBeenCalledWith({
+      where: { id: PRODUCT.id },
+      select: { deletedAt: true },
+    });
+  });
+
+  it('answers with the row the update wrote, not a later read', async () => {
+    const written = { ...PRODUCT, name: 'Written', updatedAt: NOW };
+    productUpdate.mockResolvedValue(written);
+
+    const response = await service.update(PRODUCT.id, { name: 'Written' });
+
+    expect(response.name).toBe('Written');
+    expect(productFindUniqueOrThrow).toHaveBeenCalledTimes(1);
   });
 
   it('creates the row when a client likes a visible product', async () => {

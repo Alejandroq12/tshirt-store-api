@@ -156,7 +156,7 @@ export class ProductsService {
   }
 
   async create(input: CreateProductRequest): Promise<ProductResponse> {
-    await this.requireCategory(input.categoryId);
+    await this.requireCategory(this.prisma, input.categoryId);
 
     return productResponse(
       await this.prisma.product.create({
@@ -195,48 +195,46 @@ export class ProductsService {
     productId: string,
     input: UpdateProductRequest,
   ): Promise<ProductResponse> {
-    const current = await this.prisma.product.findUnique({
-      where: { id: productId },
-    });
+    const product = await this.prisma.$transaction(async (transaction) => {
+      // The status checks and the write read one locked row, so two
+      // concurrent retirements cannot both stamp their own retiredAt, and the
+      // response is the state this update left.
+      const locked = await transaction.$queryRaw<{ id: string }[]>(
+        Prisma.sql`SELECT id FROM products WHERE id = ${productId}::uuid FOR UPDATE`,
+      );
+      if (locked.length === 0) throw new NotFoundException();
 
-    if (!current) throw new NotFoundException();
-    if (input.categoryId !== undefined) {
-      await this.requireCategory(input.categoryId);
-    }
-    if (
-      current.deletedAt &&
-      input.status !== undefined &&
-      input.status !== ProductStatus.RETIRED
-    ) {
-      throw new ConflictException();
-    }
-    if (input.status === ProductStatus.ACTIVE) {
-      await this.requireUsablePrimaryImage(productId);
-    }
-
-    const result = await this.prisma.product.updateMany({
-      where: {
-        id: productId,
-        ...(input.status === ProductStatus.ACTIVE ||
-        input.status === ProductStatus.INACTIVE
-          ? { deletedAt: null }
-          : {}),
-      },
-      data: {
-        categoryId: input.categoryId,
-        name: input.name,
-        description: input.description,
-        ...this.lifecycleUpdate(input.status, current.deletedAt),
-      },
-    });
-
-    if (result.count !== 1) throw new ConflictException();
-
-    return productResponse(
-      await this.prisma.product.findUniqueOrThrow({
+      const current = await transaction.product.findUniqueOrThrow({
         where: { id: productId },
-      }),
-    );
+        select: { deletedAt: true },
+      });
+
+      if (input.categoryId !== undefined) {
+        await this.requireCategory(transaction, input.categoryId);
+      }
+      if (
+        current.deletedAt &&
+        input.status !== undefined &&
+        input.status !== ProductStatus.RETIRED
+      ) {
+        throw new ConflictException();
+      }
+      if (input.status === ProductStatus.ACTIVE) {
+        await this.requireUsablePrimaryImage(transaction, productId);
+      }
+
+      return transaction.product.update({
+        where: { id: productId },
+        data: {
+          categoryId: input.categoryId,
+          name: input.name,
+          description: input.description,
+          ...this.lifecycleUpdate(input.status, current.deletedAt),
+        },
+      });
+    });
+
+    return productResponse(product);
   }
 
   async setLiked(
@@ -272,8 +270,11 @@ export class ProductsService {
     return { productId, liked: input.liked };
   }
 
-  private async requireCategory(categoryId: string): Promise<void> {
-    const category = await this.prisma.category.findUnique({
+  private async requireCategory(
+    client: Prisma.TransactionClient,
+    categoryId: string,
+  ): Promise<void> {
+    const category = await client.category.findUnique({
       where: { id: categoryId },
       select: { id: true },
     });
@@ -281,8 +282,11 @@ export class ProductsService {
     if (!category) throw new NotFoundException();
   }
 
-  private async requireUsablePrimaryImage(productId: string): Promise<void> {
-    const image = await this.prisma.productImage.findFirst({
+  private async requireUsablePrimaryImage(
+    transaction: Prisma.TransactionClient,
+    productId: string,
+  ): Promise<void> {
+    const image = await transaction.productImage.findFirst({
       where: {
         productId,
         isFallback: true,
@@ -300,7 +304,7 @@ export class ProductsService {
   private lifecycleUpdate(
     status: ProductStatus | undefined,
     retiredAt: Date | null,
-  ): Prisma.ProductUpdateManyMutationInput {
+  ): Prisma.ProductUncheckedUpdateInput {
     if (status === ProductStatus.ACTIVE) {
       return { isActive: true, deletedAt: null };
     }
