@@ -226,6 +226,42 @@ describe('validateEnvironment', () => {
     });
   });
 
+  describe('CORS_ALLOWED_ORIGINS', () => {
+    const withOrigins = (origins: string) => ({
+      ...completeEnvironment(),
+      CORS_ALLOWED_ORIGINS: origins,
+    });
+
+    it.each([
+      ['a trailing slash', 'https://shop.example.com/'],
+      ['a path', 'https://shop.example.com/app'],
+      ['an upper-case host', 'https://Shop.example.com'],
+      ['a default port', 'https://shop.example.com:443'],
+      ['no scheme', 'shop.example.com'],
+      ['a wildcard', '*'],
+      [
+        'one bad entry among good ones',
+        'http://localhost:5173, http://localhost:3000/',
+      ],
+      ['only separators', ' , '],
+    ])(
+      'refuses an entry with %s, which no browser Origin header matches',
+      (_label, origins) => {
+        expect(() => validateEnvironment(withOrigins(origins))).toThrow(
+          /CORS_ALLOWED_ORIGINS must list origins/,
+        );
+      },
+    );
+
+    it('accepts several origins separated by commas and spaces', () => {
+      expect(() =>
+        validateEnvironment(
+          withOrigins('http://localhost:5173, https://shop.example.com'),
+        ),
+      ).not.toThrow();
+    });
+  });
+
   describe('TRUST_PROXY', () => {
     it('defaults to not trusting any proxy', () => {
       const { ...withoutTrustProxy } = completeEnvironment();

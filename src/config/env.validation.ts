@@ -82,6 +82,36 @@ const toTrustProxy = ({ value }: { value: unknown }): unknown => {
   return value;
 };
 
+// The cors package compares each entry with the browser's Origin header as an
+// exact string, and a browser sends scheme, host and port only, lower-cased
+// and without a default port or a trailing slash. Any other spelling never
+// matches, so every cross-origin call from that site was refused.
+const isOrigin = (entry: string): boolean => {
+  try {
+    return new URL(entry).origin === entry;
+  } catch {
+    return false;
+  }
+};
+
+@ValidatorConstraint({ name: 'origins' })
+class OriginsConstraint implements ValidatorConstraintInterface {
+  validate(value: unknown): boolean {
+    if (typeof value !== 'string') return false;
+    const entries = value
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.length > 0);
+    return entries.length > 0 && entries.every(isOrigin);
+  }
+}
+
+const AreOrigins = () =>
+  Validate(OriginsConstraint, {
+    message:
+      'CORS_ALLOWED_ORIGINS must list origins such as https://shop.example.com, separated by commas, with no path, trailing slash or default port',
+  });
+
 const IsTrustProxy = () =>
   Validate(TrustProxyConstraint, {
     message:
@@ -153,6 +183,7 @@ export class EnvironmentVariables {
 
   @IsString()
   @IsNotEmpty()
+  @AreOrigins()
   CORS_ALLOWED_ORIGINS!: string;
 
   @Transform(toTrustProxy)
