@@ -10,6 +10,7 @@ import { ConfigService } from '@nestjs/config';
 import { Prisma, type User, UserRole } from '@prisma/client';
 
 import { ValidationProblemException } from '../../common/problems';
+import { durationMilliseconds } from '../../config/duration';
 import type { EnvironmentVariables } from '../../config/env.validation';
 import { type EmailMessage, MailService } from '../../mail/mail.service';
 import { providerErrorLog } from '../../logging/provider-error';
@@ -34,29 +35,6 @@ type SessionUser = Pick<
   User,
   'id' | 'email' | 'firstName' | 'lastName' | 'role'
 >;
-
-const UNIT_MILLISECONDS = {
-  ms: 1,
-  s: 1_000,
-  m: 60_000,
-  h: 3_600_000,
-  d: 86_400_000,
-  w: 604_800_000,
-  y: 31_536_000_000,
-} as const;
-
-const durationMilliseconds = (duration: string): number => {
-  const match = /^(\d+)(ms|s|m|h|d|w|y)$/.exec(duration);
-  if (!match) throw new Error(`Invalid duration: ${duration}`);
-
-  const amount = Number(match[1]);
-  const result =
-    amount * UNIT_MILLISECONDS[match[2] as keyof typeof UNIT_MILLISECONDS];
-  if (!Number.isSafeInteger(result))
-    throw new Error(`Invalid duration: ${duration}`);
-
-  return result;
-};
 
 const normalizeEmail = (email: string): string => email.trim().toLowerCase();
 
@@ -214,7 +192,7 @@ export class AuthService {
       },
     });
 
-    await this.notify(
+    this.notify(
       {
         to: user.email,
         subject: 'Reset your password',
@@ -264,7 +242,7 @@ export class AuthService {
       return token.user.email;
     });
 
-    await this.sendPasswordChanged(email);
+    this.sendPasswordChanged(email);
   }
 
   async changePassword(
@@ -302,7 +280,7 @@ export class AuthService {
       });
     });
 
-    await this.sendPasswordChanged(stored.email);
+    this.sendPasswordChanged(stored.email);
   }
 
   async isSessionActive(user: SessionPrincipal): Promise<boolean> {
@@ -355,8 +333,8 @@ export class AuthService {
     };
   }
 
-  private sendPasswordChanged(email: string): Promise<void> {
-    return this.notify(
+  private sendPasswordChanged(email: string): void {
+    this.notify(
       {
         to: email,
         subject: 'Your password was changed',
@@ -366,14 +344,16 @@ export class AuthService {
     );
   }
 
-  private async notify(message: EmailMessage, purpose: string): Promise<void> {
-    try {
-      await this.mail.send(message);
-    } catch (error) {
+  // The response does not wait for SMTP. A known address on forgot-password
+  // otherwise answered as late as the SMTP time limits allow while an
+  // unknown one answered at once, and a slow server could hold a reset or
+  // change that had already committed past Heroku's 30 s router limit.
+  private notify(message: EmailMessage, purpose: string): void {
+    this.mail.send(message).catch((error: unknown) => {
       this.logger.error(
         providerErrorLog(error),
         `${purpose} notification was not delivered`,
       );
-    }
+    });
   }
 }

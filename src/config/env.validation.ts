@@ -17,6 +17,7 @@ import {
   validateSync,
 } from 'class-validator';
 
+import { DURATION, durationMilliseconds } from './duration';
 import { isPublishedPlaceholder } from './published-placeholders';
 
 export const placeholderMessage = (variable: string): string =>
@@ -37,8 +38,6 @@ export enum LogLevel {
   Trace = 'trace',
   Silent = 'silent',
 }
-
-const DURATION = /^\d+(ms|s|m|h|d|w|y)$/;
 
 const STRIPE_API_VERSION = /^\d{4}-\d{2}-\d{2}(\.[a-z]+)?$/;
 
@@ -83,6 +82,36 @@ const toTrustProxy = ({ value }: { value: unknown }): unknown => {
   return value;
 };
 
+// The cors package compares each entry with the browser's Origin header as an
+// exact string, and a browser sends scheme, host and port only, lower-cased
+// and without a default port or a trailing slash. Any other spelling never
+// matches, so every cross-origin call from that site was refused.
+const isOrigin = (entry: string): boolean => {
+  try {
+    return new URL(entry).origin === entry;
+  } catch {
+    return false;
+  }
+};
+
+@ValidatorConstraint({ name: 'origins' })
+class OriginsConstraint implements ValidatorConstraintInterface {
+  validate(value: unknown): boolean {
+    if (typeof value !== 'string') return false;
+    const entries = value
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.length > 0);
+    return entries.length > 0 && entries.every(isOrigin);
+  }
+}
+
+const AreOrigins = () =>
+  Validate(OriginsConstraint, {
+    message:
+      'CORS_ALLOWED_ORIGINS must list origins such as https://shop.example.com, separated by commas, with no path, trailing slash or default port',
+  });
+
 const IsTrustProxy = () =>
   Validate(TrustProxyConstraint, {
     message:
@@ -96,6 +125,38 @@ class TrustProxyConstraint implements ValidatorConstraintInterface {
     return Number.isInteger(value) && (value as number) >= 0;
   }
 }
+
+// A JWT's exp is a whole second, so a TTL under one second signs a token that
+// is already expired, and a reset token created with it is too.
+const MINIMUM_DURATION_MS = 1_000;
+
+// Past about 270,000 years a token's expiry is no valid Date: jsonwebtoken
+// still signs it, but accessTokenExpiresAt cannot be written and every
+// sign-in answers 500. A century is far inside that and past any real TTL.
+const MAXIMUM_DURATION_MS = 100 * 31_536_000_000;
+
+@ValidatorConstraint({ name: 'durationRange' })
+class DurationRangeConstraint implements ValidatorConstraintInterface {
+  validate(value: unknown): boolean {
+    if (typeof value !== 'string' || !DURATION.test(value)) return false;
+    try {
+      const milliseconds = durationMilliseconds(value);
+      return (
+        milliseconds >= MINIMUM_DURATION_MS &&
+        milliseconds <= MAXIMUM_DURATION_MS
+      );
+    } catch {
+      return false;
+    }
+  }
+}
+
+const IsUsableDuration = () =>
+  Validate(DurationRangeConstraint, {
+    message: ({ property }) => `${property} must be between 1s and 100y`,
+  });
+
+const MAX_TIMER_SECONDS = Math.floor((2 ** 31 - 1) / 1000);
 
 export class EnvironmentVariables {
   @IsEnum(NodeEnvironment)
@@ -122,6 +183,7 @@ export class EnvironmentVariables {
 
   @IsString()
   @IsNotEmpty()
+  @AreOrigins()
   CORS_ALLOWED_ORIGINS!: string;
 
   @Transform(toTrustProxy)
@@ -136,6 +198,7 @@ export class EnvironmentVariables {
   @Matches(DURATION, {
     message: 'JWT_ACCESS_TTL must be a duration such as 15m or 3600s',
   })
+  @IsUsableDuration()
   JWT_ACCESS_TTL!: string;
 
   @MinLength(32, {
@@ -146,11 +209,13 @@ export class EnvironmentVariables {
   @Matches(DURATION, {
     message: 'JWT_REFRESH_TTL must be a duration such as 30d',
   })
+  @IsUsableDuration()
   JWT_REFRESH_TTL!: string;
 
   @Matches(DURATION, {
     message: 'PASSWORD_RESET_TOKEN_TTL must be a duration such as 1h',
   })
+  @IsUsableDuration()
   PASSWORD_RESET_TOKEN_TTL!: string;
 
   @Type(() => Number)
@@ -180,6 +245,12 @@ export class EnvironmentVariables {
   @Type(() => Number)
   @IsInt({ message: 'PASSWORD_RESET_RATE_TTL_SECONDS must be an integer' })
   @Min(1)
+  // The throttler expires each window with setTimeout, which runs a delay
+  // above 2^31 - 1 ms after 1 ms instead, so a longer window let every
+  // request through.
+  @Max(MAX_TIMER_SECONDS, {
+    message: `PASSWORD_RESET_RATE_TTL_SECONDS must not be greater than ${MAX_TIMER_SECONDS} (about 24 days)`,
+  })
   PASSWORD_RESET_RATE_TTL_SECONDS!: number;
 
   @Matches(/^[A-Z]{3}$/, {

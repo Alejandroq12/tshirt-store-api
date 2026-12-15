@@ -309,6 +309,14 @@ Editor.
 - Stock email delivery is at least once, so a crash can cause a duplicate.
 - Heroku Redis TLS is encrypted but does not verify the certificate chain.
 - Password-reset rate limits are stored per web dyno, not shared.
+- Only forgot-password and reset-password are rate limited, because the
+  contract declares 429 for those two alone. Sign-in and change-password
+  accept unlimited attempts; each costs one Argon2id hash.
+- A password reset or change revokes every session but not the user's other
+  unused reset tokens. One requested earlier still works until
+  `PASSWORD_RESET_TOKEN_TTL` runs out; no requirement revokes them.
+- Password emails are sent in the background, once, without a retry. A
+  failed send is logged by its SMTP code and the email is lost.
 - Page size has no maximum because the current contract defines none. A
   `limit` or `offset` above 9007199254740991 (2^53 − 1) is rejected with 422,
   because no JavaScript number holds it exactly.

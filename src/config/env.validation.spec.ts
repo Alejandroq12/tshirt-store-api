@@ -156,6 +156,112 @@ describe('validateEnvironment', () => {
     });
   });
 
+  describe('durations', () => {
+    const TTLS = [
+      'JWT_ACCESS_TTL',
+      'JWT_REFRESH_TTL',
+      'PASSWORD_RESET_TOKEN_TTL',
+    ] as const;
+
+    it.each(
+      TTLS.flatMap((variable) =>
+        ['0s', '0m', '999ms'].map((value) => [variable, value]),
+      ),
+    )(
+      'refuses %s=%s, which issues a token that is already expired',
+      (variable, value) => {
+        expect(() =>
+          validateEnvironment({ ...completeEnvironment(), [variable]: value }),
+        ).toThrow(`${variable} must be between 1s and 100y`);
+      },
+    );
+
+    it.each(
+      TTLS.flatMap((variable) =>
+        ['101y', '300000y', `${Number.MAX_SAFE_INTEGER}y`].map((value) => [
+          variable,
+          value,
+        ]),
+      ),
+    )(
+      'refuses %s=%s, whose expiry is past any date a token can carry',
+      (variable, value) => {
+        expect(() =>
+          validateEnvironment({ ...completeEnvironment(), [variable]: value }),
+        ).toThrow(`${variable} must be between 1s and 100y`);
+      },
+    );
+
+    it.each(
+      TTLS.flatMap((variable) => [
+        [variable, '1s'],
+        [variable, '100y'],
+      ]),
+    )('accepts %s=%s', (variable, value) => {
+      expect(() =>
+        validateEnvironment({ ...completeEnvironment(), [variable]: value }),
+      ).not.toThrow();
+    });
+  });
+
+  describe('PASSWORD_RESET_RATE_TTL_SECONDS', () => {
+    const withWindow = (seconds: string) => ({
+      ...completeEnvironment(),
+      PASSWORD_RESET_RATE_TTL_SECONDS: seconds,
+    });
+
+    it.each(['2147484', '2592000'])(
+      'refuses %s, past the longest delay a timer can wait',
+      (seconds) => {
+        expect(() => validateEnvironment(withWindow(seconds))).toThrow(
+          /PASSWORD_RESET_RATE_TTL_SECONDS must not be greater than 2147483/,
+        );
+      },
+    );
+
+    it('accepts 2147483, the longest window a timer can hold', () => {
+      expect(validateEnvironment(withWindow('2147483'))).toMatchObject({
+        PASSWORD_RESET_RATE_TTL_SECONDS: 2147483,
+      });
+    });
+  });
+
+  describe('CORS_ALLOWED_ORIGINS', () => {
+    const withOrigins = (origins: string) => ({
+      ...completeEnvironment(),
+      CORS_ALLOWED_ORIGINS: origins,
+    });
+
+    it.each([
+      ['a trailing slash', 'https://shop.example.com/'],
+      ['a path', 'https://shop.example.com/app'],
+      ['an upper-case host', 'https://Shop.example.com'],
+      ['a default port', 'https://shop.example.com:443'],
+      ['no scheme', 'shop.example.com'],
+      ['a wildcard', '*'],
+      [
+        'one bad entry among good ones',
+        'http://localhost:5173, http://localhost:3000/',
+      ],
+      ['only separators', ' , '],
+    ])(
+      'refuses an entry with %s, which no browser Origin header matches',
+      (_label, origins) => {
+        expect(() => validateEnvironment(withOrigins(origins))).toThrow(
+          /CORS_ALLOWED_ORIGINS must list origins/,
+        );
+      },
+    );
+
+    it('accepts several origins separated by commas and spaces', () => {
+      expect(() =>
+        validateEnvironment(
+          withOrigins('http://localhost:5173, https://shop.example.com'),
+        ),
+      ).not.toThrow();
+    });
+  });
+
   describe('TRUST_PROXY', () => {
     it('defaults to not trusting any proxy', () => {
       const { ...withoutTrustProxy } = completeEnvironment();
