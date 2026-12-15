@@ -308,6 +308,17 @@ Editor.
   refuses a `STORE_CURRENCY` with zero or three, such as JPY or KWD.
 - Payment Link buyers are matched to a CLIENT by checkout email.
 - Stock email delivery is at least once, so a crash can cause a duplicate.
+- The low-stock audience is fixed when stock crosses the threshold. A pending
+  email is still sent if, before the worker runs, the client buys or unlikes
+  the Product, the Product is deactivated or retired, or it is restocked.
+  Skipping it would need a resolved-but-not-sent state on
+  `stock_notifications`, which the schema does not have.
+- An email the SMTP server refuses for good, such as a 550 for a deleted
+  mailbox, has no dead-letter state either: it is tried five times again every
+  five minutes until the address changes.
+- The five-minute spacing relies on the failed job still being in Redis. With
+  more than 1,000 failed jobs in one queue, the oldest are trimmed and the next
+  30 s scan adds them again at once.
 - Heroku Redis TLS is encrypted but does not verify the certificate chain.
 - Password-reset rate limits are stored per web dyno, not shared.
 - Page size has no maximum because the current contract defines none. A
