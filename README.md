@@ -244,8 +244,9 @@ DBML, and lifecycle docs aligned. Prisma manages a connection pool per process.
 This repo does not set a fixed pool size. The seed's manager password is
 loaded only by the seed process. Rerunning the seed creates only what is
 missing. It keeps each existing SKU's price and stock, finds a seeded product
-through its SKU codes even after a rename, and resets only the manager's
-password and the category names.
+through its SKU codes even after a rename, and resets only the category names
+and, when `SEED_MANAGER_PASSWORD` no longer matches, the manager's password,
+revoking every session the manager holds.
 
 ## Tests
 
