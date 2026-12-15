@@ -8,6 +8,7 @@ import { validateEnvironment } from '../src/config/env.validation';
 import { validateSeedEnvironment } from '../src/config/seed-env.validation';
 import { CATALOG } from './catalog';
 import { seedManager } from './seed-manager';
+import { seedSku } from './seed-sku';
 
 loadEnvironmentFiles({ path: ['.env.seed', '.env'], quiet: true });
 
@@ -70,14 +71,7 @@ async function seed(): Promise<void> {
       productCount += 1;
 
       for (const sku of product.skus) {
-        // An existing SKU keeps its live price and stock: overwriting them
-        // would undo sales and price changes, outside the product lock and
-        // the low-stock cycle.
-        await prisma.productSku.upsert({
-          where: { skuCode: sku.skuCode },
-          update: {},
-          create: { productId: record.id, ...sku },
-        });
+        await seedSku(prisma, record.id, sku);
         skuCount += 1;
       }
     }
