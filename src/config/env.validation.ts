@@ -100,17 +100,30 @@ class TrustProxyConstraint implements ValidatorConstraintInterface {
 // is already expired, and a reset token created with it is too.
 const MINIMUM_DURATION_MS = 1_000;
 
+// Past about 270,000 years a token's expiry is no valid Date: jsonwebtoken
+// still signs it, but accessTokenExpiresAt cannot be written and every
+// sign-in answers 500. A century is far inside that and past any real TTL.
+const MAXIMUM_DURATION_MS = 100 * 31_536_000_000;
+
 @ValidatorConstraint({ name: 'durationRange' })
 class DurationRangeConstraint implements ValidatorConstraintInterface {
   validate(value: unknown): boolean {
     if (typeof value !== 'string' || !DURATION.test(value)) return false;
-    return durationMilliseconds(value) >= MINIMUM_DURATION_MS;
+    try {
+      const milliseconds = durationMilliseconds(value);
+      return (
+        milliseconds >= MINIMUM_DURATION_MS &&
+        milliseconds <= MAXIMUM_DURATION_MS
+      );
+    } catch {
+      return false;
+    }
   }
 }
 
 const IsUsableDuration = () =>
   Validate(DurationRangeConstraint, {
-    message: ({ property }) => `${property} must be at least 1s`,
+    message: ({ property }) => `${property} must be between 1s and 100y`,
   });
 
 export class EnvironmentVariables {

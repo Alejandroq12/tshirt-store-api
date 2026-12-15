@@ -172,13 +172,34 @@ describe('validateEnvironment', () => {
       (variable, value) => {
         expect(() =>
           validateEnvironment({ ...completeEnvironment(), [variable]: value }),
-        ).toThrow(`${variable} must be at least 1s`);
+        ).toThrow(`${variable} must be between 1s and 100y`);
       },
     );
 
-    it.each(TTLS)('accepts %s=1s', (variable) => {
+    it.each(
+      TTLS.flatMap((variable) =>
+        ['101y', '300000y', `${Number.MAX_SAFE_INTEGER}y`].map((value) => [
+          variable,
+          value,
+        ]),
+      ),
+    )(
+      'refuses %s=%s, whose expiry is past any date a token can carry',
+      (variable, value) => {
+        expect(() =>
+          validateEnvironment({ ...completeEnvironment(), [variable]: value }),
+        ).toThrow(`${variable} must be between 1s and 100y`);
+      },
+    );
+
+    it.each(
+      TTLS.flatMap((variable) => [
+        [variable, '1s'],
+        [variable, '100y'],
+      ]),
+    )('accepts %s=%s', (variable, value) => {
       expect(() =>
-        validateEnvironment({ ...completeEnvironment(), [variable]: '1s' }),
+        validateEnvironment({ ...completeEnvironment(), [variable]: value }),
       ).not.toThrow();
     });
   });
