@@ -91,4 +91,19 @@ describe('seedManager', () => {
     expect(hash).not.toHaveBeenCalled();
     expect($transaction).not.toHaveBeenCalled();
   });
+
+  it('refuses to take over a client account that holds the email', async () => {
+    findUnique.mockResolvedValue({
+      id: MANAGER_ID,
+      role: 'CLIENT',
+      passwordHash: '$argon2id$client',
+    });
+    verify.mockResolvedValue(false);
+
+    await expect(seedManager(prisma, input)).rejects.toThrow(
+      'SEED_MANAGER_EMAIL belongs to a CLIENT account',
+    );
+    expect(hash).not.toHaveBeenCalled();
+    expect($transaction).not.toHaveBeenCalled();
+  });
 });

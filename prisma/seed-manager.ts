@@ -36,6 +36,14 @@ export async function seedManager(
     return { email, role: created.role, password: 'created' };
   }
 
+  // Writing the seed password over a client's account would hand it to the
+  // seed operator and still leave the store without a manager.
+  if (existing.role !== 'MANAGER') {
+    throw new Error(
+      `SEED_MANAGER_EMAIL belongs to a ${existing.role} account; the seed does not take it over`,
+    );
+  }
+
   // A fresh hash on every rerun would count as a password change and sign
   // the manager out each time, so an unchanged password is left alone.
   if (await verify(existing.passwordHash, password)) {
