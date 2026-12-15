@@ -176,6 +176,10 @@ describe('OrdersService', () => {
   const service = new OrdersService(prisma, stockCycle, notifications, stripe, {
     get: () => 'USD',
   } as unknown as ConfigService<EnvironmentVariables, true>);
+  const stockLocks = (): Prisma.Sql[] =>
+    queryRaw.mock.calls
+      .map(([query]) => query)
+      .filter((query) => !query.strings.join('').includes('FROM orders'));
   const historyQuery = (
     overrides: Partial<ListMyOrdersQuery> = {},
   ): ListMyOrdersQuery => ({ limit: 10, offset: 0, ...overrides });
@@ -695,7 +699,7 @@ describe('OrdersService', () => {
     });
     expect(updateInput.data.status).toBe(PrismaOrderStatus.CANCELLED);
     expect(updateInput.data.cancelledAt).toBeInstanceOf(Date);
-    expect(queryRaw).not.toHaveBeenCalled();
+    expect(stockLocks()).toEqual([]);
     expect(skuUpdate).not.toHaveBeenCalled();
   });
 
@@ -848,30 +852,19 @@ describe('OrdersService', () => {
         cancelledAt: CANCELLED_AT.toISOString(),
       });
 
-      expect(queryRaw.mock.calls.map(([query]) => query.values)).toEqual([
+      const locks = stockLocks();
+      expect(locks.map((query) => query.values)).toEqual([
         [PRODUCT_B_ID, PRODUCT_A_ID],
         [SKU_B_ID, SKU_A_ID],
       ]);
-      expect(queryRaw.mock.calls[0][0].strings.join('')).toContain(
-        'FROM products',
-      );
-      expect(queryRaw.mock.calls[0][0].strings.join('')).toContain('::uuid');
-      expect(queryRaw.mock.calls[0][0].strings.join('')).toContain(
-        'ORDER BY id',
-      );
-      expect(queryRaw.mock.calls[0][0].strings.join('')).toContain(
-        'FOR UPDATE',
-      );
-      expect(queryRaw.mock.calls[1][0].strings.join('')).toContain(
-        'FROM product_skus',
-      );
-      expect(queryRaw.mock.calls[1][0].strings.join('')).toContain('::uuid');
-      expect(queryRaw.mock.calls[1][0].strings.join('')).toContain(
-        'ORDER BY id',
-      );
-      expect(queryRaw.mock.calls[1][0].strings.join('')).toContain(
-        'FOR UPDATE',
-      );
+      expect(locks[0].strings.join('')).toContain('FROM products');
+      expect(locks[0].strings.join('')).toContain('::uuid');
+      expect(locks[0].strings.join('')).toContain('ORDER BY id');
+      expect(locks[0].strings.join('')).toContain('FOR UPDATE');
+      expect(locks[1].strings.join('')).toContain('FROM product_skus');
+      expect(locks[1].strings.join('')).toContain('::uuid');
+      expect(locks[1].strings.join('')).toContain('ORDER BY id');
+      expect(locks[1].strings.join('')).toContain('FOR UPDATE');
       const [updateInput] = orderUpdateMany.mock.calls[0];
       expect(updateInput.where).toEqual({ id: ORDER_ID, status });
       expect(updateInput.data.status).toBe(PrismaOrderStatus.CANCELLED);
@@ -957,6 +950,30 @@ describe('OrdersService', () => {
         ),
       ).rejects.toThrow(ConflictException);
       expect(skuUpdate).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    [PrismaOrderStatus.PAID, OrderStatusUpdate.CANCELLED, CLIENT],
+    [PrismaOrderStatus.PENDING, OrderStatusUpdate.CANCELLED, CLIENT],
+    [PrismaOrderStatus.PAID, OrderStatusUpdate.PROCESSING, MANAGER],
+  ])(
+    'reads a %s order under its row lock before deciding %s',
+    async (status, target, user) => {
+      orderFindFirst.mockResolvedValue(orderFixture(status));
+      orderFindUniqueOrThrow.mockResolvedValue(
+        orderFixture(PrismaOrderStatus.CANCELLED, { paidAt: PAID_AT }),
+      );
+
+      await service.updateStatus(ORDER_ID, { status: target }, user);
+
+      const [lock] = queryRaw.mock.calls[0];
+      expect(lock.strings.join('')).toContain('FROM orders');
+      expect(lock.strings.join('')).toContain('FOR UPDATE');
+      expect(lock.values).toEqual([ORDER_ID]);
+      expect(queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        orderFindFirst.mock.invocationCallOrder[0],
+      );
     },
   );
 

@@ -26,6 +26,7 @@ const ORDER_FOR_PAYMENT_SELECT = {
   totalAmount: true,
   paymentMethod: true,
   stripePaymentIntentId: true,
+  paidAt: true,
   items: {
     orderBy: { skuId: 'asc' },
     select: { skuId: true, productId: true, quantity: true },
@@ -238,10 +239,9 @@ export class StripeWebhookService {
       throw processingError('Payment Intent order was not found');
     }
 
-    if (
-      order.status === OrderStatus.PAID &&
-      order.stripePaymentIntentId === intent.id
-    ) {
+    // paidAt stays set once this intent paid the order, through processing,
+    // shipping and a later cancellation, so a repeat is settled in each.
+    if (order.paidAt !== null && order.stripePaymentIntentId === intent.id) {
       return { orderId: order.id, notificationIds: [] };
     }
     if (

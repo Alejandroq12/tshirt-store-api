@@ -294,6 +294,14 @@ export class OrdersService {
     this.requireRoleFor(input.status, user.role);
 
     const result = await this.prisma.$transaction(async (transaction) => {
+      // The status decides the branch, so it is read under the row lock. Read
+      // unlocked, a webhook payment or a manager move committing meanwhile
+      // made the guarded update match nothing, and a cancellation the new
+      // status allows answered 409.
+      await transaction.$queryRaw(
+        Prisma.sql`SELECT id FROM orders WHERE id = ${orderId}::uuid FOR UPDATE`,
+      );
+
       const current = await transaction.order.findFirst({
         where: {
           id: orderId,
