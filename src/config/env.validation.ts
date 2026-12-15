@@ -17,6 +17,7 @@ import {
   validateSync,
 } from 'class-validator';
 
+import { DURATION, durationMilliseconds } from './duration';
 import { isPublishedPlaceholder } from './published-placeholders';
 
 export const placeholderMessage = (variable: string): string =>
@@ -37,8 +38,6 @@ export enum LogLevel {
   Trace = 'trace',
   Silent = 'silent',
 }
-
-const DURATION = /^\d+(ms|s|m|h|d|w|y)$/;
 
 const STRIPE_API_VERSION = /^\d{4}-\d{2}-\d{2}(\.[a-z]+)?$/;
 
@@ -97,6 +96,23 @@ class TrustProxyConstraint implements ValidatorConstraintInterface {
   }
 }
 
+// A JWT's exp is a whole second, so a TTL under one second signs a token that
+// is already expired, and a reset token created with it is too.
+const MINIMUM_DURATION_MS = 1_000;
+
+@ValidatorConstraint({ name: 'durationRange' })
+class DurationRangeConstraint implements ValidatorConstraintInterface {
+  validate(value: unknown): boolean {
+    if (typeof value !== 'string' || !DURATION.test(value)) return false;
+    return durationMilliseconds(value) >= MINIMUM_DURATION_MS;
+  }
+}
+
+const IsUsableDuration = () =>
+  Validate(DurationRangeConstraint, {
+    message: ({ property }) => `${property} must be at least 1s`,
+  });
+
 export class EnvironmentVariables {
   @IsEnum(NodeEnvironment)
   NODE_ENV!: NodeEnvironment;
@@ -136,6 +152,7 @@ export class EnvironmentVariables {
   @Matches(DURATION, {
     message: 'JWT_ACCESS_TTL must be a duration such as 15m or 3600s',
   })
+  @IsUsableDuration()
   JWT_ACCESS_TTL!: string;
 
   @MinLength(32, {
@@ -146,11 +163,13 @@ export class EnvironmentVariables {
   @Matches(DURATION, {
     message: 'JWT_REFRESH_TTL must be a duration such as 30d',
   })
+  @IsUsableDuration()
   JWT_REFRESH_TTL!: string;
 
   @Matches(DURATION, {
     message: 'PASSWORD_RESET_TOKEN_TTL must be a duration such as 1h',
   })
+  @IsUsableDuration()
   PASSWORD_RESET_TOKEN_TTL!: string;
 
   @Type(() => Number)

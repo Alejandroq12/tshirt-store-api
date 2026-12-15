@@ -156,6 +156,33 @@ describe('validateEnvironment', () => {
     });
   });
 
+  describe('durations', () => {
+    const TTLS = [
+      'JWT_ACCESS_TTL',
+      'JWT_REFRESH_TTL',
+      'PASSWORD_RESET_TOKEN_TTL',
+    ] as const;
+
+    it.each(
+      TTLS.flatMap((variable) =>
+        ['0s', '0m', '999ms'].map((value) => [variable, value]),
+      ),
+    )(
+      'refuses %s=%s, which issues a token that is already expired',
+      (variable, value) => {
+        expect(() =>
+          validateEnvironment({ ...completeEnvironment(), [variable]: value }),
+        ).toThrow(`${variable} must be at least 1s`);
+      },
+    );
+
+    it.each(TTLS)('accepts %s=1s', (variable) => {
+      expect(() =>
+        validateEnvironment({ ...completeEnvironment(), [variable]: '1s' }),
+      ).not.toThrow();
+    });
+  });
+
   describe('TRUST_PROXY', () => {
     it('defaults to not trusting any proxy', () => {
       const { ...withoutTrustProxy } = completeEnvironment();
