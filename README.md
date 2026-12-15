@@ -312,6 +312,11 @@ Editor.
 - Page size has no maximum because the current contract defines none. A
   `limit` or `offset` above 9007199254740991 (2^53 − 1) is rejected with 422,
   because no JavaScript number holds it exactly.
+- `GET /v1/me/orders` reads its `from` and `to` bounds to the millisecond,
+  as a JavaScript `Date` holds them, while `createdAt` is stored to the
+  microsecond. An order created in the last fraction of a millisecond before
+  an inclusive `to`, such as `23:59:59.9995` against `23:59:59.999999Z`, is
+  left out.
 - `GET /v1/me/cart` can still show a `lineTotal` or `subtotalAmount` above
   `99999999.99`, outside the contract's amount pattern. Adding or updating an
   item bounds only that line at that moment; the subtotal of several lines, or
