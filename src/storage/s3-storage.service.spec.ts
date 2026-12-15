@@ -3,6 +3,7 @@ import {
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
+import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import type { EnvironmentVariables } from '../config/env.validation';
@@ -154,6 +155,71 @@ describe('S3StorageService', () => {
           contentType: 'image/png',
         }),
       ).rejects.toThrow('AccessDenied');
+    });
+
+    it('deletes the key of a failed PUT, which S3 may still have stored', async () => {
+      const commands: unknown[] = [];
+      jest.spyOn(S3Client.prototype, 'send').mockImplementation(((
+        command: unknown,
+      ) => {
+        commands.push(command);
+        return command instanceof PutObjectCommand
+          ? Promise.reject(new Error('TimeoutError'))
+          : Promise.resolve(undefined);
+      }) as never);
+
+      await expect(
+        serviceWith().upload({
+          body: Buffer.from('a'),
+          contentType: 'image/png',
+          prefix: 'products/abc',
+        }),
+      ).rejects.toThrow('TimeoutError');
+
+      const [put, removal] = commands as [
+        PutObjectCommand,
+        DeleteObjectCommand,
+      ];
+      expect(removal).toBeInstanceOf(DeleteObjectCommand);
+      expect(removal.input).toEqual({
+        Bucket: 'tshirt-store-images-dev',
+        Key: put.input.Key,
+      });
+    });
+
+    it('logs, never throws, when that delete fails too', async () => {
+      const logged = jest
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      jest
+        .spyOn(S3Client.prototype, 'send')
+        .mockImplementation(((command: unknown) =>
+          Promise.reject(
+            Object.assign(
+              new Error(
+                command instanceof PutObjectCommand
+                  ? 'TimeoutError'
+                  : 'SlowDown',
+              ),
+              { name: 'S3ServiceException' },
+            ),
+          )) as never);
+
+      await expect(
+        serviceWith().upload({
+          body: Buffer.from('a'),
+          contentType: 'image/png',
+        }),
+      ).rejects.toThrow('TimeoutError');
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(logged).toHaveBeenCalledWith(
+        expect.objectContaining({
+          key: expect.stringMatching(/\.png$/) as unknown,
+          error: 'S3ServiceException',
+        }),
+        'The object of a failed upload was not removed',
+      );
     });
 
     it('maps each accepted content type to its own extension', async () => {
