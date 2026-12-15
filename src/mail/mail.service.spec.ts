@@ -84,6 +84,22 @@ describe('MailService', () => {
       );
     });
 
+    it('refuses to send credentials over a connection STARTTLS did not encrypt', () => {
+      serviceWith({ SMTP_USER: 'apikey', SMTP_PASSWORD: 'secret' });
+
+      expect(createTransportMock).toHaveBeenCalledWith(
+        expect.objectContaining({ requireTLS: true }),
+      );
+    });
+
+    it('still reaches a local server without TLS when no credentials are set', () => {
+      serviceWith();
+
+      expect(createTransportMock.mock.calls[0][0]).not.toHaveProperty(
+        'requireTLS',
+      );
+    });
+
     it('sends no credentials when only one half is configured', () => {
       serviceWith({ SMTP_USER: 'apikey' });
 

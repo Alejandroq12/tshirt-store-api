@@ -41,7 +41,11 @@ export class MailService implements OnModuleDestroy {
       port: config.get('SMTP_PORT', { infer: true }),
       secure: config.get('SMTP_SECURE', { infer: true }),
       ...SMTP_TIMEOUTS,
-      ...(user && pass ? { auth: { user, pass } } : {}),
+      // On a plain connection nodemailer upgrades only when the server
+      // advertises STARTTLS, so a path that strips it receives the password
+      // in clear text. With credentials, no upgrade means no AUTH. A local
+      // catcher such as Mailpit takes no credentials and stays reachable.
+      ...(user && pass ? { auth: { user, pass }, requireTLS: true } : {}),
     });
   }
 
