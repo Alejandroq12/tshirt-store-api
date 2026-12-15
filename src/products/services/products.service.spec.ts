@@ -724,6 +724,14 @@ describe('ProductsService', () => {
     });
   });
 
+  it('answers with the stored product id when the path names it in upper case', async () => {
+    productFindFirst.mockResolvedValue({ id: PRODUCT.id });
+
+    await expect(
+      service.setLiked(PRODUCT.id.toUpperCase(), { liked: false }, CLIENT),
+    ).resolves.toEqual({ productId: PRODUCT.id, liked: false });
+  });
+
   it('uses the same upsert when a client likes a product twice', async () => {
     productFindFirst.mockResolvedValue({ id: PRODUCT.id });
 

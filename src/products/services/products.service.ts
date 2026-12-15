@@ -267,7 +267,9 @@ export class ProductsService {
       });
     }
 
-    return { productId, liked: input.liked };
+    // PostgreSQL matched the path id in any case; the stored id is the one
+    // every other response carries.
+    return { productId: product.id, liked: input.liked };
   }
 
   private async requireCategory(
