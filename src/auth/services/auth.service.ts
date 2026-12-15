@@ -192,7 +192,7 @@ export class AuthService {
       },
     });
 
-    await this.notify(
+    this.notify(
       {
         to: user.email,
         subject: 'Reset your password',
@@ -242,7 +242,7 @@ export class AuthService {
       return token.user.email;
     });
 
-    await this.sendPasswordChanged(email);
+    this.sendPasswordChanged(email);
   }
 
   async changePassword(
@@ -280,7 +280,7 @@ export class AuthService {
       });
     });
 
-    await this.sendPasswordChanged(stored.email);
+    this.sendPasswordChanged(stored.email);
   }
 
   async isSessionActive(user: SessionPrincipal): Promise<boolean> {
@@ -333,8 +333,8 @@ export class AuthService {
     };
   }
 
-  private sendPasswordChanged(email: string): Promise<void> {
-    return this.notify(
+  private sendPasswordChanged(email: string): void {
+    this.notify(
       {
         to: email,
         subject: 'Your password was changed',
@@ -344,14 +344,16 @@ export class AuthService {
     );
   }
 
-  private async notify(message: EmailMessage, purpose: string): Promise<void> {
-    try {
-      await this.mail.send(message);
-    } catch (error) {
+  // The response does not wait for SMTP. A known address on forgot-password
+  // otherwise answered as late as the SMTP time limits allow while an
+  // unknown one answered at once, and a slow server could hold a reset or
+  // change that had already committed past Heroku's 30 s router limit.
+  private notify(message: EmailMessage, purpose: string): void {
+    this.mail.send(message).catch((error: unknown) => {
       this.logger.error(
         providerErrorLog(error),
         `${purpose} notification was not delivered`,
       );
-    }
+    });
   }
 }

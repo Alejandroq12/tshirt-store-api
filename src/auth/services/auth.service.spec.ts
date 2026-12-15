@@ -647,6 +647,62 @@ describe('AuthService', () => {
     ).rejects.toThrow(UnauthorizedException);
   });
 
+  describe('when the mail server does not answer', () => {
+    const SESSION = {
+      id: USER.id,
+      role: UserRole.CLIENT,
+      sessionId: '22222222-2222-4222-8222-222222222222',
+    };
+
+    // A send that never settles stands in for SMTP stalling up to its time
+    // limits; each operation must answer without waiting for it.
+    beforeEach(() => {
+      send.mockReturnValue(new Promise<void>(() => undefined));
+    });
+
+    it('answers forgot-password for a known address without waiting', async () => {
+      userFindUnique.mockResolvedValue({ id: USER.id, email: USER.email });
+
+      await expect(
+        serviceWith().forgotPassword(USER.email),
+      ).resolves.toBeUndefined();
+      expect(send).toHaveBeenCalledTimes(1);
+    });
+
+    it('answers a committed reset without waiting', async () => {
+      resetFindUnique.mockResolvedValue({
+        id: '33333333-3333-4333-8333-333333333333',
+        userId: USER.id,
+        expiresAt: new Date('2026-08-28T13:00:00.000Z'),
+        usedAt: null,
+        user: { email: USER.email },
+      });
+
+      await expect(
+        serviceWith().resetPassword({
+          resetToken: 'reset-token',
+          newPassword: 'replacement-password',
+        }),
+      ).resolves.toBeUndefined();
+      expect(send).toHaveBeenCalledTimes(1);
+    });
+
+    it('answers a committed password change without waiting', async () => {
+      userFindUnique.mockResolvedValue({
+        email: USER.email,
+        passwordHash: USER.passwordHash,
+      });
+
+      await expect(
+        serviceWith().changePassword(SESSION, {
+          currentPassword: 'example-password',
+          newPassword: 'replacement-password',
+        }),
+      ).resolves.toBeUndefined();
+      expect(send).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('when the email cannot be sent', () => {
     beforeEach(() => {
       jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
