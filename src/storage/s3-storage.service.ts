@@ -5,10 +5,11 @@ import {
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
-import { Injectable, OnModuleDestroy } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import type { EnvironmentVariables } from '../config/env.validation';
+import { providerErrorLog } from '../logging/provider-error';
 import {
   IMAGE_CONTENT_TYPES,
   type ImageContentType,
@@ -36,6 +37,7 @@ export const S3_MAX_ATTEMPTS = 2;
 
 @Injectable()
 export class S3StorageService implements OnModuleDestroy {
+  private readonly logger = new Logger(S3StorageService.name);
   private readonly client: S3Client;
   private readonly bucket: string;
   private readonly region: string;
@@ -64,14 +66,23 @@ export class S3StorageService implements OnModuleDestroy {
   }: UploadRequest): Promise<StoredObject> {
     const key = this.buildKey(contentType, prefix);
 
-    await this.client.send(
-      new PutObjectCommand({
-        Bucket: this.bucket,
-        Key: key,
-        Body: body,
-        ContentType: contentType,
-      }),
-    );
+    try {
+      await this.client.send(
+        new PutObjectCommand({
+          Bucket: this.bucket,
+          Key: key,
+          Body: body,
+          ContentType: contentType,
+        }),
+      );
+    } catch (error) {
+      // A PUT that timed out or lost its response may still have stored the
+      // object, and no caller knows its key. Deleting a missing key succeeds,
+      // so the delete is always safe; it is not awaited, so the failure is
+      // answered without waiting out a second round of S3 time limits.
+      void this.removeAfterFailedPut(key);
+      throw error;
+    }
 
     return { key, url: this.publicUrl(key) };
   }
@@ -80,6 +91,17 @@ export class S3StorageService implements OnModuleDestroy {
     await this.client.send(
       new DeleteObjectCommand({ Bucket: this.bucket, Key: key }),
     );
+  }
+
+  private async removeAfterFailedPut(key: string): Promise<void> {
+    try {
+      await this.remove(key);
+    } catch (error) {
+      this.logger.error(
+        { key, ...providerErrorLog(error) },
+        'The object of a failed upload was not removed',
+      );
+    }
   }
 
   publicUrl(key: string): string {

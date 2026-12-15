@@ -362,6 +362,15 @@ Editor.
   is lost, a retry answers 409 because the order already has an intent, as
   "Only one Payment Intent may exist per order" requires; the client cancels
   the order and orders again.
+- A client cannot unlike a product while it is inactive: `setProductLiked`
+  answers 404 for a product the caller cannot see, in either direction. The
+  like stays, so if the product returns to active and runs low the client is
+  in the low-stock audience.
+- `stockQuantity` on `PATCH /v1/skus/{skuId}` replaces the stock; it is not a
+  delta and carries no version. A manager who counted stock before a sale
+  committed and sends that count afterwards erases the sale's decrement. The
+  product lock orders the two writes but cannot tell which value the manager
+  meant.
 - A cart's `updatedAt` is the cart row's own timestamp. Adding, changing, or
   removing an item writes only `cart_items`, so it does not move; the contract
   does not say what the field tracks.
