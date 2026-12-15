@@ -7,7 +7,10 @@ import {
   SEND_STOCK_NOTIFICATION_JOB,
   type StockNotificationJob,
 } from '../stock-notification.queue';
-import { StockNotificationWorker } from './stock-notification.worker';
+import {
+  RECORD_SENT_RETRY_DELAYS_MS,
+  StockNotificationWorker,
+} from './stock-notification.worker';
 
 const NOTIFICATION_ID = '11111111-1111-4111-8111-111111111111';
 const NOW = new Date('2026-09-04T12:00:00.000Z');
@@ -155,6 +158,44 @@ describe('StockNotificationWorker', () => {
 
     await expect(worker.process(job())).rejects.toBe(failure);
     expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  describe('after SMTP accepted the email', () => {
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('retries recording it rather than letting BullMQ send it again', async () => {
+      jest.useFakeTimers();
+      updateMany
+        .mockRejectedValueOnce(new Error('connection reset'))
+        .mockResolvedValueOnce({ count: 1 });
+
+      const processing = worker.process(job());
+      await jest.advanceTimersByTimeAsync(RECORD_SENT_RETRY_DELAYS_MS[0]);
+
+      await expect(processing).resolves.toBeUndefined();
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(updateMany).toHaveBeenCalledTimes(2);
+      expect(updateMany.mock.calls[1]).toEqual(updateMany.mock.calls[0]);
+    });
+
+    it('fails the job once the database stays unreachable', async () => {
+      jest.useFakeTimers();
+      const failure = new Error('database unreachable');
+      updateMany.mockRejectedValue(failure);
+
+      const processing = worker.process(job());
+      const settled = expect(processing).rejects.toBe(failure);
+      await jest.advanceTimersByTimeAsync(
+        RECORD_SENT_RETRY_DELAYS_MS.reduce((total, delay) => total + delay, 0),
+      );
+
+      await settled;
+      expect(updateMany).toHaveBeenCalledTimes(
+        RECORD_SENT_RETRY_DELAYS_MS.length + 1,
+      );
+    });
   });
 
   it('refuses to send without the required product image', async () => {

@@ -7,6 +7,8 @@ import { config as loadEnvironmentFiles } from 'dotenv';
 import { validateEnvironment } from '../src/config/env.validation';
 import { validateSeedEnvironment } from '../src/config/seed-env.validation';
 import { CATALOG } from './catalog';
+import { seedManager } from './seed-manager';
+import { seedSku } from './seed-sku';
 
 loadEnvironmentFiles({ path: ['.env.seed', '.env'], quiet: true });
 
@@ -18,23 +20,17 @@ async function seed(): Promise<void> {
 
   const email = seedEnv.SEED_MANAGER_EMAIL.toLowerCase();
 
-  const passwordHash = await argon2.hash(seedEnv.SEED_MANAGER_PASSWORD, {
-    type: argon2.argon2id,
-    memoryCost: env.PASSWORD_HASH_MEMORY_KIB,
-    timeCost: env.PASSWORD_HASH_TIME_COST,
-    parallelism: env.PASSWORD_HASH_PARALLELISM,
-  });
-
-  const manager = await prisma.user.upsert({
-    where: { email },
-    update: { passwordHash },
-    create: {
-      email,
-      passwordHash,
-      firstName: 'Store',
-      lastName: 'Manager',
-      role: 'MANAGER',
-    },
+  const manager = await seedManager(prisma, {
+    email,
+    password: seedEnv.SEED_MANAGER_PASSWORD,
+    hash: (password) =>
+      argon2.hash(password, {
+        type: argon2.argon2id,
+        memoryCost: env.PASSWORD_HASH_MEMORY_KIB,
+        timeCost: env.PASSWORD_HASH_TIME_COST,
+        parallelism: env.PASSWORD_HASH_PARALLELISM,
+      }),
+    verify: (passwordHash, password) => argon2.verify(passwordHash, password),
   });
 
   let productCount = 0;
@@ -75,20 +71,15 @@ async function seed(): Promise<void> {
       productCount += 1;
 
       for (const sku of product.skus) {
-        // An existing SKU keeps its live price and stock: overwriting them
-        // would undo sales and price changes, outside the product lock and
-        // the low-stock cycle.
-        await prisma.productSku.upsert({
-          where: { skuCode: sku.skuCode },
-          update: {},
-          create: { productId: record.id, ...sku },
-        });
+        await seedSku(prisma, record.id, sku);
         skuCount += 1;
       }
     }
   }
 
-  console.log(`seeded manager    ${manager.email} (${manager.role})`);
+  console.log(
+    `seeded manager    ${manager.email} (${manager.role}, password ${manager.password})`,
+  );
   console.log(`seeded categories ${CATALOG.length}`);
   console.log(`seeded products   ${productCount} (all inactive)`);
   console.log(`seeded skus       ${skuCount}`);

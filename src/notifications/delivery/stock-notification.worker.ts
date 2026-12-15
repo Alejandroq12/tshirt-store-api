@@ -24,6 +24,12 @@ const escapeHtml = (value: string): string =>
       })[character]!,
   );
 
+// SMTP has accepted the email by the time sent_at is written. A failed write
+// that reaches BullMQ reruns the whole job, which sends the email again, so a
+// short database blip is retried here. The waits stay well inside BullMQ's
+// 30 s job lock.
+export const RECORD_SENT_RETRY_DELAYS_MS = [250, 1_000, 3_000] as const;
+
 @Injectable()
 @Processor(STOCK_NOTIFICATION_QUEUE, { concurrency: 5 })
 export class StockNotificationWorker extends WorkerHost {
@@ -85,10 +91,26 @@ export class StockNotificationWorker extends WorkerHost {
       html: `<p>${productName} is low in stock.</p><img src="${imageUrl}" alt="${productName}">`,
     });
 
-    await this.prisma.stockNotification.updateMany({
-      where: { id: notification.id, sentAt: null },
-      data: { sentAt: new Date(), stockAtSend },
-    });
+    await this.recordSent(notification.id, new Date(), stockAtSend);
+  }
+
+  private async recordSent(
+    id: string,
+    sentAt: Date,
+    stockAtSend: number,
+  ): Promise<void> {
+    for (const delay of [...RECORD_SENT_RETRY_DELAYS_MS, null]) {
+      try {
+        await this.prisma.stockNotification.updateMany({
+          where: { id, sentAt: null },
+          data: { sentAt, stockAtSend },
+        });
+        return;
+      } catch (error) {
+        if (delay === null) throw error;
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
+    }
   }
 
   @OnWorkerEvent('failed')
