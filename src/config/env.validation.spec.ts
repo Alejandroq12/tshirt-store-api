@@ -204,6 +204,28 @@ describe('validateEnvironment', () => {
     });
   });
 
+  describe('PASSWORD_RESET_RATE_TTL_SECONDS', () => {
+    const withWindow = (seconds: string) => ({
+      ...completeEnvironment(),
+      PASSWORD_RESET_RATE_TTL_SECONDS: seconds,
+    });
+
+    it.each(['2147484', '2592000'])(
+      'refuses %s, past the longest delay a timer can wait',
+      (seconds) => {
+        expect(() => validateEnvironment(withWindow(seconds))).toThrow(
+          /PASSWORD_RESET_RATE_TTL_SECONDS must not be greater than 2147483/,
+        );
+      },
+    );
+
+    it('accepts 2147483, the longest window a timer can hold', () => {
+      expect(validateEnvironment(withWindow('2147483'))).toMatchObject({
+        PASSWORD_RESET_RATE_TTL_SECONDS: 2147483,
+      });
+    });
+  });
+
   describe('TRUST_PROXY', () => {
     it('defaults to not trusting any proxy', () => {
       const { ...withoutTrustProxy } = completeEnvironment();

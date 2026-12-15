@@ -126,6 +126,8 @@ const IsUsableDuration = () =>
     message: ({ property }) => `${property} must be between 1s and 100y`,
   });
 
+const MAX_TIMER_SECONDS = Math.floor((2 ** 31 - 1) / 1000);
+
 export class EnvironmentVariables {
   @IsEnum(NodeEnvironment)
   NODE_ENV!: NodeEnvironment;
@@ -212,6 +214,12 @@ export class EnvironmentVariables {
   @Type(() => Number)
   @IsInt({ message: 'PASSWORD_RESET_RATE_TTL_SECONDS must be an integer' })
   @Min(1)
+  // The throttler expires each window with setTimeout, which runs a delay
+  // above 2^31 - 1 ms after 1 ms instead, so a longer window let every
+  // request through.
+  @Max(MAX_TIMER_SECONDS, {
+    message: `PASSWORD_RESET_RATE_TTL_SECONDS must not be greater than ${MAX_TIMER_SECONDS} (about 24 days)`,
+  })
   PASSWORD_RESET_RATE_TTL_SECONDS!: number;
 
   @Matches(/^[A-Z]{3}$/, {
