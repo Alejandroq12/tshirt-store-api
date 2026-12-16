@@ -26,4 +26,15 @@ describe('durationMilliseconds', () => {
       expect(() => durationMilliseconds(duration)).toThrow('Invalid duration');
     },
   );
+
+  it('accepts a duration just inside the safe integer range', () => {
+    expect(durationMilliseconds('200000y')).toBe(200000 * 31_536_000_000);
+  });
+
+  it.each(['300000y', '9007199254740992ms'])(
+    'refuses %p, which is past the safe integer range',
+    (duration) => {
+      expect(() => durationMilliseconds(duration)).toThrow('Invalid duration');
+    },
+  );
 });
