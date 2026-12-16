@@ -1,4 +1,4 @@
-import { durationMilliseconds } from './duration';
+import { DURATION, durationMilliseconds } from './duration';
 
 describe('durationMilliseconds', () => {
   it.each([
@@ -35,6 +35,19 @@ describe('durationMilliseconds', () => {
     'refuses %p, which is past the safe integer range',
     (duration) => {
       expect(() => durationMilliseconds(duration)).toThrow('Invalid duration');
+    },
+  );
+});
+
+describe('DURATION', () => {
+  it('matches a whole duration', () => {
+    expect(DURATION.test('15m')).toBe(true);
+  });
+
+  it.each(['x15m', '15mx'])(
+    'does not match %p, which has extra text',
+    (value) => {
+      expect(DURATION.test(value)).toBe(false);
     },
   );
 });
