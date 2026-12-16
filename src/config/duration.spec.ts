@@ -19,4 +19,11 @@ describe('durationMilliseconds', () => {
       expect(() => durationMilliseconds(duration)).toThrow('Invalid duration');
     },
   );
+
+  it.each(['-5m', '+5m', '1.5h', ' 5m', '5m ', '5 m'])(
+    'refuses %p, which carries a sign, decimals or spaces',
+    (duration) => {
+      expect(() => durationMilliseconds(duration)).toThrow('Invalid duration');
+    },
+  );
 });
