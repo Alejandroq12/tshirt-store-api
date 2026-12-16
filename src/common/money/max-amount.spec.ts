@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 
-import { exceedsMaxAmount } from './max-amount';
+import { MAX_AMOUNT, exceedsMaxAmount } from './max-amount';
 
 describe('exceedsMaxAmount', () => {
   it('accepts the largest decimal(10,2) amount', () => {
@@ -13,5 +13,11 @@ describe('exceedsMaxAmount', () => {
 
   it.each(['0.00', '25.50'])('accepts %s', (amount) => {
     expect(exceedsMaxAmount(new Prisma.Decimal(amount))).toBe(false);
+  });
+});
+
+describe('MAX_AMOUNT', () => {
+  it('fits the contract Amount pattern', () => {
+    expect(MAX_AMOUNT).toMatch(/^(0|[1-9]\d{0,7})\.\d{2}$/);
   });
 });
