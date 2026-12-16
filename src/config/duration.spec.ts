@@ -12,4 +12,11 @@ describe('durationMilliseconds', () => {
   ])('converts %s to %i milliseconds', (duration, milliseconds) => {
     expect(durationMilliseconds(duration)).toBe(milliseconds);
   });
+
+  it.each(['15', 'm', '', '10x', '10S'])(
+    'refuses %p, which has no unit or an unknown one',
+    (duration) => {
+      expect(() => durationMilliseconds(duration)).toThrow('Invalid duration');
+    },
+  );
 });
