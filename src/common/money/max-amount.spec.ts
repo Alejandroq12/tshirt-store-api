@@ -10,4 +10,8 @@ describe('exceedsMaxAmount', () => {
   it('flags an amount one cent over the limit', () => {
     expect(exceedsMaxAmount(new Prisma.Decimal('100000000.00'))).toBe(true);
   });
+
+  it.each(['0.00', '25.50'])('accepts %s', (amount) => {
+    expect(exceedsMaxAmount(new Prisma.Decimal(amount))).toBe(false);
+  });
 });
