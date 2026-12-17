@@ -146,6 +146,22 @@ describe('ImagesService', () => {
     expect(storageUpload).toHaveBeenCalledTimes(1);
   });
 
+  it('stores the object under the stored product id when the path names it in upper case', async () => {
+    const response = await service.upload(
+      PRODUCT_ID.toUpperCase(),
+      {},
+      { body: Buffer.from('image'), contentType: 'image/webp' },
+    );
+
+    expect(storageUpload).toHaveBeenCalledWith(
+      expect.objectContaining({ prefix: `products/${PRODUCT_ID}` }),
+    );
+    expect(imageCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({ productId: PRODUCT_ID }) as object,
+    });
+    expect(response.productId).toBe(PRODUCT_ID);
+  });
+
   it('creates the first fallback image as the product primary', async () => {
     const response = await service.upload(
       PRODUCT_ID,
