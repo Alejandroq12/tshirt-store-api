@@ -112,9 +112,9 @@ operation; it does not expose a DELETE unlike operation.
 
 ## Low-stock notifications
 
-- Webhook decrements, paid-order cancellation restorations, SKU stock updates,
-  and SKU creation are serialized per Product by locking its Product row before
-  its SKU rows. Low stock is the aggregate SKU stock crossing from `> 3` to `<= 3`;
+- Webhook decrements, stock restorations on cancelling a paid or processing
+  order, SKU stock updates, and SKU creation are serialized per Product by
+  locking its Product row before its SKU rows. Low stock is the aggregate SKU stock crossing from `> 3` to `<= 3`;
   this includes jumps such as 5 to 2. Staying at or below 3 does not trigger
   another notification.
 - A client is in the audience when the product is active, they like it, and
