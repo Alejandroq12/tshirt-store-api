@@ -12,7 +12,7 @@ flowchart LR
   subgraph DELIVERY["SOURCE AND DELIVERY"]
     direction TB
     REPO["GitHub repository"]
-    CI["GitHub Actions CI<br/>lint · format · typecheck · OpenAPI<br/>build · unit · PostgreSQL and Redis e2e"]
+    CI["GitHub Actions CI<br/>lint · format · typecheck · OpenAPI<br/>build · unit · PostgreSQL and Redis e2e<br/>OpenAPI breaking-change check on PRs"]
     DEPLOY["Manual push to the<br/>Heroku Git remote"]
 
     REPO -->|"push / pull request"| CI

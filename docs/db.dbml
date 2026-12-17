@@ -142,9 +142,9 @@ Table products {
     ## low_stock_cycle
 
     Low-stock notifications are product-level because likes are product-level.
-    Webhook decrements, paid-order cancellation restorations, and SKU stock
-    updates lock the Product row before its SKU rows and compare aggregate SKU
-    stock before and after the change. A low-stock event is the downward
+    Webhook decrements, stock restorations on cancelling a paid or processing
+    order, SKU stock updates, and SKU creation lock the Product row before its
+    SKU rows and compare aggregate SKU stock before and after the change. A low-stock event is the downward
     crossing from > 3 to <= 3, including a jump such as 5 to 2.
     `low_stock_cycle` increments exactly once on the upward crossing from <= 3
     to > 3, so the next downward crossing can notify the same clients again.
@@ -440,12 +440,13 @@ Table stripe_webhook_events {
     decrements every order line and applies the related order and cart changes.
     An insufficient line leaves those mutations uncommitted and records the
     event error for retry or reconciliation; stock is never partly decremented.
-    A succeeded Payment Intent that matches no order by id or stored intent id
-    is marked processed with that reason and no order.
+    A succeeded Payment Intent is matched by its orderId metadata when that is
+    a UUID, otherwise by stored intent id; one that matches no order is marked
+    processed with that reason and no order.
 
-    The stock-notification queue adds the scheduled producer that scans
-    processed_at IS NULL and enqueues event IDs. Reconciliation workers then
-    claim rows with FOR UPDATE SKIP LOCKED and rerun the same idempotent handler.
+    The reconciliation queue runs a scan every 30 s that claims rows with
+    processed_at IS NULL using FOR UPDATE SKIP LOCKED and enqueues their IDs.
+    Each event job then locks its row and reruns the same idempotent handler.
     Partial index idx_webhook_pending in constraints.sql supports that scan
     without indexing completed events.
 

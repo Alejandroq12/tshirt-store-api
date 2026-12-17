@@ -67,6 +67,11 @@ operation; it does not expose a DELETE unlike operation.
 - Cart items are real mutable resources and may be deleted.
 - A client has at most one `pending` order (`uq_one_pending_order`). A second
   `POST /orders` before paying or cancelling the first returns 409.
+- Order status moves `pending` → `paid` only through a verified Stripe
+  webhook. A manager moves `paid` → `processing` → `shipped`. The client who
+  owns the order may cancel it while it is `pending`, `paid` or `processing`;
+  any other transition answers 409. Cancelling a `pending` order also cancels its
+  Payment Intent at Stripe after the cancellation commits.
 - Stock is decremented when a payment webhook marks an order paid, never when
   an item is added to a cart or when a pending order is created. The cart
   therefore reserves nothing.
@@ -77,20 +82,22 @@ operation; it does not expose a DELETE unlike operation.
   An insufficient line leaves all those values unchanged and the event stored
   as unprocessed with its error; partial stock deductions are forbidden.
 - A 204 webhook response acknowledges durable event receipt, not completed
-  business processing. A scheduled producer enqueues stored events with
-  `processed_at IS NULL`; reconciliation workers claim them without overlap and
-  rerun the same idempotent handler until processing succeeds. A succeeded
-  Payment Intent that matches no local order by id or by stored intent id — in
-  practice the one Stripe emits alongside a Checkout Session — is marked
-  processed with that reason recorded and no business action, so it is not
-  retried.
+  business processing. A scan scheduled every 30 s claims stored events with
+  `processed_at IS NULL` using `FOR UPDATE SKIP LOCKED` and enqueues their ids;
+  the reconciliation worker reruns the same idempotent handler on each until
+  processing succeeds. A succeeded Payment Intent is looked up by its
+  `orderId` metadata when that is a UUID, otherwise by stored intent id. One
+  that matches no local order — in practice the one Stripe emits alongside a
+  Checkout Session — is marked processed with that reason recorded and no
+  business action, so it is not retried.
 - For a Payment Intent, cart reconciliation subtracts the frozen order quantity
   from the current cart quantity for each SKU. A positive remainder is kept,
   a zero-or-negative remainder deletes the row, and a missing row is ignored.
   Thus the webhook never removes more than the paid quantity. Payment Link
   purchases do not alter a cart.
-- Cancelling a paid order returns its items' quantities to stock. The money is
-  refunded through Stripe outside this API and no field represents it.
+- Cancelling a paid or processing order returns its items' quantities to
+  stock. The money is refunded through Stripe outside this API and no field
+  represents it.
 
 ## Sessions and passwords
 
@@ -106,9 +113,9 @@ operation; it does not expose a DELETE unlike operation.
 
 ## Low-stock notifications
 
-- Webhook decrements, paid-order cancellation restorations, SKU stock updates,
-  and SKU creation are serialized per Product by locking its Product row before
-  its SKU rows. Low stock is the aggregate SKU stock crossing from `> 3` to `<= 3`;
+- Webhook decrements, stock restorations on cancelling a paid or processing
+  order, SKU stock updates, and SKU creation are serialized per Product by
+  locking its Product row before its SKU rows. Low stock is the aggregate SKU stock crossing from `> 3` to `<= 3`;
   this includes jumps such as 5 to 2. Staying at or below 3 does not trigger
   another notification.
 - A client is in the audience when the product is active, they like it, and
