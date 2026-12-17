@@ -82,9 +82,10 @@ operation; it does not expose a DELETE unlike operation.
   An insufficient line leaves all those values unchanged and the event stored
   as unprocessed with its error; partial stock deductions are forbidden.
 - A 204 webhook response acknowledges durable event receipt, not completed
-  business processing. A scheduled producer enqueues stored events with
-  `processed_at IS NULL`; reconciliation workers claim them without overlap and
-  rerun the same idempotent handler until processing succeeds. A succeeded
+  business processing. A scan scheduled every 30 s claims stored events with
+  `processed_at IS NULL` using `FOR UPDATE SKIP LOCKED` and enqueues their ids;
+  the reconciliation worker reruns the same idempotent handler on each until
+  processing succeeds. A succeeded
   Payment Intent that matches no local order by id or by stored intent id — in
   practice the one Stripe emits alongside a Checkout Session — is marked
   processed with that reason recorded and no business action, so it is not
