@@ -67,6 +67,11 @@ operation; it does not expose a DELETE unlike operation.
 - Cart items are real mutable resources and may be deleted.
 - A client has at most one `pending` order (`uq_one_pending_order`). A second
   `POST /orders` before paying or cancelling the first returns 409.
+- Order status moves `pending` → `paid` only through a verified Stripe
+  webhook. A manager moves `paid` → `processing` → `shipped`. The client who
+  owns the order may cancel it while it is `pending`, `paid` or `processing`;
+  any other transition answers 409. Cancelling a `pending` order also cancels its
+  Payment Intent at Stripe after the cancellation commits.
 - Stock is decremented when a payment webhook marks an order paid, never when
   an item is added to a cart or when a pending order is created. The cart
   therefore reserves nothing.
