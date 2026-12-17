@@ -89,8 +89,9 @@ operation; it does not expose a DELETE unlike operation.
   a zero-or-negative remainder deletes the row, and a missing row is ignored.
   Thus the webhook never removes more than the paid quantity. Payment Link
   purchases do not alter a cart.
-- Cancelling a paid order returns its items' quantities to stock. The money is
-  refunded through Stripe outside this API and no field represents it.
+- Cancelling a paid or processing order returns its items' quantities to
+  stock. The money is refunded through Stripe outside this API and no field
+  represents it.
 
 ## Sessions and passwords
 
