@@ -142,9 +142,9 @@ Table products {
     ## low_stock_cycle
 
     Low-stock notifications are product-level because likes are product-level.
-    Webhook decrements, paid-order cancellation restorations, and SKU stock
-    updates lock the Product row before its SKU rows and compare aggregate SKU
-    stock before and after the change. A low-stock event is the downward
+    Webhook decrements, stock restorations on cancelling a paid or processing
+    order, SKU stock updates, and SKU creation lock the Product row before its
+    SKU rows and compare aggregate SKU stock before and after the change. A low-stock event is the downward
     crossing from > 3 to <= 3, including a jump such as 5 to 2.
     `low_stock_cycle` increments exactly once on the upward crossing from <= 3
     to > 3, so the next downward crossing can notify the same clients again.
