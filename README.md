@@ -290,8 +290,9 @@ Editor.
 - Cancelling a pending Order cancels its Stripe Payment Intent after the
   cancellation commits. If that call fails, it is logged and the intent stays
   open; the webhook will not pay a cancelled Order, so a late payment stays a
-  pending event for manual reconciliation. Cancelling a paid Order restores
-  stock but refunds nothing: the money goes back through Stripe by hand.
+  pending event for manual reconciliation. Cancelling a paid or processing
+  Order restores stock but refunds nothing: the money goes back through Stripe
+  by hand.
 - Permanent webhook errors have no dead-letter state. Only a succeeded Payment
   Intent that matches no local order — in practice the one Stripe emits
   alongside a Checkout Session — is marked processed, with the reason recorded.
