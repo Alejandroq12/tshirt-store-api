@@ -440,8 +440,9 @@ Table stripe_webhook_events {
     decrements every order line and applies the related order and cart changes.
     An insufficient line leaves those mutations uncommitted and records the
     event error for retry or reconciliation; stock is never partly decremented.
-    A succeeded Payment Intent that matches no order by id or stored intent id
-    is marked processed with that reason and no order.
+    A succeeded Payment Intent is matched by its orderId metadata when that is
+    a UUID, otherwise by stored intent id; one that matches no order is marked
+    processed with that reason and no order.
 
     The reconciliation queue runs a scan every 30 s that claims rows with
     processed_at IS NULL using FOR UPDATE SKIP LOCKED and enqueues their IDs.
