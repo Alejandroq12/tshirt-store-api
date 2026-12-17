@@ -38,6 +38,7 @@ describe('SkusService', () => {
   const skuCreate = jest.fn();
   const skuFindFirst = jest.fn();
   const skuFindUnique = jest.fn();
+  const skuFindUniqueOrThrow = jest.fn();
   const skuUpdate = jest.fn();
   const queryRaw = jest.fn();
   const transaction = jest.fn();
@@ -49,6 +50,7 @@ describe('SkusService', () => {
     productSku: {
       create: skuCreate,
       findUnique: skuFindUnique,
+      findUniqueOrThrow: skuFindUniqueOrThrow,
       update: skuUpdate,
     },
     $queryRaw: queryRaw,
@@ -73,10 +75,8 @@ describe('SkusService', () => {
     skuCreate.mockResolvedValue(SKU);
     skuFindFirst.mockResolvedValue(null);
     productFindUnique.mockResolvedValue({ deletedAt: null });
-    skuFindUnique.mockResolvedValue({
-      productId: SKU.productId,
-      skuCode: SKU.skuCode,
-    });
+    skuFindUnique.mockResolvedValue({ productId: SKU.productId });
+    skuFindUniqueOrThrow.mockResolvedValue({ skuCode: SKU.skuCode });
     skuUpdate.mockResolvedValue(SKU);
     queryRaw.mockResolvedValue([{ id: SKU.productId }]);
     transaction.mockImplementation(
@@ -461,7 +461,7 @@ describe('SkusService', () => {
 
     expect(skuFindUnique).toHaveBeenCalledWith({
       where: { id: SKU.id },
-      select: { productId: true, skuCode: true },
+      select: { productId: true },
     });
     const [lock] = queryRaw.mock.calls[0] as [Prisma.Sql];
     expect(lock.strings.join('')).toContain(
@@ -522,6 +522,20 @@ describe('SkusService', () => {
         stockQuantity: 2,
       },
     });
+  });
+
+  it('compares the requested code with the one read under the lock', async () => {
+    // Renamed to CREW-BLUE-L and retired after the first read, before the lock.
+    skuFindUniqueOrThrow.mockResolvedValue({ skuCode: 'CREW-BLUE-L' });
+    productFindUnique.mockResolvedValue({ deletedAt: NOW });
+
+    await expect(
+      service.update(SKU.id, { skuCode: SKU.skuCode }),
+    ).rejects.toThrow(ConflictException);
+    expect(queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      skuFindUniqueOrThrow.mock.invocationCallOrder[0],
+    );
+    expect(skuUpdate).not.toHaveBeenCalled();
   });
 
   it("changes an unretired product's SKU code after checking the product", async () => {
