@@ -69,6 +69,8 @@ describe('PaymentsService', () => {
   const paymentLinkCreate = jest.fn();
   const orderFindFirst = jest.fn();
   const orderUpdateMany = jest.fn();
+  const orderFindUnique = jest.fn();
+  const cancelPaymentIntent = jest.fn();
   const orderCreate = jest.fn();
   const createPaymentLink = jest.fn();
   const createPaymentIntent = jest.fn();
@@ -79,12 +81,14 @@ describe('PaymentsService', () => {
     order: {
       findFirst: orderFindFirst,
       updateMany: orderUpdateMany,
+      findUnique: orderFindUnique,
       create: orderCreate,
     },
   } as unknown as PrismaService;
   const stripe = {
     createPaymentLink,
     createPaymentIntent,
+    cancelPaymentIntent,
     deactivatePaymentLink,
   } as unknown as StripeClient;
   const service = new PaymentsService(prisma, stripe, {
@@ -105,6 +109,8 @@ describe('PaymentsService', () => {
     });
     orderFindFirst.mockResolvedValue(orderFixture());
     orderUpdateMany.mockResolvedValue({ count: 1 });
+    orderFindUnique.mockResolvedValue({ stripePaymentIntentId: 'pi_1' });
+    cancelPaymentIntent.mockResolvedValue({ id: 'pi_1' });
     createPaymentLink.mockResolvedValue({
       id: 'plink_1',
       url: 'https://buy.stripe.com/test',
@@ -504,5 +510,46 @@ describe('PaymentsService', () => {
     await expect(
       service.createIntent({ orderId: ORDER_ID }, CLIENT),
     ).rejects.toThrow(expected);
+  });
+  it('cancels the new intent at Stripe when the order was cancelled before the claim', async () => {
+    orderUpdateMany.mockResolvedValue({ count: 0 });
+    orderFindUnique.mockResolvedValue({ stripePaymentIntentId: null });
+
+    await expect(
+      service.createIntent({ orderId: ORDER_ID }, CLIENT),
+    ).rejects.toThrow(ConflictException);
+    expect(orderFindUnique).toHaveBeenCalledWith({
+      where: { id: ORDER_ID },
+      select: { stripePaymentIntentId: true },
+    });
+    expect(cancelPaymentIntent).toHaveBeenCalledWith('pi_1');
+  });
+
+  it('keeps the intent when a concurrent request already claimed the same one', async () => {
+    orderUpdateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      service.createIntent({ orderId: ORDER_ID }, CLIENT),
+    ).rejects.toThrow(ConflictException);
+    expect(cancelPaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it('still answers 409 and logs without detail when Stripe refuses to cancel the unclaimed intent', async () => {
+    const logError = jest
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
+    orderUpdateMany.mockResolvedValue({ count: 0 });
+    orderFindUnique.mockResolvedValue({ stripePaymentIntentId: null });
+    cancelPaymentIntent.mockRejectedValue(
+      new Error('provider secret detail pi_1_secret_safe'),
+    );
+
+    await expect(
+      service.createIntent({ orderId: ORDER_ID }, CLIENT),
+    ).rejects.toThrow(ConflictException);
+    expect(logError).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(logError.mock.calls)).not.toContain(
+      'provider secret detail',
+    );
   });
 });

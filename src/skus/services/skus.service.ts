@@ -167,21 +167,29 @@ export class SkusService {
     const result = await this.prisma.$transaction(async (transaction) => {
       const existing = await transaction.productSku.findUnique({
         where: { id: skuId },
-        select: { productId: true, skuCode: true },
+        select: { productId: true },
       });
       if (!existing) throw new NotFoundException();
 
       await transaction.$queryRaw(
         Prisma.sql`SELECT id FROM products WHERE id = ${existing.productId}::uuid FOR UPDATE`,
       );
-      if (input.skuCode !== undefined && input.skuCode !== existing.skuCode) {
-        // Read under the product lock, so a retirement cannot slip in between.
-        // A retired product keeps its codes, so they are never reused.
-        const product = await transaction.product.findUnique({
-          where: { id: existing.productId },
-          select: { deletedAt: true },
+      if (input.skuCode !== undefined) {
+        // The code and the retirement are both read under the product lock: a
+        // rename committed before the lock would otherwise make a change look
+        // like a repeat. A retired product keeps its codes, so they are never
+        // reused.
+        const current = await transaction.productSku.findUniqueOrThrow({
+          where: { id: skuId },
+          select: { skuCode: true },
         });
-        if (product?.deletedAt) throw new ConflictException();
+        if (input.skuCode !== current.skuCode) {
+          const product = await transaction.product.findUnique({
+            where: { id: existing.productId },
+            select: { deletedAt: true },
+          });
+          if (product?.deletedAt) throw new ConflictException();
+        }
       }
       const totalBefore = await this.stockCycle.totalStock(
         transaction,

@@ -225,7 +225,10 @@ export class PaymentsService {
       data: { stripePaymentIntentId: intent.id },
     });
 
-    if (claimed.count !== 1) throw new ConflictException();
+    if (claimed.count !== 1) {
+      await this.releaseUnclaimedIntent(order.id, intent.id);
+      throw new ConflictException();
+    }
 
     return {
       id: intent.id,
@@ -234,6 +237,31 @@ export class PaymentsService {
       amount: order.totalAmount.toFixed(2),
       currency: this.currency,
     };
+  }
+
+  // The claim fails when the order was cancelled, or already claimed, while
+  // Stripe was creating the intent. A cancellation that committed first saw no
+  // intent to cancel, so this one would stay open at Stripe with no local row.
+  // A concurrent request for the same order gets the same intent back through
+  // the idempotency key; that one belongs to the winning claim and is kept.
+  private async releaseUnclaimedIntent(
+    orderId: string,
+    paymentIntentId: string,
+  ): Promise<void> {
+    const current = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      select: { stripePaymentIntentId: true },
+    });
+    if (current?.stripePaymentIntentId === paymentIntentId) return;
+
+    try {
+      await this.stripe.cancelPaymentIntent(paymentIntentId);
+    } catch (error) {
+      this.logger.error(
+        { orderId, paymentIntentId, ...providerErrorLog(error) },
+        'Unclaimed Payment Intent was not cancelled at Stripe',
+      );
+    }
   }
 
   // A live link with no local row can still be paid, and the webhook cannot

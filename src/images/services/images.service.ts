@@ -25,12 +25,17 @@ export class ImagesService {
   ) {}
 
   async upload(
-    productId: string,
+    requestedProductId: string,
     input: UploadProductImageRequest,
     file: Pick<UploadRequest, 'body' | 'contentType'>,
   ): Promise<ImageAssetResponse> {
     const skuIds = input.skuIds ?? [];
-    await this.requireProductAndSkus(productId, skuIds);
+    // PostgreSQL matches the path id in any case; the stored id names the S3
+    // folder, so one product's objects never split across two prefixes.
+    const productId = await this.requireProductAndSkus(
+      requestedProductId,
+      skuIds,
+    );
 
     const stored = await this.storage.upload({
       ...file,
@@ -80,20 +85,21 @@ export class ImagesService {
   private async requireProductAndSkus(
     productId: string,
     skuIds: string[],
-  ): Promise<void> {
+  ): Promise<string> {
     const product = await this.prisma.product.findUnique({
       where: { id: productId },
       select: { id: true },
     });
 
     if (!product) throw new NotFoundException();
-    if (skuIds.length === 0) return;
+    if (skuIds.length === 0) return product.id;
 
     const skuCount = await this.prisma.productSku.count({
-      where: { productId, id: { in: skuIds } },
+      where: { productId: product.id, id: { in: skuIds } },
     });
 
     if (skuCount !== skuIds.length) throw new NotFoundException();
+    return product.id;
   }
 
   private async createFallback(

@@ -13,6 +13,7 @@ import {
 
 import type { SessionPrincipal } from '../../auth/types/session-principal';
 import { PROBLEM_TYPE } from '../../common/problems';
+import { INT4_MAX } from '../../common/validation/int4';
 import type { EnvironmentVariables } from '../../config/env.validation';
 import type { StockCycleService } from '../../notifications/stock-cycle/stock-cycle.service';
 import type { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
@@ -881,6 +882,56 @@ describe('OrdersService', () => {
       });
     },
   );
+
+  it('answers 409 without changing status or stock when a restored quantity would pass INT4_MAX', async () => {
+    orderFindFirst.mockResolvedValue(orderFixture(PrismaOrderStatus.PAID));
+    queryRaw.mockImplementation((query: Prisma.Sql) =>
+      Promise.resolve(
+        query.strings.join('').includes('FROM product_skus')
+          ? [
+              { id: SKU_A_ID, stock_quantity: 10 },
+              { id: SKU_B_ID, stock_quantity: INT4_MAX - 2 },
+            ]
+          : [],
+      ),
+    );
+
+    await expect(
+      service.updateStatus(
+        ORDER_ID,
+        { status: OrderStatusUpdate.CANCELLED },
+        CLIENT,
+      ),
+    ).rejects.toThrow(ConflictException);
+    expect(orderUpdateMany).not.toHaveBeenCalled();
+    expect(skuUpdate).not.toHaveBeenCalled();
+  });
+
+  it('restores a quantity that reaches INT4_MAX exactly', async () => {
+    orderFindFirst.mockResolvedValue(orderFixture(PrismaOrderStatus.PAID));
+    orderFindUniqueOrThrow.mockResolvedValue(
+      orderFixture(PrismaOrderStatus.CANCELLED, { paidAt: PAID_AT }),
+    );
+    queryRaw.mockImplementation((query: Prisma.Sql) =>
+      Promise.resolve(
+        query.strings.join('').includes('FROM product_skus')
+          ? [
+              { id: SKU_A_ID, stock_quantity: INT4_MAX - 2 },
+              { id: SKU_B_ID, stock_quantity: INT4_MAX - 3 },
+            ]
+          : [],
+      ),
+    );
+
+    await expect(
+      service.updateStatus(
+        ORDER_ID,
+        { status: OrderStatusUpdate.CANCELLED },
+        CLIENT,
+      ),
+    ).resolves.toMatchObject({ status: 'cancelled' });
+    expect(skuUpdate).toHaveBeenCalledTimes(2);
+  });
 
   it('evaluates an upward stock crossing during cancellation and enqueues after commit', async () => {
     orderFindFirst.mockResolvedValue(orderFixture(PrismaOrderStatus.PAID));

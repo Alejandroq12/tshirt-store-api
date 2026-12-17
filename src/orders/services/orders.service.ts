@@ -21,6 +21,7 @@ import {
   ProblemException,
   ValidationProblemException,
 } from '../../common/problems';
+import { INT4_MAX } from '../../common/validation/int4';
 import type { EnvironmentVariables } from '../../config/env.validation';
 import { StockCycleService } from '../../notifications/stock-cycle/stock-cycle.service';
 import { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
@@ -413,7 +414,19 @@ export class OrdersService {
       throw new ConflictException();
     }
 
-    await this.lockStockRows(transaction, order.items);
+    const stock = await this.lockStockRows(transaction, order.items);
+    // A manager may set a SKU's stock up to the int column's limit; restoring
+    // on top of it would overflow the column and answer a bare 500, leaving
+    // the order impossible to cancel. Refuse it as the declared conflict.
+    const restored = new Map<string, number>();
+    for (const { skuId, quantity } of order.items) {
+      restored.set(skuId, (restored.get(skuId) ?? 0) + quantity);
+    }
+    for (const [skuId, quantity] of restored) {
+      if ((stock.get(skuId) ?? 0) + quantity > INT4_MAX) {
+        throw new ConflictException();
+      }
+    }
     const productIds = [
       ...new Set(order.items.map(({ productId }) => productId)),
     ].sort();
@@ -480,7 +493,7 @@ export class OrdersService {
   private async lockStockRows(
     transaction: Prisma.TransactionClient,
     items: OrderItemRecord[],
-  ): Promise<void> {
+  ): Promise<Map<string, number>> {
     const productIds = [
       ...new Set(items.map(({ productId }) => productId)),
     ].sort();
@@ -492,12 +505,15 @@ export class OrdersService {
         Prisma.sql`SELECT id FROM products WHERE id IN (${ids}) ORDER BY id FOR UPDATE`,
       );
     }
-    if (skuIds.length > 0) {
-      const ids = Prisma.join(skuIds.map((id) => Prisma.sql`${id}::uuid`));
-      await transaction.$queryRaw(
-        Prisma.sql`SELECT id FROM product_skus WHERE id IN (${ids}) ORDER BY id FOR UPDATE`,
-      );
-    }
+    if (skuIds.length === 0) return new Map();
+
+    const ids = Prisma.join(skuIds.map((id) => Prisma.sql`${id}::uuid`));
+    const skus = await transaction.$queryRaw<
+      { id: string; stock_quantity: number }[]
+    >(
+      Prisma.sql`SELECT id, stock_quantity FROM product_skus WHERE id IN (${ids}) ORDER BY id FOR UPDATE`,
+    );
+    return new Map(skus.map((sku) => [sku.id, sku.stock_quantity]));
   }
 
   private orderResponse(order: OrderRecord): OrderResponse {
