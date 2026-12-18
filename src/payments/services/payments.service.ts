@@ -125,6 +125,10 @@ export class PaymentsService {
           skuId: sku.id,
           quantity: String(input.quantity),
         },
+        // A delayed method such as ACH or SEPA completes the session unpaid
+        // and confirms later through an event the webhook does not handle,
+        // so the money would be taken and no order created.
+        payment_method_types: ['card'],
       });
     } catch (error) {
       this.logger.warn(

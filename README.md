@@ -371,11 +371,9 @@ Editor.
 - The webhook handles only the contract's two event types,
   `checkout.session.completed` and `payment_intent.succeeded`. A correctly
   signed event of any other type answers 400, which Stripe retries, so the
-  Stripe endpoint must subscribe to those two only. Payment Links are created
-  without `payment_method_types`: if the Stripe account enables a delayed
-  method, the session arrives with `payment_status: unpaid` and stays a pending
-  event, and the later `checkout.session.async_payment_succeeded` answers 400,
-  so that payment never becomes an order.
+  Stripe endpoint must subscribe to those two only. Payment Links accept cards
+  only, because a delayed method would complete the session unpaid and confirm
+  it through `checkout.session.async_payment_succeeded`, which answers 400.
 - `POST /v1/payment-intents` returns the client secret once. If that response
   is lost, a retry answers 409 because the order already has an intent, as
   "Only one Payment Intent may exist per order" requires; the client cancels

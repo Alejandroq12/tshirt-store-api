@@ -165,6 +165,7 @@ describe('PaymentsService', () => {
         },
       ],
       metadata: { skuId: SKU_ID, quantity: '2' },
+      payment_method_types: ['card'],
     });
     expect(paymentLinkCreate).toHaveBeenCalledWith({
       data: {
