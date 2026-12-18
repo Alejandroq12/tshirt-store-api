@@ -290,6 +290,29 @@ describe('validateEnvironment', () => {
     });
   });
 
+  describe('MAIL_FROM', () => {
+    it.each([
+      'T-Shirt Store',
+      'no-reply@tshirt-store.test, sales@tshirt-store.test',
+      'T-Shirt Store <>',
+      'T-Shirt Store <not-an-address>',
+    ])('rejects %s, which no email could be sent from', (value) => {
+      expect(() =>
+        validateEnvironment({ ...completeEnvironment(), MAIL_FROM: value }),
+      ).toThrow(/MAIL_FROM must be one sender address/);
+    });
+
+    it.each([
+      'T-Shirt Store <no-reply@tshirt-store.test>',
+      'no-reply@tshirt-store.test',
+      '<no-reply@tshirt-store.test>',
+    ])('accepts %s', (value) => {
+      expect(() =>
+        validateEnvironment({ ...completeEnvironment(), MAIL_FROM: value }),
+      ).not.toThrow();
+    });
+  });
+
   describe('AWS_S3_PUBLIC_BASE_URL', () => {
     it.each(['cdn.example.com', 'ftp://cdn.example.com', '/images'])(
       'rejects %s, which would be stored as a broken image link',

@@ -1,6 +1,7 @@
 import { plainToInstance, Transform, Type } from 'class-transformer';
 import {
   IsEnum,
+  isEmail,
   IsInt,
   IsNotEmpty,
   IsNotIn,
@@ -111,6 +112,26 @@ const AreOrigins = () =>
   Validate(OriginsConstraint, {
     message:
       'CORS_ALLOWED_ORIGINS must list origins such as https://shop.example.com, separated by commas, with no path, trailing slash or default port',
+  });
+
+// Every email is sent from this address, and a send that fails is only
+// logged, so a value with no address must stop the boot instead.
+const MAIL_FROM_WITH_NAME = /^[^<>]*<([^<>]+)>$/;
+
+@ValidatorConstraint({ name: 'mailFrom' })
+class MailFromConstraint implements ValidatorConstraintInterface {
+  validate(value: unknown): boolean {
+    if (typeof value !== 'string') return false;
+    const trimmed = value.trim();
+    const address = MAIL_FROM_WITH_NAME.exec(trimmed)?.[1] ?? trimmed;
+    return isEmail(address);
+  }
+}
+
+const IsMailFrom = () =>
+  Validate(MailFromConstraint, {
+    message:
+      'MAIL_FROM must be one sender address, bare or as Name <address@example.com>',
   });
 
 const IsTrustProxy = () =>
@@ -287,6 +308,7 @@ export class EnvironmentVariables {
 
   @IsString()
   @IsNotEmpty()
+  @IsMailFrom()
   MAIL_FROM!: string;
 
   @IsString()
