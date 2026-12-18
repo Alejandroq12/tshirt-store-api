@@ -294,9 +294,17 @@ export class StripeWebhookService {
     const email = session.customer_details?.email ?? session.customer_email;
     const chargedCents = session.amount_total;
 
+    // This API creates Checkout Sessions only through Payment Links. A session
+    // from any other integration on the account can never match, and leaving
+    // it pending would retry it forever.
+    if (!stripePaymentLinkId) {
+      return settledWithoutOrder(
+        'Checkout Session did not come from a Payment Link; no business action was applied',
+      );
+    }
+
     if (
       session.payment_status !== 'paid' ||
-      !stripePaymentLinkId ||
       !email ||
       chargedCents === null ||
       chargedCents <= 0

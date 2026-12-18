@@ -803,7 +803,6 @@ describe('StripeWebhookService', () => {
 
   it.each<[string, Record<string, unknown>]>([
     ['an unpaid session', { payment_status: 'unpaid' }],
-    ['a session without a Payment Link', { payment_link: null }],
     ['a session without a total', { amount_total: null }],
     ['a zero total', { amount_total: 0 }],
   ])('creates no order for %s', async (_name, session) => {
@@ -821,6 +820,28 @@ describe('StripeWebhookService', () => {
       where: { id: STORED_EVENT_ID, processedAt: null },
       data: { errorMessage: 'Checkout Session is missing payment data' },
     });
+  });
+
+  it('settles a session that did not come from a Payment Link', async () => {
+    eventFindUnique.mockResolvedValue(
+      storedEvent(checkoutEventWith({ payment_link: null })),
+    );
+
+    await expect(service.process(STORED_EVENT_ID)).resolves.toBeUndefined();
+
+    expect(paymentLinkFindUnique).not.toHaveBeenCalled();
+    expect(orderCreate).not.toHaveBeenCalled();
+    expect(skuUpdate).not.toHaveBeenCalled();
+    expect(eventUpdate).toHaveBeenCalledWith({
+      where: { id: STORED_EVENT_ID },
+      data: {
+        orderId: null,
+        processedAt: expect.any(Date) as Date,
+        errorMessage:
+          'Checkout Session did not come from a Payment Link; no business action was applied',
+      },
+    });
+    expect(eventUpdateOutside).not.toHaveBeenCalled();
   });
 
   it('creates no order for a session paid in another currency', async () => {

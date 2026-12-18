@@ -89,7 +89,8 @@ operation; it does not expose a DELETE unlike operation.
   `orderId` metadata when that is a UUID, otherwise by stored intent id. One
   that matches no local order — in practice the one Stripe emits alongside a
   Checkout Session — is marked processed with that reason recorded and no
-  business action, so it is not retried.
+  business action, so it is not retried. A completed Checkout Session that did
+  not come from a Payment Link is settled the same way.
 - For a Payment Intent, cart reconciliation subtracts the frozen order quantity
   from the current cart quantity for each SKU. A positive remainder is kept,
   a zero-or-negative remainder deletes the row, and a missing row is ignored.
