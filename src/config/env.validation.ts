@@ -6,6 +6,7 @@ import {
   IsNotIn,
   IsOptional,
   IsString,
+  IsUrl,
   Matches,
   Max,
   Min,
@@ -296,8 +297,21 @@ export class EnvironmentVariables {
   @IsNotEmpty()
   AWS_S3_BUCKET!: string;
 
+  // Every upload stores this prefix in images.url for good, so a value without
+  // a scheme would leave relative links behind that fixing the variable
+  // cannot repair. No top-level domain is required, for a local MinIO.
   @IsOptional()
-  @IsString()
+  @IsUrl(
+    {
+      protocols: ['http', 'https'],
+      require_protocol: true,
+      require_tld: false,
+    },
+    {
+      message:
+        'AWS_S3_PUBLIC_BASE_URL must be an absolute http or https URL such as https://cdn.example.com',
+    },
+  )
   AWS_S3_PUBLIC_BASE_URL?: string;
 
   @IsOptional()

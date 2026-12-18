@@ -290,6 +290,41 @@ describe('validateEnvironment', () => {
     });
   });
 
+  describe('AWS_S3_PUBLIC_BASE_URL', () => {
+    it.each(['cdn.example.com', 'ftp://cdn.example.com', '/images'])(
+      'rejects %s, which would be stored as a broken image link',
+      (value) => {
+        expect(() =>
+          validateEnvironment({
+            ...completeEnvironment(),
+            AWS_S3_PUBLIC_BASE_URL: value,
+          }),
+        ).toThrow(
+          /AWS_S3_PUBLIC_BASE_URL must be an absolute http or https URL/,
+        );
+      },
+    );
+
+    it.each([
+      'https://cdn.example.com',
+      'https://cdn.example.com/images/',
+      'http://localhost:9000/tshirt-store-images-dev',
+    ])('accepts %s', (value) => {
+      expect(() =>
+        validateEnvironment({
+          ...completeEnvironment(),
+          AWS_S3_PUBLIC_BASE_URL: value,
+        }),
+      ).not.toThrow();
+    });
+
+    it('stays optional', () => {
+      expect(
+        validateEnvironment(completeEnvironment()).AWS_S3_PUBLIC_BASE_URL,
+      ).toBeUndefined();
+    });
+  });
+
   describe('rules that span more than one variable', () => {
     it('refuses one secret used for both token kinds', () => {
       const shared = 'c'.repeat(32);
