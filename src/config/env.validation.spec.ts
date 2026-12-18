@@ -351,6 +351,26 @@ describe('validateEnvironment', () => {
       ).toThrow(new RegExp(`${first} and ${second} must be set together`));
     });
 
+    it('refuses port 465 without SMTP_SECURE', () => {
+      expect(() =>
+        validateEnvironment({ ...completeEnvironment(), SMTP_PORT: '465' }),
+      ).toThrow(/SMTP_PORT 465 needs SMTP_SECURE=true/);
+    });
+
+    it.each([
+      ['465', 'true'],
+      ['587', 'false'],
+      ['1025', 'false'],
+    ])('accepts port %s with SMTP_SECURE=%s', (port, secure) => {
+      expect(() =>
+        validateEnvironment({
+          ...completeEnvironment(),
+          SMTP_PORT: port,
+          SMTP_SECURE: secure,
+        }),
+      ).not.toThrow();
+    });
+
     it('accepts both halves of a credential pair', () => {
       expect(() =>
         validateEnvironment({

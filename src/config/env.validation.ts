@@ -403,6 +403,13 @@ const INVARIANTS: Invariant[] = [
       ? 'SMTP_USER and SMTP_PASSWORD must be set together or both left empty; one alone is ignored'
       : undefined,
 
+  // Port 465 expects TLS from the first byte; a plain connection there only
+  // waits out the greeting timeout, so every email would fail after boot.
+  (env) =>
+    env.SMTP_PORT === 465 && !env.SMTP_SECURE
+      ? 'SMTP_PORT 465 needs SMTP_SECURE=true: that port expects TLS from the start'
+      : undefined,
+
   (env) =>
     halfConfigured(env.AWS_ACCESS_KEY_ID, env.AWS_SECRET_ACCESS_KEY)
       ? 'AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY must be set together or both left empty; one alone is ignored'
