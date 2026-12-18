@@ -238,6 +238,7 @@ export class AuthService {
         where: { userId: token.userId, revokedAt: null },
         data: { revokedAt: now },
       });
+      await this.retireResetTokens(transaction, token.userId, now);
 
       return token.user.email;
     });
@@ -278,6 +279,7 @@ export class AuthService {
         where: { userId: user.id, revokedAt: null },
         data: { revokedAt: now },
       });
+      await this.retireResetTokens(transaction, user.id, now);
     });
 
     this.sendPasswordChanged(stored.email);
@@ -295,6 +297,19 @@ export class AuthService {
     });
 
     return session?.user.role === user.role;
+  }
+
+  // A reset link requested earlier, or read by someone else, must not
+  // outlive the password it was meant to replace.
+  private async retireResetTokens(
+    transaction: Prisma.TransactionClient,
+    userId: string,
+    now: Date,
+  ): Promise<void> {
+    await transaction.passwordResetToken.updateMany({
+      where: { userId, usedAt: null },
+      data: { usedAt: now },
+    });
   }
 
   private async issueSession(user: SessionUser): Promise<{

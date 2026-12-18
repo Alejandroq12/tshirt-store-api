@@ -467,6 +467,10 @@ describe('AuthService', () => {
       where: { userId: USER.id, revokedAt: null },
       data: { revokedAt: NOW },
     });
+    expect(resetUpdateMany).toHaveBeenCalledWith({
+      where: { userId: USER.id, usedAt: null },
+      data: { usedAt: NOW },
+    });
     expect(send).toHaveBeenCalledWith(
       expect.objectContaining({
         to: USER.email,
@@ -575,6 +579,10 @@ describe('AuthService', () => {
     expect(sessionUpdateMany).toHaveBeenCalledWith({
       where: { userId: USER.id, revokedAt: null },
       data: { revokedAt: NOW },
+    });
+    expect(resetUpdateMany).toHaveBeenCalledWith({
+      where: { userId: USER.id, usedAt: null },
+      data: { usedAt: NOW },
     });
     expect(send).toHaveBeenCalledWith(
       expect.objectContaining({ to: USER.email }),

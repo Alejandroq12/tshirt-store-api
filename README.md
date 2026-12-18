@@ -325,9 +325,6 @@ Editor.
 - Only forgot-password and reset-password are rate limited, because the
   contract declares 429 for those two alone. Sign-in and change-password
   accept unlimited attempts; each costs one Argon2id hash.
-- A password reset or change revokes every session but not the user's other
-  unused reset tokens. One requested earlier still works until
-  `PASSWORD_RESET_TOKEN_TTL` runs out; no requirement revokes them.
 - Password emails are sent in the background, once, without a retry. A
   failed send is logged by its SMTP code and the email is lost.
 - Page size has no maximum because the current contract defines none. A
