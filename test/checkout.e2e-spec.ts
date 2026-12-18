@@ -276,7 +276,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
               object: {
                 id: `cs_stuck_${index}`,
                 payment_status: 'unpaid',
-                payment_link: null,
+                payment_link: `plink_stuck_${index}`,
                 amount_total: null,
                 currency: 'usd',
               },
@@ -362,6 +362,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
         amount: 3998,
         currency: 'usd',
         metadata: { orderId: order.id },
+        payment_method_types: ['card'],
       },
       { idempotencyKey: order.id },
     );
