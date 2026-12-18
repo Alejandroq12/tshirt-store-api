@@ -206,6 +206,10 @@ export class PaymentsService {
           amount: toMinorUnits(order.totalAmount),
           currency: this.currency.toLowerCase(),
           metadata: { orderId: order.id },
+          // Stock is checked here, under locks. A delayed method such as ACH
+          // would confirm days later, after a cancellation or a sell-out the
+          // webhook can only leave pending with the money taken.
+          payment_method_types: ['card'],
         },
         { idempotencyKey: order.id },
       );

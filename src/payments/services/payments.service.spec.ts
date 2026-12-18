@@ -449,6 +449,7 @@ describe('PaymentsService', () => {
         amount: 3998,
         currency: 'usd',
         metadata: { orderId: ORDER_ID },
+        payment_method_types: ['card'],
       },
       { idempotencyKey: ORDER_ID },
     );
