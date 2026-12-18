@@ -10,7 +10,13 @@ export class PrismaService
   implements OnModuleInit, OnModuleDestroy
 {
   constructor(config: ConfigService<EnvironmentVariables, true>) {
-    super({ datasourceUrl: config.get('DATABASE_URL', { infer: true }) });
+    // The default format copies a rejected call, argument values such as an
+    // email or a password hash included, into the error message, and the
+    // problem filter logs that message for every 500.
+    super({
+      datasourceUrl: config.get('DATABASE_URL', { infer: true }),
+      errorFormat: 'minimal',
+    });
   }
 
   async onModuleInit(): Promise<void> {
