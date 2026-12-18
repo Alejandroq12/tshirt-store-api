@@ -1,7 +1,7 @@
 import { HttpStatus, INestApplication, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ValidationError } from 'class-validator';
-import type { Application } from 'express';
+import type { Application, NextFunction, Request, Response } from 'express';
 import type { Server } from 'node:http';
 import helmet from 'helmet';
 import { Logger } from 'nestjs-pino';
@@ -45,6 +45,15 @@ export function configureApp(app: INestApplication): INestApplication {
   expressApp.set('trust proxy', config.get('TRUST_PROXY', { infer: true }));
 
   expressApp.use(helmet());
+
+  // Sign-in and refresh return tokens in the body, and carts and orders are
+  // per user, so no shared or browser cache may keep a response.
+  expressApp.use(
+    (_request: Request, response: Response, next: NextFunction) => {
+      response.setHeader('Cache-Control', 'no-store');
+      next();
+    },
+  );
 
   app.enableCors({
     origin: parseOrigins(config.get('CORS_ALLOWED_ORIGINS', { infer: true })),

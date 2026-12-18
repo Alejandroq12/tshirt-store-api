@@ -49,6 +49,18 @@ describe('Application bootstrap (e2e)', () => {
       );
     });
 
+    it('forbids caches from keeping a response', async () => {
+      const { headers } = await get('/v1/probe/guarded');
+
+      expect(headers['cache-control']).toBe('no-store');
+    });
+
+    it('forbids caches from keeping an error response too', async () => {
+      const { headers } = await get('/v1/no-such-route');
+
+      expect(headers['cache-control']).toBe('no-store');
+    });
+
     it('does not advertise the framework', async () => {
       const { headers } = await get('/v1/probe/guarded');
 
