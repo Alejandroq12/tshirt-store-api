@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { OrderStatus, PaymentMethod, Prisma, UserRole } from '@prisma/client';
 import { isUUID } from 'class-validator';
@@ -99,6 +99,7 @@ const settledWithoutOrder = (reason: string): ProcessedPayment => ({
 
 @Injectable()
 export class StripeWebhookService {
+  private readonly logger = new Logger(StripeWebhookService.name);
   private readonly webhookSecret: string;
   // Stripe reports currencies in lowercase ISO 4217.
   private readonly stripeCurrency: string;
@@ -155,10 +156,20 @@ export class StripeWebhookService {
       throw error;
     }
 
+    // Stripe already has its 204 coming; the stored event is retried by the
+    // reconciliation scan. Log by id only: the reason is on the stored row,
+    // and an error message may quote a database call.
     try {
       await this.process(stored.id);
     } catch {
-      return;
+      this.logger.warn(
+        {
+          stripeEventId: event.id,
+          eventType: event.type,
+          storedEventId: stored.id,
+        },
+        'Stripe event stored but not processed; left for reconciliation',
+      );
     }
   }
 

@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { OrderStatus, PaymentMethod, Prisma } from '@prisma/client';
 import type Stripe from 'stripe';
@@ -359,6 +359,32 @@ describe('StripeWebhookService', () => {
     expect(eventCreate).toHaveBeenCalledTimes(1);
     expect(process).toHaveBeenCalledWith(STORED_EVENT_ID);
     process.mockRestore();
+  });
+
+  it('logs a stored event left for reconciliation by id, without the error message', async () => {
+    const process = jest
+      .spyOn(service, 'process')
+      .mockRejectedValue(new Error('Invalid call with ana@example.com'));
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+
+    await service.receive(Buffer.from('{}'), 'signature');
+    const calls = [...warn.mock.calls];
+    warn.mockRestore();
+    process.mockRestore();
+
+    expect(calls).toHaveLength(1);
+    const [fields, message] = calls[0] as [object, string];
+    expect(fields).toEqual({
+      stripeEventId: paymentIntentEvent.id,
+      eventType: paymentIntentEvent.type,
+      storedEventId: STORED_EVENT_ID,
+    });
+    expect(message).toBe(
+      'Stripe event stored but not processed; left for reconciliation',
+    );
+    expect(JSON.stringify(calls)).not.toContain('ana@example.com');
   });
 
   it('locks products and SKUs in ascending order and commits payment atomically', async () => {
