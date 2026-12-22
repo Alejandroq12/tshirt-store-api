@@ -821,6 +821,123 @@ describe('AuthService', () => {
     });
   });
 
+  describe('when Redis does not take the password-changed job', () => {
+    const SESSION = {
+      id: USER.id,
+      role: UserRole.CLIENT,
+      sessionId: '22222222-2222-4222-8222-222222222222',
+    };
+
+    beforeEach(() => {
+      enqueue.mockRejectedValue(new Error('enqueue timed out'));
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('sends the email directly after a reset', async () => {
+      resetFindUnique.mockResolvedValue({
+        id: '33333333-3333-4333-8333-333333333333',
+        userId: USER.id,
+        expiresAt: new Date('2026-08-28T13:00:00.000Z'),
+        usedAt: null,
+        user: { email: USER.email },
+      });
+
+      await expect(
+        serviceWith().resetPassword({
+          resetToken: 'reset-token',
+          newPassword: 'replacement-password',
+        }),
+      ).resolves.toBeUndefined();
+      expect(enqueue).toHaveBeenCalledWith(USER.id);
+      expect(send).toHaveBeenCalledWith({
+        to: USER.email,
+        subject: 'Your password was changed',
+        text: 'Your T-Shirt Store password was changed.',
+      });
+    });
+
+    it('sends the email directly after a change', async () => {
+      userFindUnique.mockResolvedValue({
+        email: USER.email,
+        passwordHash: USER.passwordHash,
+      });
+
+      await expect(
+        serviceWith().changePassword(SESSION, {
+          currentPassword: 'example-password',
+          newPassword: 'replacement-password',
+        }),
+      ).resolves.toBeUndefined();
+      expect(send).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: USER.email,
+          subject: 'Your password was changed',
+        }),
+      );
+    });
+
+    it('logs the queue failure without the address', async () => {
+      const warn = jest
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => undefined);
+      userFindUnique.mockResolvedValue({
+        email: USER.email,
+        passwordHash: USER.passwordHash,
+      });
+
+      await serviceWith().changePassword(SESSION, {
+        currentPassword: 'example-password',
+        newPassword: 'replacement-password',
+      });
+
+      expect(warn).toHaveBeenCalledWith(
+        { error: 'Error' },
+        'password change email was not queued; sending it directly',
+      );
+      expect(JSON.stringify(warn.mock.calls)).not.toContain(USER.email);
+    });
+
+    it('keeps a committed change when the direct send also fails', async () => {
+      userFindUnique.mockResolvedValue({
+        email: USER.email,
+        passwordHash: USER.passwordHash,
+      });
+      send.mockRejectedValue(new Error('mail provider unavailable'));
+
+      await expect(
+        serviceWith().changePassword(SESSION, {
+          currentPassword: 'example-password',
+          newPassword: 'replacement-password',
+        }),
+      ).resolves.toBeUndefined();
+      expect(userUpdateMany).toHaveBeenCalledWith({
+        where: { id: USER.id, passwordHash: USER.passwordHash },
+        data: { passwordHash: 'new-hash' },
+      });
+    });
+
+    it('does not wait for a direct send that stalls', async () => {
+      userFindUnique.mockResolvedValue({
+        email: USER.email,
+        passwordHash: USER.passwordHash,
+      });
+      send.mockReturnValue(new Promise<void>(() => undefined));
+
+      await expect(
+        serviceWith().changePassword(SESSION, {
+          currentPassword: 'example-password',
+          newPassword: 'replacement-password',
+        }),
+      ).resolves.toBeUndefined();
+      expect(send).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('accepts only a live session whose stored role still matches', async () => {
     sessionFindFirst.mockResolvedValue({ user: { role: UserRole.CLIENT } });
     const user = {
