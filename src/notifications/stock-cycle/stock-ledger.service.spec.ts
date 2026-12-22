@@ -11,14 +11,12 @@ const SKU_B_ID = 'c0000000-0000-4000-8000-000000000002';
 describe('StockLedgerService', () => {
   const queryRaw = jest.fn();
   const executeRaw = jest.fn();
-  const totalStock = jest.fn();
   const evaluate = jest.fn();
   const transaction = {
     $queryRaw: queryRaw,
     $executeRaw: executeRaw,
   } as unknown as Prisma.TransactionClient;
   const ledger = new StockLedgerService({
-    totalStock,
     evaluate,
   } as unknown as StockCycleService);
 
@@ -31,7 +29,6 @@ describe('StockLedgerService', () => {
     jest.clearAllMocks();
     queryRaw.mockResolvedValue([]);
     executeRaw.mockResolvedValue(0);
-    totalStock.mockResolvedValue(0);
     evaluate.mockResolvedValue([]);
   });
 
@@ -93,19 +90,43 @@ describe('StockLedgerService', () => {
     expect(executeRaw).not.toHaveBeenCalled();
   });
 
-  it('measures each product before and after the change', async () => {
-    const totals = new Map([
-      [PRODUCT_A_ID, [8, 2]],
-      [PRODUCT_B_ID, [5, 7]],
+  it('reads every total in one grouped query, a product without SKUs as zero', async () => {
+    queryRaw.mockResolvedValueOnce([
+      { productId: PRODUCT_A_ID, total: BigInt(12) },
     ]);
-    const reads = new Map<string, number>();
-    totalStock.mockImplementation(
-      (_transaction: unknown, productId: string) => {
-        const read = reads.get(productId) ?? 0;
-        reads.set(productId, read + 1);
-        return Promise.resolve(totals.get(productId)![read]);
-      },
+
+    const totals = await ledger.totals(transaction, [
+      PRODUCT_A_ID,
+      PRODUCT_B_ID,
+    ]);
+
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    const query = sqlOf(queryRaw, 0);
+    expect(query.text).toContain('GROUP BY product_id');
+    expect(query.values).toEqual([PRODUCT_B_ID, PRODUCT_A_ID]);
+    expect(totals).toEqual(
+      new Map([
+        [PRODUCT_B_ID, 0],
+        [PRODUCT_A_ID, 12],
+      ]),
     );
+  });
+
+  it('reads no totals for no products', async () => {
+    await expect(ledger.totals(transaction, [])).resolves.toEqual(new Map());
+    expect(queryRaw).not.toHaveBeenCalled();
+  });
+
+  it('measures each product before and after the change', async () => {
+    queryRaw
+      .mockResolvedValueOnce([
+        { productId: PRODUCT_A_ID, total: BigInt(8) },
+        { productId: PRODUCT_B_ID, total: BigInt(5) },
+      ])
+      .mockResolvedValueOnce([
+        { productId: PRODUCT_A_ID, total: BigInt(2) },
+        { productId: PRODUCT_B_ID, total: BigInt(7) },
+      ]);
     const change = jest.fn().mockResolvedValue('changed');
 
     const measured = await ledger.measure(
@@ -122,6 +143,7 @@ describe('StockLedgerService', () => {
       ],
     });
     expect(change).toHaveBeenCalledTimes(1);
+    expect(queryRaw).toHaveBeenCalledTimes(2);
   });
 
   it('evaluates each transition and collects the notifications', async () => {

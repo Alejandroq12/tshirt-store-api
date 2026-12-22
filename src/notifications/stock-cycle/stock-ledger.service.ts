@@ -68,17 +68,29 @@ export class StockLedgerService {
     };
   }
 
-  // Total stock per product, a product without SKUs counting as zero.
+  // Total stock per product in one grouped query, a product without SKUs
+  // counting as zero. SUM over int is bigint, which $queryRaw returns as a
+  // BigInt.
   async totals(
     transaction: Prisma.TransactionClient,
     productIds: Iterable<string>,
   ): Promise<Map<string, number>> {
-    const totals = new Map<string, number>();
-    for (const productId of sortedUnique(productIds)) {
-      totals.set(
-        productId,
-        await this.stockCycle.totalStock(transaction, productId),
-      );
+    const products = sortedUnique(productIds);
+    const totals = new Map(products.map((id) => [id, 0]));
+    if (products.length === 0) return totals;
+
+    const rows = await transaction.$queryRaw<
+      { productId: string; total: bigint }[]
+    >(
+      Prisma.sql`
+        SELECT product_id AS "productId", SUM(stock_quantity)::bigint AS total
+        FROM product_skus
+        WHERE product_id IN (${uuidList(products)})
+        GROUP BY product_id
+      `,
+    );
+    for (const { productId, total } of rows) {
+      totals.set(productId, Number(total));
     }
 
     return totals;
