@@ -2,10 +2,14 @@ import type { JobsOptions } from 'bullmq';
 
 export const STOCK_NOTIFICATION_QUEUE = 'stock-notifications';
 export const RECONCILIATION_QUEUE = 'reconciliation';
+// Its own queue: the reconciliation queue runs one job at a time, so a Stripe
+// outage held there would delay the pending payments behind it.
+export const PAYMENT_LINK_SYNC_QUEUE = 'payment-link-sync';
 
 export const SEND_STOCK_NOTIFICATION_JOB = 'send-stock-notification';
 export const SCAN_PENDING_JOB = 'scan-pending';
 export const PROCESS_STRIPE_EVENT_JOB = 'process-stripe-event';
+export const SYNC_PAYMENT_LINK_JOB = 'sync-payment-link';
 
 export const RECONCILIATION_SCHEDULER_ID = 'pending-reconciliation';
 export const RECONCILIATION_INTERVAL_MS = 30_000;
@@ -42,4 +46,8 @@ export interface StockNotificationJob {
 
 export interface StripeReconciliationJob {
   eventId: string;
+}
+
+export interface PaymentLinkSyncJob {
+  paymentLinkId: string;
 }

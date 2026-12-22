@@ -279,7 +279,7 @@ export class PaymentsService {
     stripePaymentLinkId: string,
   ): Promise<void> {
     try {
-      await this.stripe.deactivatePaymentLink(stripePaymentLinkId);
+      await this.stripe.setPaymentLinkActive(stripePaymentLinkId, false);
     } catch (error) {
       this.logger.error(
         { stripePaymentLinkId, ...providerErrorLog(error) },

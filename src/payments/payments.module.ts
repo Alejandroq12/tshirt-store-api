@@ -4,10 +4,12 @@ import { UserRole } from '@prisma/client';
 import { AuthorizationModule } from '../authorization/authorization.module';
 import { CaslAbilityFactory } from '../authorization/casl-ability.factory';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { PaymentLinkSyncWorker } from '../notifications/payment-link-sync/payment-link-sync.worker';
 import { ReconciliationWorker } from '../notifications/reconciliation/reconciliation.worker';
 import { PrismaModule } from '../prisma/prisma.module';
 import { PaymentIntentsController } from './payment-intents.controller';
 import { PaymentLinksController } from './payment-links.controller';
+import { PaymentLinkAvailabilityService } from './services/payment-link-availability.service';
 import { PaymentsService } from './services/payments.service';
 import { StripeWebhookController } from './stripe-webhook.controller';
 import { StripeWebhookService } from './services/stripe-webhook.service';
@@ -34,9 +36,11 @@ class PaymentsAbilityRegistrar implements OnModuleInit {
   ],
   providers: [
     PaymentsService,
+    PaymentLinkAvailabilityService,
     StripeWebhookService,
     StripeClient,
     ReconciliationWorker,
+    PaymentLinkSyncWorker,
     PaymentsAbilityRegistrar,
   ],
   exports: [StripeClient, StripeWebhookService],

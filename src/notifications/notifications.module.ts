@@ -5,8 +5,10 @@ import { BullModule } from '@nestjs/bullmq';
 import type { EnvironmentVariables } from '../config/env.validation';
 import { MailModule } from '../mail/mail.module';
 import { PrismaModule } from '../prisma/prisma.module';
+import { PaymentLinkSyncProducer } from './payment-link-sync/payment-link-sync.producer';
 import { ReconciliationProducer } from './reconciliation/reconciliation.producer';
 import {
+  PAYMENT_LINK_SYNC_QUEUE,
   RECONCILIATION_QUEUE,
   STOCK_NOTIFICATION_QUEUE,
 } from './stock-notification.queue';
@@ -35,6 +37,7 @@ import { StockNotificationWorker } from './delivery/stock-notification.worker';
     BullModule.registerQueue(
       { name: STOCK_NOTIFICATION_QUEUE },
       { name: RECONCILIATION_QUEUE },
+      { name: PAYMENT_LINK_SYNC_QUEUE },
     ),
     PrismaModule,
     MailModule,
@@ -43,6 +46,7 @@ import { StockNotificationWorker } from './delivery/stock-notification.worker';
     StockCycleService,
     StockNotificationProducer,
     ReconciliationProducer,
+    PaymentLinkSyncProducer,
     StockNotificationWorker,
   ],
   exports: [
@@ -50,6 +54,7 @@ import { StockNotificationWorker } from './delivery/stock-notification.worker';
     StockCycleService,
     StockNotificationProducer,
     ReconciliationProducer,
+    PaymentLinkSyncProducer,
   ],
 })
 export class NotificationsModule {}

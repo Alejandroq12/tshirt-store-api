@@ -9,6 +9,7 @@ import type { App } from 'supertest/types';
 import Stripe from 'stripe';
 
 import {
+  PAYMENT_LINK_SYNC_QUEUE,
   RECONCILIATION_QUEUE,
   SCAN_PENDING_JOB,
   STOCK_NOTIFICATION_QUEUE,
@@ -46,7 +47,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
   const createPaymentLink = jest.fn();
   const createPaymentIntent = jest.fn();
   const cancelPaymentIntent = jest.fn();
-  const deactivatePaymentLink = jest.fn();
+  const setPaymentLinkActive = jest.fn();
   const sendMail = jest.fn();
   const constructEvent = jest.fn(
     (payload: Buffer, signature: string, secret: string) =>
@@ -62,7 +63,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
         createPaymentLink,
         createPaymentIntent,
         cancelPaymentIntent,
-        deactivatePaymentLink,
+        setPaymentLinkActive,
         constructEvent,
       },
     })) as INestApplication<App>;
@@ -84,7 +85,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
       id: 'pi_checkout',
       status: 'canceled',
     });
-    deactivatePaymentLink.mockResolvedValue({
+    setPaymentLinkActive.mockResolvedValue({
       id: 'plink_checkout',
       active: false,
     });
@@ -732,9 +733,194 @@ describe('Checkout and Stripe payments (e2e)', () => {
       status: 500,
       instance: '/v1/payment-links',
     });
-    expect(deactivatePaymentLink).toHaveBeenCalledTimes(1);
-    expect(deactivatePaymentLink).toHaveBeenCalledWith('plink_unsaved');
+    expect(setPaymentLinkActive).toHaveBeenCalledTimes(1);
+    expect(setPaymentLinkActive).toHaveBeenCalledWith('plink_unsaved', false);
     await expect(prisma.paymentLink.count()).resolves.toBe(0);
+  });
+
+  const runScan = async () => {
+    const queue = app.get<Queue<Record<string, never>>>(
+      getQueueToken(RECONCILIATION_QUEUE),
+    );
+    await queue.add(
+      SCAN_PENDING_JOB,
+      {},
+      {
+        jobId: `scan-${randomUUID()}`,
+        removeOnComplete: true,
+        removeOnFail: true,
+      },
+    );
+  };
+
+  const waitForLinkState = async (id: string, stripeActive: boolean) => {
+    for (let attempt = 0; attempt < 400; attempt += 1) {
+      const link = await prisma.paymentLink.findUniqueOrThrow({
+        where: { id },
+      });
+      if (link.stripeActive === stripeActive) return link;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+
+    throw new Error(`Expected Payment Link ${id} to be ${stripeActive}`);
+  };
+
+  // Waits for a scan and the syncs it enqueued to finish, so a later
+  // assertion sees what they did. The scheduled scan always has its next run
+  // delayed, so delayed reconciliation jobs are not counted.
+  const runScanAndSettle = async () => {
+    await runScan();
+    const reconciliation = app.get<Queue>(getQueueToken(RECONCILIATION_QUEUE));
+    const linkSync = app.get<Queue>(getQueueToken(PAYMENT_LINK_SYNC_QUEUE));
+    for (let attempt = 0; attempt < 400; attempt += 1) {
+      const [scans, syncs] = await Promise.all([
+        reconciliation.getJobCounts('waiting', 'active'),
+        linkSync.getJobCounts('waiting', 'active', 'delayed'),
+      ]);
+      const busy = [...Object.values(scans), ...Object.values(syncs)].some(
+        (count) => count > 0,
+      );
+      if (!busy) return;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+
+    throw new Error('Expected the scan and the link sync to finish');
+  };
+
+  const createLinkFor = async (skuId: string, quantity: number) => {
+    const manager = await createManager(prisma);
+    const managerToken = await login(manager);
+    const response = await request(app.getHttpServer())
+      .post('/v1/payment-links')
+      .set('Authorization', `Bearer ${managerToken}`)
+      .send({ skuId, quantity })
+      .expect(201);
+
+    return (response.body as { id: string }).id;
+  };
+
+  it.each<[string, (productId: string) => Promise<unknown>]>([
+    [
+      'retired',
+      (productId: string) =>
+        prisma.product.update({
+          where: { id: productId },
+          data: { isActive: false, deletedAt: new Date() },
+        }),
+    ],
+    [
+      'deactivated',
+      (productId: string) =>
+        prisma.product.update({
+          where: { id: productId },
+          data: { isActive: false },
+        }),
+    ],
+    [
+      'out of stock',
+      (productId: string) =>
+        prisma.productSku.updateMany({
+          where: { productId },
+          data: { stockQuantity: 0 },
+        }),
+    ],
+  ])(
+    'turns a Payment Link off once when its product is %s',
+    async (_case, makeUnpurchasable) => {
+      const { product, sku } = await createProductWithSku(prisma, {
+        isActive: true,
+        stockQuantity: 5,
+      });
+      const linkId = await createLinkFor(sku.id, 2);
+      await expect(
+        prisma.paymentLink.findUniqueOrThrow({ where: { id: linkId } }),
+      ).resolves.toMatchObject({ stripeActive: true });
+
+      await makeUnpurchasable(product.id);
+      await runScan();
+      await waitForLinkState(linkId, false);
+      await runScanAndSettle();
+
+      expect(setPaymentLinkActive).toHaveBeenCalledTimes(1);
+      expect(setPaymentLinkActive).toHaveBeenCalledWith(
+        'plink_checkout',
+        false,
+      );
+    },
+  );
+
+  it('turns a Payment Link on again when its product is reactivated or restocked', async () => {
+    const { product, sku } = await createProductWithSku(prisma, {
+      isActive: true,
+      stockQuantity: 5,
+    });
+    const linkId = await createLinkFor(sku.id, 2);
+
+    await prisma.product.update({
+      where: { id: product.id },
+      data: { isActive: false },
+    });
+    await runScan();
+    await waitForLinkState(linkId, false);
+
+    await prisma.product.update({
+      where: { id: product.id },
+      data: { isActive: true },
+    });
+    await runScan();
+    await waitForLinkState(linkId, true);
+
+    await prisma.productSku.update({
+      where: { id: sku.id },
+      data: { stockQuantity: 1 },
+    });
+    await runScan();
+    await waitForLinkState(linkId, false);
+
+    await prisma.productSku.update({
+      where: { id: sku.id },
+      data: { stockQuantity: 2 },
+    });
+    await runScan();
+    await waitForLinkState(linkId, true);
+    await runScanAndSettle();
+
+    expect(setPaymentLinkActive.mock.calls).toEqual([
+      ['plink_checkout', false],
+      ['plink_checkout', true],
+      ['plink_checkout', false],
+      ['plink_checkout', true],
+    ]);
+  });
+
+  it('keeps the stored state while Stripe cannot update the link, and syncs it on a retry', async () => {
+    const { product, sku } = await createProductWithSku(prisma, {
+      isActive: true,
+      stockQuantity: 5,
+    });
+    const linkId = await createLinkFor(sku.id, 2);
+    await prisma.product.update({
+      where: { id: product.id },
+      data: { isActive: false },
+    });
+    setPaymentLinkActive.mockRejectedValue(new Error('Stripe unavailable'));
+
+    await runScan();
+    for (let attempt = 0; attempt < 400; attempt += 1) {
+      if (setPaymentLinkActive.mock.calls.length > 0) break;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    expect(setPaymentLinkActive).toHaveBeenCalledWith('plink_checkout', false);
+    await expect(
+      prisma.paymentLink.findUniqueOrThrow({ where: { id: linkId } }),
+    ).resolves.toMatchObject({ stripeActive: true });
+
+    // The job's own backoff retries it 2 s later.
+    setPaymentLinkActive.mockResolvedValue({
+      id: 'plink_checkout',
+      active: false,
+    });
+    await waitForLinkState(linkId, false);
   });
 
   const checkoutIntentEvent = (intentId: string) => ({

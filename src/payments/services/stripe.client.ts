@@ -30,8 +30,11 @@ export class StripeClient {
     return this.client.paymentLinks.create(params);
   }
 
-  deactivatePaymentLink(id: string): Promise<Stripe.PaymentLink> {
-    return this.client.paymentLinks.update(id, { active: false });
+  setPaymentLinkActive(
+    id: string,
+    active: boolean,
+  ): Promise<Stripe.PaymentLink> {
+    return this.client.paymentLinks.update(id, { active });
   }
 
   createPaymentIntent(
