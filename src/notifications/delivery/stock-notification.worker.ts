@@ -1,8 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
+import { StockNotificationDropReason } from '@prisma/client';
 import type { Job } from 'bullmq';
 
 import { MailService } from '../../mail/mail.service';
+import { isRecipientRefused } from '../../mail/recipient-refusal';
 import { jobFailureLog } from '../job-failure';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
@@ -52,6 +54,7 @@ export class StockNotificationWorker extends WorkerHost {
       select: {
         id: true,
         sentAt: true,
+        droppedAt: true,
         client: { select: { email: true } },
         product: {
           select: {
@@ -72,7 +75,7 @@ export class StockNotificationWorker extends WorkerHost {
       },
     });
 
-    if (!notification || notification.sentAt) return;
+    if (!notification || notification.sentAt || notification.droppedAt) return;
 
     const image = notification.product.images[0];
     if (!image) throw new Error('Low-stock product has no fallback image');
@@ -84,14 +87,39 @@ export class StockNotificationWorker extends WorkerHost {
     const productName = escapeHtml(notification.product.name);
     const imageUrl = escapeHtml(image.url);
 
-    await this.mail.send({
-      to: notification.client.email,
-      subject: `${notification.product.name} is low in stock`,
-      text: `${notification.product.name} is low in stock. Product image: ${image.url}`,
-      html: `<p>${productName} is low in stock.</p><img src="${imageUrl}" alt="${productName}">`,
-    });
+    try {
+      await this.mail.send({
+        to: notification.client.email,
+        subject: `${notification.product.name} is low in stock`,
+        text: `${notification.product.name} is low in stock. Product image: ${image.url}`,
+        html: `<p>${productName} is low in stock.</p><img src="${imageUrl}" alt="${productName}">`,
+      });
+    } catch (error) {
+      // Retrying a refused recipient only repeats the refusal every five
+      // minutes until the address changes.
+      if (!isRecipientRefused(error)) throw error;
+      await this.drop(
+        notification.id,
+        StockNotificationDropReason.RECIPIENT_REFUSED,
+      );
+      return;
+    }
 
     await this.recordSent(notification.id, new Date(), stockAtSend);
+  }
+
+  private async drop(
+    id: string,
+    dropReason: StockNotificationDropReason,
+  ): Promise<void> {
+    await this.prisma.stockNotification.updateMany({
+      where: { id, sentAt: null, droppedAt: null },
+      data: { droppedAt: new Date(), dropReason },
+    });
+    this.logger.log(
+      { notificationId: id, dropReason },
+      'stock notification dropped',
+    );
   }
 
   private async recordSent(

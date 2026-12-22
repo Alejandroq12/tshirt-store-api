@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { StockNotificationDropReason } from '@prisma/client';
 import type { Job } from 'bullmq';
 
 import type { MailService } from '../../mail/mail.service';
@@ -34,6 +35,7 @@ describe('StockNotificationWorker', () => {
   const notification = {
     id: NOTIFICATION_ID,
     sentAt: null,
+    droppedAt: null,
     client: { email: 'client@example.com' },
     product: {
       name: 'Classic Crew',
@@ -57,6 +59,7 @@ describe('StockNotificationWorker', () => {
       select: {
         id: true,
         sentAt: true,
+        droppedAt: true,
         client: { select: { email: true } },
         product: {
           select: {
@@ -144,6 +147,15 @@ describe('StockNotificationWorker', () => {
     expect(updateMany).not.toHaveBeenCalled();
   });
 
+  it('does not send a notification that was dropped', async () => {
+    findUnique.mockResolvedValue({ ...notification, droppedAt: NOW });
+
+    await worker.process(job());
+
+    expect(send).not.toHaveBeenCalled();
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+
   it('does not send when the outbox row no longer exists', async () => {
     findUnique.mockResolvedValue(null);
 
@@ -154,6 +166,50 @@ describe('StockNotificationWorker', () => {
 
   it('leaves the row pending and propagates an email failure for BullMQ to retry', async () => {
     const failure = new Error('SMTP unavailable');
+    send.mockRejectedValue(failure);
+
+    await expect(worker.process(job())).rejects.toBe(failure);
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  it('drops the row without retrying when SMTP refuses the recipient for good', async () => {
+    send.mockRejectedValue(
+      Object.assign(new Error('550 5.1.1 Recipient address rejected'), {
+        code: 'EENVELOPE',
+        command: 'RCPT TO',
+        responseCode: 550,
+      }),
+    );
+
+    await expect(worker.process(job())).resolves.toBeUndefined();
+    expect(updateMany).toHaveBeenCalledTimes(1);
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { id: NOTIFICATION_ID, sentAt: null, droppedAt: null },
+      data: {
+        droppedAt: expect.any(Date) as Date,
+        dropReason: StockNotificationDropReason.RECIPIENT_REFUSED,
+      },
+    });
+  });
+
+  it('keeps retrying when SMTP refuses the sender with the same code', async () => {
+    const failure = Object.assign(new Error('550 5.7.1 Sender rejected'), {
+      code: 'EENVELOPE',
+      command: 'MAIL FROM',
+      responseCode: 550,
+    });
+    send.mockRejectedValue(failure);
+
+    await expect(worker.process(job())).rejects.toBe(failure);
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  it('keeps retrying a temporary refusal of the recipient', async () => {
+    const failure = Object.assign(new Error('450 4.2.1 Mailbox busy'), {
+      code: 'EENVELOPE',
+      command: 'RCPT TO',
+      responseCode: 450,
+    });
     send.mockRejectedValue(failure);
 
     await expect(worker.process(job())).rejects.toBe(failure);
