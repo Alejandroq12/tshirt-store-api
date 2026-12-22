@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import { StockNotificationDropReason } from '@prisma/client';
+import { OrderStatus, StockNotificationDropReason } from '@prisma/client';
 import type { Job } from 'bullmq';
 
 import type { MailService } from '../../mail/mail.service';
@@ -14,6 +14,8 @@ import {
 } from './stock-notification.worker';
 
 const NOTIFICATION_ID = '11111111-1111-4111-8111-111111111111';
+const CLIENT_ID = '22222222-2222-4222-8222-222222222222';
+const PRODUCT_ID = '33333333-3333-4333-8333-333333333333';
 const NOW = new Date('2026-09-04T12:00:00.000Z');
 
 const job = (name = SEND_STOCK_NOTIFICATION_JOB) =>
@@ -26,8 +28,12 @@ describe('StockNotificationWorker', () => {
   const findUnique = jest.fn();
   const updateMany = jest.fn();
   const send = jest.fn();
+  const findLike = jest.fn();
+  const countPurchases = jest.fn();
   const prisma = {
     stockNotification: { findUnique, updateMany },
+    productLike: { findUnique: findLike },
+    orderItem: { count: countPurchases },
   } as unknown as PrismaService;
   const mail = { send } as unknown as MailService;
   const worker = new StockNotificationWorker(prisma, mail);
@@ -36,9 +42,13 @@ describe('StockNotificationWorker', () => {
     id: NOTIFICATION_ID,
     sentAt: null,
     droppedAt: null,
+    clientId: CLIENT_ID,
+    productId: PRODUCT_ID,
     client: { email: 'client@example.com' },
     product: {
       name: 'Classic Crew',
+      isActive: true,
+      deletedAt: null,
       skus: [{ stockQuantity: 2 }, { stockQuantity: 1 }],
       images: [{ url: 'https://cdn.example.com/classic.webp' }],
     },
@@ -49,6 +59,8 @@ describe('StockNotificationWorker', () => {
     findUnique.mockResolvedValue(notification);
     send.mockResolvedValue(undefined);
     updateMany.mockResolvedValue({ count: 1 });
+    findLike.mockResolvedValue({ clientId: CLIENT_ID });
+    countPurchases.mockResolvedValue(0);
   });
 
   it('sends the current recipient a product image and records the current stock', async () => {
@@ -60,10 +72,14 @@ describe('StockNotificationWorker', () => {
         id: true,
         sentAt: true,
         droppedAt: true,
+        clientId: true,
+        productId: true,
         client: { select: { email: true } },
         product: {
           select: {
             name: true,
+            isActive: true,
+            deletedAt: true,
             skus: { select: { stockQuantity: true } },
             images: {
               where: { isFallback: true },
@@ -92,6 +108,85 @@ describe('StockNotificationWorker', () => {
     expect(updateMany).toHaveBeenCalledWith({
       where: { id: NOTIFICATION_ID, sentAt: null },
       data: { sentAt: expect.any(Date) as Date, stockAtSend: 3 },
+    });
+  });
+
+  describe('when the audience no longer holds at send time', () => {
+    const expectDropped = (dropReason: StockNotificationDropReason) => {
+      expect(send).not.toHaveBeenCalled();
+      expect(updateMany).toHaveBeenCalledTimes(1);
+      expect(updateMany).toHaveBeenCalledWith({
+        where: { id: NOTIFICATION_ID, sentAt: null, droppedAt: null },
+        data: { droppedAt: expect.any(Date) as Date, dropReason },
+      });
+    };
+
+    it('drops it when the product is no longer active', async () => {
+      findUnique.mockResolvedValue({
+        ...notification,
+        product: { ...notification.product, isActive: false },
+      });
+
+      await worker.process(job());
+
+      expectDropped(StockNotificationDropReason.PRODUCT_UNAVAILABLE);
+    });
+
+    it('drops it when the product was retired', async () => {
+      findUnique.mockResolvedValue({
+        ...notification,
+        product: { ...notification.product, deletedAt: NOW },
+      });
+
+      await worker.process(job());
+
+      expectDropped(StockNotificationDropReason.PRODUCT_UNAVAILABLE);
+    });
+
+    it('drops it when total stock is above the threshold again', async () => {
+      findUnique.mockResolvedValue({
+        ...notification,
+        product: {
+          ...notification.product,
+          skus: [{ stockQuantity: 3 }, { stockQuantity: 1 }],
+        },
+      });
+
+      await worker.process(job());
+
+      expectDropped(StockNotificationDropReason.RESTOCKED);
+    });
+
+    it('drops it when the client no longer likes the product', async () => {
+      findLike.mockResolvedValue(null);
+
+      await worker.process(job());
+
+      expect(findLike).toHaveBeenCalledWith({
+        where: {
+          clientId_productId: { clientId: CLIENT_ID, productId: PRODUCT_ID },
+        },
+        select: { clientId: true },
+      });
+      expectDropped(StockNotificationDropReason.NOT_LIKED);
+    });
+
+    it('drops it when the client has bought the product', async () => {
+      countPurchases.mockResolvedValue(1);
+
+      await worker.process(job());
+
+      expect(countPurchases).toHaveBeenCalledWith({
+        where: {
+          productId: PRODUCT_ID,
+          order: {
+            clientId: CLIENT_ID,
+            paidAt: { not: null },
+            status: { not: OrderStatus.CANCELLED },
+          },
+        },
+      });
+      expectDropped(StockNotificationDropReason.PURCHASED);
     });
   });
 

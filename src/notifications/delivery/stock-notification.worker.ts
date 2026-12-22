@@ -1,12 +1,13 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
-import { StockNotificationDropReason } from '@prisma/client';
+import { OrderStatus, StockNotificationDropReason } from '@prisma/client';
 import type { Job } from 'bullmq';
 
 import { MailService } from '../../mail/mail.service';
 import { isRecipientRefused } from '../../mail/recipient-refusal';
 import { jobFailureLog } from '../job-failure';
 import { PrismaService } from '../../prisma/prisma.service';
+import { LOW_STOCK_THRESHOLD } from '../stock-cycle/stock-cycle.service';
 import {
   SEND_STOCK_NOTIFICATION_JOB,
   STOCK_NOTIFICATION_QUEUE,
@@ -55,10 +56,14 @@ export class StockNotificationWorker extends WorkerHost {
         id: true,
         sentAt: true,
         droppedAt: true,
+        clientId: true,
+        productId: true,
         client: { select: { email: true } },
         product: {
           select: {
             name: true,
+            isActive: true,
+            deletedAt: true,
             skus: { select: { stockQuantity: true } },
             images: {
               where: { isFallback: true },
@@ -77,13 +82,19 @@ export class StockNotificationWorker extends WorkerHost {
 
     if (!notification || notification.sentAt || notification.droppedAt) return;
 
-    const image = notification.product.images[0];
-    if (!image) throw new Error('Low-stock product has no fallback image');
-
     const stockAtSend = notification.product.skus.reduce(
       (total, { stockQuantity }) => total + stockQuantity,
       0,
     );
+    const dropReason = await this.dropReason(notification, stockAtSend);
+    if (dropReason) {
+      await this.drop(notification.id, dropReason);
+      return;
+    }
+
+    const image = notification.product.images[0];
+    if (!image) throw new Error('Low-stock product has no fallback image');
+
     const productName = escapeHtml(notification.product.name);
     const imageUrl = escapeHtml(image.url);
 
@@ -106,6 +117,47 @@ export class StockNotificationWorker extends WorkerHost {
     }
 
     await this.recordSent(notification.id, new Date(), stockAtSend);
+  }
+
+  // The audience rule of the threshold crossing, checked again because the
+  // product, the like, the purchases and the stock may have changed since.
+  private async dropReason(
+    notification: {
+      clientId: string;
+      productId: string;
+      product: { isActive: boolean; deletedAt: Date | null };
+    },
+    totalStock: number,
+  ): Promise<StockNotificationDropReason | null> {
+    const { clientId, productId, product } = notification;
+
+    if (!product.isActive || product.deletedAt) {
+      return StockNotificationDropReason.PRODUCT_UNAVAILABLE;
+    }
+    if (totalStock > LOW_STOCK_THRESHOLD) {
+      return StockNotificationDropReason.RESTOCKED;
+    }
+
+    const [like, purchases] = await Promise.all([
+      this.prisma.productLike.findUnique({
+        where: { clientId_productId: { clientId, productId } },
+        select: { clientId: true },
+      }),
+      this.prisma.orderItem.count({
+        where: {
+          productId,
+          order: {
+            clientId,
+            paidAt: { not: null },
+            status: { not: OrderStatus.CANCELLED },
+          },
+        },
+      }),
+    ]);
+
+    if (!like) return StockNotificationDropReason.NOT_LIKED;
+    if (purchases > 0) return StockNotificationDropReason.PURCHASED;
+    return null;
   }
 
   private async drop(
