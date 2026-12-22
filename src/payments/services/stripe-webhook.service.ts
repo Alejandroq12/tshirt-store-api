@@ -66,6 +66,8 @@ interface ProcessedPayment {
   orderId: string | null;
   notificationIds: string[];
   reason?: string;
+  // Set when the payment can never become an order and Stripe must refund it.
+  refundPaymentIntentId?: string;
 }
 
 interface StockMutation {
@@ -210,6 +212,9 @@ export class StripeWebhookService {
             orderId: processed.orderId,
             processedAt: new Date(),
             errorMessage: processed.reason ?? null,
+            ...(processed.refundPaymentIntentId
+              ? { refundPaymentIntentId: processed.refundPaymentIntentId }
+              : {}),
           },
         });
 
@@ -281,7 +286,13 @@ export class StripeWebhookService {
       throw temporaryFailure('Payment Intent amount is not the order total');
     }
 
-    const stock = await this.decrementStock(transaction, order.items);
+    let stock: StockMutation;
+    try {
+      stock = await this.decrementStock(transaction, order.items);
+    } catch (error) {
+      if (!(error instanceof FinalPaymentFailure)) throw error;
+      return this.cancelForRefund(transaction, order.id, intent.id, error);
+    }
 
     const updated = await transaction.order.updateMany({
       where: {
@@ -304,6 +315,36 @@ export class StripeWebhookService {
     return {
       orderId: order.id,
       notificationIds: await this.evaluateStock(transaction, stock.transitions),
+    };
+  }
+
+  // The stock and the cart are left as they are: nothing was taken from them.
+  // The guarded update fails when the client cancelled meanwhile, and the
+  // retry then finds a cancelled order.
+  private async cancelForRefund(
+    transaction: Prisma.TransactionClient,
+    orderId: string,
+    paymentIntentId: string,
+    failure: FinalPaymentFailure,
+  ): Promise<ProcessedPayment> {
+    const cancelled = await transaction.order.updateMany({
+      where: {
+        id: orderId,
+        status: OrderStatus.PENDING,
+        paymentMethod: PaymentMethod.PAYMENT_INTENT,
+        stripePaymentIntentId: paymentIntentId,
+      },
+      data: { status: OrderStatus.CANCELLED, cancelledAt: new Date() },
+    });
+    if (cancelled.count !== 1) {
+      throw temporaryFailure('Payment Intent order changed concurrently');
+    }
+
+    return {
+      orderId,
+      notificationIds: [],
+      reason: `${failure.message}; the order was cancelled and the payment is refunded`,
+      refundPaymentIntentId: paymentIntentId,
     };
   }
 

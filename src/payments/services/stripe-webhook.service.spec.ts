@@ -611,49 +611,81 @@ describe('StripeWebhookService', () => {
     expect(enqueueNotifications).not.toHaveBeenCalled();
   });
 
-  it('decrements nothing and leaves the event pending when any line lacks stock', async () => {
+  const expectCancelledForRefund = (reason: string) => {
+    expect(skuUpdate).not.toHaveBeenCalled();
+    expect(cartItemUpdate).not.toHaveBeenCalled();
+    expect(cartItemDeleteMany).not.toHaveBeenCalled();
+    expect(orderUpdateMany).toHaveBeenCalledTimes(1);
+    expect(orderUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: ORDER_ID,
+        status: OrderStatus.PENDING,
+        paymentMethod: PaymentMethod.PAYMENT_INTENT,
+        stripePaymentIntentId: 'pi_1',
+      },
+      data: {
+        status: OrderStatus.CANCELLED,
+        cancelledAt: expect.any(Date) as Date,
+      },
+    });
+    expect(eventUpdate).toHaveBeenCalledWith({
+      where: { id: STORED_EVENT_ID },
+      data: {
+        orderId: ORDER_ID,
+        processedAt: expect.any(Date) as Date,
+        errorMessage: `${reason}; the order was cancelled and the payment is refunded`,
+        refundPaymentIntentId: 'pi_1',
+      },
+    });
+    expect(eventUpdateOutside).not.toHaveBeenCalled();
+  };
+
+  it('cancels the order and records a refund, moving no stock, when any line lacks stock', async () => {
     skuFindMany.mockResolvedValue([
       inventory[0],
       { ...inventory[1], stockQuantity: 0 },
     ]);
+    lockedCartItems = [{ id: 'cart-a', skuId: SKU_A_ID, quantity: 5 }];
 
-    await expect(service.process(STORED_EVENT_ID)).rejects.toThrow(
-      `Insufficient stock for SKU ${SKU_B_ID}`,
-    );
+    await expect(service.process(STORED_EVENT_ID)).resolves.toBeUndefined();
 
-    expect(skuUpdate).not.toHaveBeenCalled();
-    expect(orderUpdateMany).not.toHaveBeenCalled();
-    expect(eventUpdate).not.toHaveBeenCalled();
-    expect(eventUpdateOutside).toHaveBeenCalledWith({
-      where: { id: STORED_EVENT_ID, processedAt: null },
-      data: { errorMessage: `Insufficient stock for SKU ${SKU_B_ID}` },
-    });
+    expectCancelledForRefund(`Insufficient stock for SKU ${SKU_B_ID}`);
   });
 
   it.each([
     ['inactive', { isActive: false, deletedAt: null }],
     ['retired', { isActive: false, deletedAt: new Date(EVENT_TIME * 1000) }],
   ])(
-    'leaves stock, order and event pending when a product became %s after the intent',
+    'cancels the order and records a refund when a product became %s after the intent',
     async (_state, lifecycle) => {
       skuFindMany.mockResolvedValue([
         inventory[0],
         { ...inventory[1], product: { ...inventory[1].product, ...lifecycle } },
       ]);
 
-      await expect(service.process(STORED_EVENT_ID)).rejects.toThrow(
-        'Payment product is not active',
-      );
+      await expect(service.process(STORED_EVENT_ID)).resolves.toBeUndefined();
 
-      expect(skuUpdate).not.toHaveBeenCalled();
-      expect(orderUpdateMany).not.toHaveBeenCalled();
-      expect(eventUpdate).not.toHaveBeenCalled();
-      expect(eventUpdateOutside).toHaveBeenCalledWith({
-        where: { id: STORED_EVENT_ID, processedAt: null },
-        data: { errorMessage: 'Payment product is not active' },
-      });
+      expectCancelledForRefund('Payment product is not active');
     },
   );
+
+  it('leaves the event pending when the order changed before it could be cancelled', async () => {
+    skuFindMany.mockResolvedValue([
+      inventory[0],
+      { ...inventory[1], stockQuantity: 0 },
+    ]);
+    orderUpdateMany.mockResolvedValue({ count: 0 });
+
+    await expect(service.process(STORED_EVENT_ID)).rejects.toThrow(
+      'Payment Intent order changed concurrently',
+    );
+
+    expect(eventUpdate).not.toHaveBeenCalled();
+    expect(eventUpdateOutside).toHaveBeenCalledWith({
+      where: { id: STORED_EVENT_ID, processedAt: null },
+      data: { errorMessage: 'Payment Intent order changed concurrently' },
+    });
+  });
 
   it.each<[string, typeof inventory]>([
     ['a SKU missing from the inventory read', [inventory[0]]],

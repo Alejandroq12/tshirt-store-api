@@ -1187,7 +1187,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
     ).resolves.toMatchObject({ stockQuantity: 10 });
   });
 
-  it('rolls back every payment effect and keeps the event pending when stock changed', async () => {
+  it('cancels the order and records a refund, moving no stock, when stock changed', async () => {
     const client = await createClient(prisma);
     const token = await login(client);
     const { sku } = await createProductWithSku(prisma, {
@@ -1218,13 +1218,15 @@ describe('Checkout and Stripe payments (e2e)', () => {
     const event = paymentIntentEvent(orderId, 'pi_checkout', 3998);
     await postWebhook(event).expect(204);
 
-    await expect(
-      prisma.order.findUniqueOrThrow({ where: { id: orderId } }),
-    ).resolves.toMatchObject({
-      status: OrderStatus.PENDING,
+    const order = await prisma.order.findUniqueOrThrow({
+      where: { id: orderId },
+    });
+    expect(order).toMatchObject({
+      status: OrderStatus.CANCELLED,
       paidAt: null,
       stripePaymentIntentId: 'pi_checkout',
     });
+    expect(order.cancelledAt).toBeInstanceOf(Date);
     await expect(
       prisma.productSku.findUniqueOrThrow({ where: { id: sku.id } }),
     ).resolves.toMatchObject({ stockQuantity: 1 });
@@ -1237,7 +1239,11 @@ describe('Checkout and Stripe payments (e2e)', () => {
     const stored = await prisma.stripeWebhookEvent.findUniqueOrThrow({
       where: { stripeEventId: event.id },
     });
-    expect(stored.processedAt).toBeNull();
+    expect(stored).toMatchObject({
+      orderId,
+      refundPaymentIntentId: 'pi_checkout',
+    });
+    expect(stored.processedAt).toBeInstanceOf(Date);
     expect(stored.errorMessage).toContain('Insufficient stock');
   });
 
