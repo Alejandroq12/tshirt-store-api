@@ -572,24 +572,39 @@ export class StripeWebhookService {
         FOR UPDATE OF ci
       `,
     );
-    const bySku = new Map(cartItems.map((item) => [item.skuId, item]));
+    const paid = new Map<string, number>();
+    for (const { skuId, quantity } of lines) {
+      paid.set(skuId, (paid.get(skuId) ?? 0) + quantity);
+    }
 
-    for (const line of [...lines].sort((left, right) =>
-      left.skuId.localeCompare(right.skuId),
-    )) {
-      const item = bySku.get(line.skuId);
-      if (!item) continue;
-
-      const quantity = item.quantity - line.quantity;
+    // One statement for the items that keep a quantity and one for those the
+    // payment used up, however many lines the order has. A raw UPDATE
+    // bypasses Prisma's @updatedAt, so updated_at is set here.
+    const reduced: Prisma.Sql[] = [];
+    const emptied: string[] = [];
+    for (const item of cartItems) {
+      const quantity = item.quantity - (paid.get(item.skuId) ?? 0);
       if (quantity > 0) {
-        await transaction.cartItem.update({
-          where: { id: item.id },
-          data: { quantity },
-          select: { id: true },
-        });
+        reduced.push(Prisma.sql`(${item.id}::uuid, ${quantity}::int)`);
       } else {
-        await transaction.cartItem.deleteMany({ where: { id: item.id } });
+        emptied.push(item.id);
       }
+    }
+
+    if (reduced.length > 0) {
+      await transaction.$executeRaw(
+        Prisma.sql`
+          UPDATE cart_items AS ci
+          SET quantity = r.quantity, updated_at = now()
+          FROM (VALUES ${Prisma.join(reduced)}) AS r(id, quantity)
+          WHERE ci.id = r.id
+        `,
+      );
+    }
+    if (emptied.length > 0) {
+      await transaction.cartItem.deleteMany({
+        where: { id: { in: emptied } },
+      });
     }
   }
 }
