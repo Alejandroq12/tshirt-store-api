@@ -5,11 +5,9 @@ import { StockCycleService } from './stock-cycle.service';
 const PRODUCT_ID = '11111111-1111-4111-8111-111111111111';
 
 describe('StockCycleService', () => {
-  const aggregate = jest.fn();
   const productUpdate = jest.fn();
   const queryRaw = jest.fn();
   const transaction = {
-    productSku: { aggregate },
     product: { update: productUpdate },
     $queryRaw: queryRaw,
   } as unknown as Prisma.TransactionClient;
@@ -17,7 +15,6 @@ describe('StockCycleService', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    aggregate.mockResolvedValue({ _sum: { stockQuantity: 7 } });
     productUpdate.mockResolvedValue({ id: PRODUCT_ID });
     queryRaw.mockResolvedValue([]);
   });
@@ -113,15 +110,5 @@ describe('StockCycleService', () => {
       select: { id: true },
     });
     expect(queryRaw).not.toHaveBeenCalled();
-  });
-
-  it('returns aggregate SKU stock and represents a product without SKUs as zero', async () => {
-    await expect(service.totalStock(transaction, PRODUCT_ID)).resolves.toBe(7);
-    aggregate.mockResolvedValue({ _sum: { stockQuantity: null } });
-    await expect(service.totalStock(transaction, PRODUCT_ID)).resolves.toBe(0);
-    expect(aggregate).toHaveBeenCalledWith({
-      where: { productId: PRODUCT_ID },
-      _sum: { stockQuantity: true },
-    });
   });
 });

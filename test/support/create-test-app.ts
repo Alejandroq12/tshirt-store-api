@@ -6,12 +6,15 @@ import { AppModule } from '../../src/app.module';
 import { configureApp } from '../../src/bootstrap';
 import { MailService } from '../../src/mail/mail.service';
 import { StripeClient } from '../../src/payments/services/stripe.client';
+import { PrismaService } from '../../src/prisma/prisma.service';
 import { S3StorageService } from '../../src/storage/s3-storage.service';
 import { recordContractViolations } from './response-check';
 import { ValidationProbeModule } from './validation-probe.module';
 
 interface TestAppOverrides {
   mail?: Pick<MailService, 'send'>;
+  // A PrismaClient built by the spec, for one that must observe every query.
+  prisma?: object;
   storage?: Pick<S3StorageService, 'upload' | 'remove'>;
   stripe?: Pick<
     StripeClient,
@@ -36,6 +39,9 @@ export async function createTestApp(
   }
   if (overrides.storage) {
     builder.overrideProvider(S3StorageService).useValue(overrides.storage);
+  }
+  if (overrides.prisma) {
+    builder.overrideProvider(PrismaService).useValue(overrides.prisma);
   }
   if (overrides.stripe) {
     builder.overrideProvider(StripeClient).useValue(overrides.stripe);

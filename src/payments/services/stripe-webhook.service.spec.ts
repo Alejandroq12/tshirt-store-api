@@ -5,6 +5,7 @@ import type Stripe from 'stripe';
 
 import type { EnvironmentVariables } from '../../config/env.validation';
 import type { StockCycleService } from '../../notifications/stock-cycle/stock-cycle.service';
+import { StockLedgerService } from '../../notifications/stock-cycle/stock-ledger.service';
 import type { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
 import type { PaymentRefundProducer } from '../../notifications/payment-refund/payment-refund.producer';
 import type { PrismaService } from '../../prisma/prisma.service';
@@ -138,17 +139,16 @@ describe('StripeWebhookService', () => {
   const paymentLinkFindUnique = jest.fn();
   const userFindFirst = jest.fn();
   const skuFindMany = jest.fn();
-  const skuUpdate = jest.fn();
-  const cartItemUpdate = jest.fn();
+  const executeRaw = jest.fn();
   const cartItemDeleteMany = jest.fn();
   const queryRaw = jest.fn();
   const transaction = jest.fn();
   const constructEvent = jest.fn();
-  const totalStock = jest.fn();
   const evaluateStockCycle = jest.fn();
   const enqueueNotifications = jest.fn();
   const enqueueRefunds = jest.fn();
   let lockedCartItems: LockedCartFixture[];
+  let productTotals: Array<Array<{ productId: string; total: bigint }>>;
 
   interface LockedCartFixture {
     id: string;
@@ -177,9 +177,10 @@ describe('StripeWebhookService', () => {
     },
     paymentLink: { findUnique: paymentLinkFindUnique },
     user: { findFirst: userFindFirst },
-    productSku: { findMany: skuFindMany, update: skuUpdate },
-    cartItem: { update: cartItemUpdate, deleteMany: cartItemDeleteMany },
+    productSku: { findMany: skuFindMany },
+    cartItem: { deleteMany: cartItemDeleteMany },
     $queryRaw: queryRaw,
+    $executeRaw: executeRaw,
   };
   const prisma = {
     stripeWebhookEvent: {
@@ -191,7 +192,6 @@ describe('StripeWebhookService', () => {
   } as unknown as PrismaService;
   const stripe = { constructEvent } as unknown as StripeClient;
   const stockCycle = {
-    totalStock,
     evaluate: evaluateStockCycle,
   } as unknown as StockCycleService;
   const notifications = {
@@ -200,10 +200,14 @@ describe('StripeWebhookService', () => {
   const refunds = {
     enqueue: enqueueRefunds,
   } as unknown as PaymentRefundProducer;
+  const rawWrites = (table: string): Prisma.Sql[] =>
+    executeRaw.mock.calls
+      .map(([query]: [Prisma.Sql]) => query)
+      .filter((query) => query.strings.join('').includes(`UPDATE ${table}`));
   const service = new StripeWebhookService(
     prisma,
     stripe,
-    stockCycle,
+    new StockLedgerService(stockCycle),
     notifications,
     refunds,
     {
@@ -214,17 +218,21 @@ describe('StripeWebhookService', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     lockedCartItems = [];
+    productTotals = [];
     transaction.mockImplementation(
       (work: (client: Prisma.TransactionClient) => Promise<unknown>) =>
         work(transactionClient as unknown as Prisma.TransactionClient),
     );
-    queryRaw.mockImplementation((query: Prisma.Sql) =>
-      Promise.resolve(
-        query.strings.join('').includes('FROM cart_items')
-          ? lockedCartItems
-          : [],
-      ),
-    );
+    queryRaw.mockImplementation((query: Prisma.Sql) => {
+      const text = query.strings.join('');
+      if (text.includes('FROM cart_items')) {
+        return Promise.resolve(lockedCartItems);
+      }
+      if (text.includes('GROUP BY product_id')) {
+        return Promise.resolve(productTotals.shift() ?? []);
+      }
+      return Promise.resolve([]);
+    });
     eventFindUniqueOutside.mockResolvedValue(null);
     eventCreate.mockResolvedValue({ id: STORED_EVENT_ID });
     eventFindUnique.mockResolvedValue(storedEvent(paymentIntentEvent));
@@ -241,11 +249,9 @@ describe('StripeWebhookService', () => {
     });
     userFindFirst.mockResolvedValue({ id: CLIENT_ID });
     skuFindMany.mockResolvedValue(inventory);
-    skuUpdate.mockResolvedValue({ id: SKU_A_ID });
-    cartItemUpdate.mockResolvedValue({ id: 'cart-item' });
+    executeRaw.mockResolvedValue(2);
     cartItemDeleteMany.mockResolvedValue({ count: 1 });
     constructEvent.mockReturnValue(paymentIntentEvent);
-    totalStock.mockResolvedValue(10);
     evaluateStockCycle.mockResolvedValue([]);
     enqueueNotifications.mockResolvedValue(undefined);
     enqueueRefunds.mockResolvedValue(undefined);
@@ -412,15 +418,16 @@ describe('StripeWebhookService', () => {
     expect(sql[1]?.values).toEqual([PRODUCT_B_ID, PRODUCT_A_ID]);
     expect(sql[2]?.text).toContain('ORDER BY id FOR UPDATE');
     expect(sql[2]?.values).toEqual([SKU_B_ID, SKU_A_ID]);
-    expect(skuUpdate).toHaveBeenNthCalledWith(1, {
-      where: { id: SKU_B_ID },
-      data: { stockQuantity: { decrement: 1 } },
-      select: { id: true },
-    });
-    expect(skuUpdate).toHaveBeenNthCalledWith(2, {
-      where: { id: SKU_A_ID },
-      data: { stockQuantity: { decrement: 2 } },
-      select: { id: true },
+    const stockUpdates = rawWrites('product_skus');
+    expect(stockUpdates).toHaveLength(1);
+    expect(stockUpdates[0].values).toEqual([SKU_B_ID, -1, SKU_A_ID, -2]);
+    const cartUpdates = rawWrites('cart_items');
+    expect(cartUpdates).toHaveLength(1);
+    expect(cartUpdates[0].strings.join('')).toContain('updated_at = now()');
+    expect(cartUpdates[0].values).toEqual(['cart-a', 3]);
+    expect(cartItemDeleteMany).toHaveBeenCalledTimes(1);
+    expect(cartItemDeleteMany).toHaveBeenCalledWith({
+      where: { id: { in: ['cart-b'] } },
     });
     expect(orderUpdateMany).toHaveBeenCalledWith({
       where: {
@@ -448,11 +455,16 @@ describe('StripeWebhookService', () => {
   });
 
   it('evaluates aggregate stock in the webhook transaction and enqueues after commit', async () => {
-    totalStock
-      .mockResolvedValueOnce(5)
-      .mockResolvedValueOnce(8)
-      .mockResolvedValueOnce(2)
-      .mockResolvedValueOnce(7);
+    productTotals = [
+      [
+        { productId: PRODUCT_B_ID, total: BigInt(5) },
+        { productId: PRODUCT_A_ID, total: BigInt(8) },
+      ],
+      [
+        { productId: PRODUCT_B_ID, total: BigInt(2) },
+        { productId: PRODUCT_A_ID, total: BigInt(7) },
+      ],
+    ];
     evaluateStockCycle
       .mockResolvedValueOnce(['notification-id'])
       .mockResolvedValueOnce([]);
@@ -504,9 +516,9 @@ describe('StripeWebhookService', () => {
 
       await expect(service.process(STORED_EVENT_ID)).resolves.toBeUndefined();
 
-      expect(skuUpdate).not.toHaveBeenCalled();
+      expect(executeRaw).not.toHaveBeenCalled();
       expect(orderUpdateMany).not.toHaveBeenCalled();
-      expect(cartItemUpdate).not.toHaveBeenCalled();
+      expect(rawWrites('cart_items')).toEqual([]);
       expect(cartItemDeleteMany).not.toHaveBeenCalled();
       expect(eventUpdate).toHaveBeenCalledWith({
         where: { id: STORED_EVENT_ID },
@@ -531,7 +543,7 @@ describe('StripeWebhookService', () => {
     );
 
     expect(queryRaw).toHaveBeenCalledTimes(1);
-    expect(skuUpdate).not.toHaveBeenCalled();
+    expect(executeRaw).not.toHaveBeenCalled();
     expect(orderUpdateMany).not.toHaveBeenCalled();
     expect(eventUpdateOutside).toHaveBeenCalled();
   });
@@ -607,7 +619,7 @@ describe('StripeWebhookService', () => {
 
       await expect(service.process(STORED_EVENT_ID)).rejects.toThrow(message);
 
-      expect(skuUpdate).not.toHaveBeenCalled();
+      expect(executeRaw).not.toHaveBeenCalled();
       expect(orderUpdateMany).not.toHaveBeenCalled();
       expect(eventUpdate).not.toHaveBeenCalled();
       expect(eventUpdateOutside).toHaveBeenCalledWith({
@@ -626,9 +638,9 @@ describe('StripeWebhookService', () => {
     await expect(service.process(STORED_EVENT_ID)).resolves.toBeUndefined();
 
     expect(queryRaw).toHaveBeenCalledTimes(1);
-    expect(skuUpdate).not.toHaveBeenCalled();
+    expect(executeRaw).not.toHaveBeenCalled();
     expect(orderUpdateMany).not.toHaveBeenCalled();
-    expect(cartItemUpdate).not.toHaveBeenCalled();
+    expect(rawWrites('cart_items')).toEqual([]);
     expect(eventUpdate).toHaveBeenCalledWith({
       where: { id: STORED_EVENT_ID },
       data: {
@@ -655,7 +667,7 @@ describe('StripeWebhookService', () => {
         query.strings.join('').includes('FROM cart_items'),
       ),
     ).toBe(false);
-    expect(cartItemUpdate).not.toHaveBeenCalled();
+    expect(rawWrites('cart_items')).toEqual([]);
     expect(cartItemDeleteMany).not.toHaveBeenCalled();
     expect(eventUpdate).not.toHaveBeenCalled();
     expect(eventUpdateOutside).toHaveBeenCalledWith({
@@ -666,8 +678,8 @@ describe('StripeWebhookService', () => {
   });
 
   const expectCancelledForRefund = (reason: string) => {
-    expect(skuUpdate).not.toHaveBeenCalled();
-    expect(cartItemUpdate).not.toHaveBeenCalled();
+    expect(executeRaw).not.toHaveBeenCalled();
+    expect(rawWrites('cart_items')).toEqual([]);
     expect(cartItemDeleteMany).not.toHaveBeenCalled();
     expect(orderUpdateMany).toHaveBeenCalledTimes(1);
     expect(orderUpdateMany).toHaveBeenCalledWith({
@@ -778,7 +790,7 @@ describe('StripeWebhookService', () => {
       'Payment SKU was not found',
     );
 
-    expect(skuUpdate).not.toHaveBeenCalled();
+    expect(executeRaw).not.toHaveBeenCalled();
     expect(orderUpdateMany).not.toHaveBeenCalled();
     expect(eventUpdate).not.toHaveBeenCalled();
     expect(eventUpdateOutside).toHaveBeenCalledWith({
@@ -801,20 +813,18 @@ describe('StripeWebhookService', () => {
 
       await service.process(STORED_EVENT_ID);
 
+      const cartUpdates = rawWrites('cart_items');
       if (operation === 'update') {
-        expect(cartItemUpdate).toHaveBeenCalledWith({
-          where: { id: 'cart-a' },
-          data: { quantity: remainder },
-          select: { id: true },
-        });
+        expect(cartUpdates).toHaveLength(1);
+        expect(cartUpdates[0].values).toEqual(['cart-a', remainder]);
         expect(cartItemDeleteMany).not.toHaveBeenCalled();
       } else if (operation === 'delete') {
         expect(cartItemDeleteMany).toHaveBeenCalledWith({
-          where: { id: 'cart-a' },
+          where: { id: { in: ['cart-a'] } },
         });
-        expect(cartItemUpdate).not.toHaveBeenCalled();
+        expect(cartUpdates).toEqual([]);
       } else {
-        expect(cartItemUpdate).not.toHaveBeenCalled();
+        expect(cartUpdates).toEqual([]);
         expect(cartItemDeleteMany).not.toHaveBeenCalled();
       }
     },
@@ -861,7 +871,7 @@ describe('StripeWebhookService', () => {
         query.strings.join('').includes('FROM cart_items'),
       ),
     ).toBe(false);
-    expect(cartItemUpdate).not.toHaveBeenCalled();
+    expect(rawWrites('cart_items')).toEqual([]);
     expect(cartItemDeleteMany).not.toHaveBeenCalled();
     expect(orderCreate.mock.invocationCallOrder[0]).toBeLessThan(
       evaluateStockCycle.mock.invocationCallOrder[0],
@@ -897,7 +907,7 @@ describe('StripeWebhookService', () => {
       'Checkout Session cannot be matched locally',
     );
     expect(orderCreate).not.toHaveBeenCalled();
-    expect(skuUpdate).not.toHaveBeenCalled();
+    expect(executeRaw).not.toHaveBeenCalled();
     expect(eventUpdateOutside).toHaveBeenCalled();
   });
 
@@ -951,7 +961,7 @@ describe('StripeWebhookService', () => {
     );
 
     expect(orderCreate).not.toHaveBeenCalled();
-    expect(skuUpdate).not.toHaveBeenCalled();
+    expect(executeRaw).not.toHaveBeenCalled();
     expect(eventUpdateOutside).toHaveBeenCalledWith({
       where: { id: STORED_EVENT_ID, processedAt: null },
       data: { errorMessage: 'Checkout Session is missing payment data' },
@@ -967,7 +977,7 @@ describe('StripeWebhookService', () => {
 
     expect(paymentLinkFindUnique).not.toHaveBeenCalled();
     expect(orderCreate).not.toHaveBeenCalled();
-    expect(skuUpdate).not.toHaveBeenCalled();
+    expect(executeRaw).not.toHaveBeenCalled();
     expect(eventUpdate).toHaveBeenCalledWith({
       where: { id: STORED_EVENT_ID },
       data: {
@@ -991,7 +1001,7 @@ describe('StripeWebhookService', () => {
 
     expect(paymentLinkFindUnique).not.toHaveBeenCalled();
     expect(orderCreate).not.toHaveBeenCalled();
-    expect(skuUpdate).not.toHaveBeenCalled();
+    expect(executeRaw).not.toHaveBeenCalled();
     expect(eventUpdateOutside).toHaveBeenCalledWith({
       where: { id: STORED_EVENT_ID, processedAt: null },
       data: {
@@ -1043,7 +1053,7 @@ describe('StripeWebhookService', () => {
       select: { id: true },
     });
     expect(paymentLinkFindUnique).not.toHaveBeenCalled();
-    expect(skuUpdate).not.toHaveBeenCalled();
+    expect(executeRaw).not.toHaveBeenCalled();
     expect(orderCreate).not.toHaveBeenCalled();
     expect(eventUpdate).toHaveBeenCalledWith({
       where: { id: STORED_EVENT_ID },
@@ -1088,7 +1098,7 @@ describe('StripeWebhookService', () => {
 
       await expect(service.process(STORED_EVENT_ID)).resolves.toBeUndefined();
 
-      expect(skuUpdate).not.toHaveBeenCalled();
+      expect(executeRaw).not.toHaveBeenCalled();
       expect(orderCreate).not.toHaveBeenCalled();
       expect(eventUpdate).toHaveBeenCalledWith({
         where: { id: STORED_EVENT_ID },
@@ -1211,7 +1221,7 @@ describe('StripeWebhookService', () => {
       }),
     );
     expect(orderUpdateMany).not.toHaveBeenCalled();
-    expect(skuUpdate).not.toHaveBeenCalled();
+    expect(executeRaw).not.toHaveBeenCalled();
     expect(eventUpdate).toHaveBeenCalledWith({
       where: { id: STORED_EVENT_ID },
       data: {
@@ -1231,7 +1241,7 @@ describe('StripeWebhookService', () => {
     expect(orderFindUnique).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: ORDER_ID } }),
     );
-    expect(skuUpdate).not.toHaveBeenCalled();
+    expect(executeRaw).not.toHaveBeenCalled();
     expect(orderUpdateMany).not.toHaveBeenCalled();
     expect(eventUpdate).toHaveBeenCalledWith({
       where: { id: STORED_EVENT_ID },
@@ -1285,7 +1295,7 @@ describe('StripeWebhookService', () => {
     await expect(service.process(STORED_EVENT_ID)).rejects.toThrow(
       'Payment Intent order was not found',
     );
-    expect(skuUpdate).not.toHaveBeenCalled();
+    expect(executeRaw).not.toHaveBeenCalled();
     expect(orderUpdateMany).not.toHaveBeenCalled();
     expect(eventUpdate).not.toHaveBeenCalled();
     expect(eventUpdateOutside).toHaveBeenCalledWith({
@@ -1339,7 +1349,7 @@ describe('StripeWebhookService', () => {
     await service.process(STORED_EVENT_ID);
 
     expect(orderFindUnique).not.toHaveBeenCalled();
-    expect(skuUpdate).not.toHaveBeenCalled();
+    expect(executeRaw).not.toHaveBeenCalled();
     expect(eventUpdate).not.toHaveBeenCalled();
   });
 });
