@@ -9,18 +9,6 @@ interface NotificationId {
 
 @Injectable()
 export class StockCycleService {
-  async totalStock(
-    transaction: Prisma.TransactionClient,
-    productId: string,
-  ): Promise<number> {
-    const stock = await transaction.productSku.aggregate({
-      where: { productId },
-      _sum: { stockQuantity: true },
-    });
-
-    return stock._sum.stockQuantity ?? 0;
-  }
-
   async evaluate(
     transaction: Prisma.TransactionClient,
     productId: string,

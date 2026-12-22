@@ -8,7 +8,7 @@ import { Prisma, type ProductSku, UserRole } from '@prisma/client';
 
 import type { SessionPrincipal } from '../../auth/types/session-principal';
 import type { EnvironmentVariables } from '../../config/env.validation';
-import { StockCycleService } from '../../notifications/stock-cycle/stock-cycle.service';
+import { StockLedgerService } from '../../notifications/stock-cycle/stock-ledger.service';
 import { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateSkuRequest, UpdateSkuRequest } from '../skus.dto';
@@ -82,7 +82,7 @@ export class SkusService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly stockCycle: StockCycleService,
+    private readonly ledger: StockLedgerService,
     private readonly notifications: StockNotificationProducer,
     config: ConfigService<EnvironmentVariables, true>,
   ) {
@@ -93,37 +93,29 @@ export class SkusService {
     const sku = await this.prisma.$transaction(async (transaction) => {
       // A new SKU adds to the product's total stock, so it takes the same
       // product lock as every other stock change and can start a new cycle.
-      const locked = await transaction.$queryRaw<{ id: string }[]>(
-        Prisma.sql`SELECT id FROM products WHERE id = ${input.productId}::uuid FOR UPDATE`,
-      );
-      if (locked.length === 0) throw new NotFoundException();
+      const locked = await this.ledger.lock(transaction, [input.productId]);
+      if (!locked.productIds.has(input.productId)) {
+        throw new NotFoundException();
+      }
 
-      const totalBefore = await this.stockCycle.totalStock(
+      const { result: created, transitions } = await this.ledger.measure(
         transaction,
-        input.productId,
-      );
-      const created = await transaction.productSku.create({
-        data: {
-          productId: input.productId,
-          skuCode: input.skuCode,
-          size: input.size,
-          color: input.color,
-          price: input.price,
-          stockQuantity: input.stockQuantity,
-        },
-      });
-      const totalAfter = await this.stockCycle.totalStock(
-        transaction,
-        input.productId,
+        [input.productId],
+        () =>
+          transaction.productSku.create({
+            data: {
+              productId: input.productId,
+              skuCode: input.skuCode,
+              size: input.size,
+              color: input.color,
+              price: input.price,
+              stockQuantity: input.stockQuantity,
+            },
+          }),
       );
       // Stock only rises here, so the evaluation can raise the cycle but never
       // queues an email.
-      await this.stockCycle.evaluate(
-        transaction,
-        input.productId,
-        totalBefore,
-        totalAfter,
-      );
+      await this.ledger.evaluate(transaction, transitions);
 
       return created;
     });
@@ -171,9 +163,7 @@ export class SkusService {
       });
       if (!existing) throw new NotFoundException();
 
-      await transaction.$queryRaw(
-        Prisma.sql`SELECT id FROM products WHERE id = ${existing.productId}::uuid FOR UPDATE`,
-      );
+      await this.ledger.lock(transaction, [existing.productId], [skuId]);
       if (input.skuCode !== undefined) {
         // The code and the retirement are both read under the product lock: a
         // rename committed before the lock would otherwise make a change look
@@ -191,29 +181,24 @@ export class SkusService {
           if (product?.deletedAt) throw new ConflictException();
         }
       }
-      const totalBefore = await this.stockCycle.totalStock(
+      const { result: sku, transitions } = await this.ledger.measure(
         transaction,
-        existing.productId,
+        [existing.productId],
+        () =>
+          transaction.productSku.update({
+            where: { id: skuId },
+            data: {
+              skuCode: input.skuCode,
+              size: input.size,
+              color: input.color,
+              price: input.price,
+              stockQuantity: input.stockQuantity,
+            },
+          }),
       );
-      const sku = await transaction.productSku.update({
-        where: { id: skuId },
-        data: {
-          skuCode: input.skuCode,
-          size: input.size,
-          color: input.color,
-          price: input.price,
-          stockQuantity: input.stockQuantity,
-        },
-      });
-      const totalAfter = await this.stockCycle.totalStock(
+      const notificationIds = await this.ledger.evaluate(
         transaction,
-        existing.productId,
-      );
-      const notificationIds = await this.stockCycle.evaluate(
-        transaction,
-        existing.productId,
-        totalBefore,
-        totalAfter,
+        transitions,
       );
 
       return { sku, notificationIds };

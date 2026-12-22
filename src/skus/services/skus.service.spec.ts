@@ -5,6 +5,7 @@ import { Prisma } from '@prisma/client';
 import type { SessionPrincipal } from '../../auth/types/session-principal';
 import type { EnvironmentVariables } from '../../config/env.validation';
 import type { StockCycleService } from '../../notifications/stock-cycle/stock-cycle.service';
+import { StockLedgerService } from '../../notifications/stock-cycle/stock-ledger.service';
 import type { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
 import type { PrismaService } from '../../prisma/prisma.service';
 import { SkusService } from './skus.service';
@@ -42,9 +43,10 @@ describe('SkusService', () => {
   const skuUpdate = jest.fn();
   const queryRaw = jest.fn();
   const transaction = jest.fn();
-  const totalStock = jest.fn();
   const evaluateStockCycle = jest.fn();
   const enqueueNotifications = jest.fn();
+  let lockedProducts: Array<{ id: string }>;
+  let productTotals: number[];
   const transactionClient = {
     product: { findUnique: productFindUnique },
     productSku: {
@@ -60,15 +62,28 @@ describe('SkusService', () => {
     $transaction: transaction,
   } as unknown as PrismaService;
   const stockCycle = {
-    totalStock,
     evaluate: evaluateStockCycle,
   } as unknown as StockCycleService;
   const notifications = {
     enqueue: enqueueNotifications,
   } as unknown as StockNotificationProducer;
-  const service = new SkusService(prisma, stockCycle, notifications, {
-    get: () => 'USD',
-  } as unknown as ConfigService<EnvironmentVariables, true>);
+  const service = new SkusService(
+    prisma,
+    new StockLedgerService(stockCycle),
+    notifications,
+    {
+      get: () => 'USD',
+    } as unknown as ConfigService<EnvironmentVariables, true>,
+  );
+  const queryText = (call: number): string =>
+    (queryRaw.mock.calls[call] as [Prisma.Sql])[0].strings.join('');
+  // Invocation order of each grouped totals read, before and after.
+  const totalsReads = (): number[] =>
+    queryRaw.mock.calls.flatMap((_call, index) =>
+      queryText(index).includes('GROUP BY product_id')
+        ? [queryRaw.mock.invocationCallOrder[index]]
+        : [],
+    );
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -78,12 +93,25 @@ describe('SkusService', () => {
     skuFindUnique.mockResolvedValue({ productId: SKU.productId });
     skuFindUniqueOrThrow.mockResolvedValue({ skuCode: SKU.skuCode });
     skuUpdate.mockResolvedValue(SKU);
-    queryRaw.mockResolvedValue([{ id: SKU.productId }]);
+    lockedProducts = [{ id: SKU.productId }];
+    productTotals = [];
+    queryRaw.mockImplementation((query: Prisma.Sql) => {
+      const text = query.strings.join('');
+      if (text.includes('GROUP BY product_id')) {
+        const total = productTotals.shift() ?? 4;
+        return Promise.resolve([
+          { productId: SKU.productId, total: BigInt(total) },
+        ]);
+      }
+      if (text.includes('FROM products')) {
+        return Promise.resolve(lockedProducts);
+      }
+      return Promise.resolve([]);
+    });
     transaction.mockImplementation(
       (work: (client: Prisma.TransactionClient) => Promise<unknown>) =>
         work(transactionClient as unknown as Prisma.TransactionClient),
     );
-    totalStock.mockResolvedValue(4);
     evaluateStockCycle.mockResolvedValue([]);
     enqueueNotifications.mockResolvedValue(undefined);
   });
@@ -116,7 +144,7 @@ describe('SkusService', () => {
   });
 
   it('rejects creation when the product does not exist', async () => {
-    queryRaw.mockResolvedValue([]);
+    lockedProducts = [];
 
     await expect(
       service.create({
@@ -133,7 +161,7 @@ describe('SkusService', () => {
   });
 
   it('locks the product and evaluates the stock a new SKU adds in one transaction', async () => {
-    totalStock.mockResolvedValueOnce(2).mockResolvedValueOnce(22);
+    productTotals = [2, 22];
 
     await service.create({
       productId: SKU.productId,
@@ -146,19 +174,14 @@ describe('SkusService', () => {
 
     const [lock] = queryRaw.mock.calls[0] as [Prisma.Sql];
     expect(lock.strings.join('')).toContain(
-      'SELECT id FROM products WHERE id = ',
+      'SELECT id FROM products WHERE id IN (',
     );
     expect(lock.strings.join('')).toContain('FOR UPDATE');
     expect(lock.values).toEqual([SKU.productId]);
-    expect(queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
-      totalStock.mock.invocationCallOrder[0],
-    );
-    expect(totalStock.mock.invocationCallOrder[0]).toBeLessThan(
-      skuCreate.mock.invocationCallOrder[0],
-    );
-    expect(skuCreate.mock.invocationCallOrder[0]).toBeLessThan(
-      totalStock.mock.invocationCallOrder[1],
-    );
+    const [before, after] = totalsReads();
+    expect(queryRaw.mock.invocationCallOrder[0]).toBeLessThan(before);
+    expect(before).toBeLessThan(skuCreate.mock.invocationCallOrder[0]);
+    expect(skuCreate.mock.invocationCallOrder[0]).toBeLessThan(after);
     expect(evaluateStockCycle).toHaveBeenCalledWith(
       transactionClient,
       SKU.productId,
@@ -454,7 +477,7 @@ describe('SkusService', () => {
   });
 
   it('locks the product and evaluates the aggregate stock change in one transaction', async () => {
-    totalStock.mockResolvedValueOnce(5).mockResolvedValueOnce(2);
+    productTotals = [5, 2];
     evaluateStockCycle.mockResolvedValue(['notification-id']);
 
     await service.update(SKU.id, { stockQuantity: 2 });
@@ -465,11 +488,15 @@ describe('SkusService', () => {
     });
     const [lock] = queryRaw.mock.calls[0] as [Prisma.Sql];
     expect(lock.strings.join('')).toContain(
-      'SELECT id FROM products WHERE id = ',
+      'SELECT id FROM products WHERE id IN (',
     );
     expect(lock.strings.join('')).toContain('FOR UPDATE');
     expect(lock.values).toEqual([SKU.productId]);
-    expect(queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+    const [skuLock] = queryRaw.mock.calls[1] as [Prisma.Sql];
+    expect(skuLock.strings.join('')).toContain('FROM product_skus');
+    expect(skuLock.strings.join('')).toContain('FOR UPDATE');
+    expect(skuLock.values).toEqual([SKU.id]);
+    expect(queryRaw.mock.invocationCallOrder[1]).toBeLessThan(
       skuUpdate.mock.invocationCallOrder[0],
     );
     expect(evaluateStockCycle).toHaveBeenCalledWith(
