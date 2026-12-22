@@ -31,6 +31,16 @@ enum PaymentMethod {
   @@map("payment_method")
 }
 
+enum StockNotificationDropReason {
+  PRODUCT_UNAVAILABLE
+  NOT_LIKED
+  PURCHASED
+  RESTOCKED
+  RECIPIENT_REFUSED
+
+  @@map("stock_notification_drop_reason")
+}
+
 model User {
   id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   email        String   @unique @db.VarChar(255)
@@ -306,12 +316,14 @@ model StripeWebhookEvent {
 }
 
 model StockNotification {
-  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  clientId      String    @map("client_id") @db.Uuid
-  productId     String    @map("product_id") @db.Uuid
-  lowStockCycle Int       @map("low_stock_cycle")
-  stockAtSend   Int?      @map("stock_at_send")
-  sentAt        DateTime? @map("sent_at") @db.Timestamptz(6)
+  id            String                       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId      String                       @map("client_id") @db.Uuid
+  productId     String                       @map("product_id") @db.Uuid
+  lowStockCycle Int                          @map("low_stock_cycle")
+  stockAtSend   Int?                         @map("stock_at_send")
+  sentAt        DateTime?                    @map("sent_at") @db.Timestamptz(6)
+  droppedAt     DateTime?                    @map("dropped_at") @db.Timestamptz(6)
+  dropReason    StockNotificationDropReason? @map("drop_reason")
 
   client  User    @relation(fields: [clientId], references: [id], onDelete: Cascade)
   product Product @relation(fields: [productId], references: [id], onDelete: Cascade)

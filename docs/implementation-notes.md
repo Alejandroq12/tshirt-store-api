@@ -56,6 +56,11 @@ eighth partial index, `idx_stock_notice_pending`.
 `chk_webhook_refund`, and the ninth partial index,
 `idx_webhook_refund_pending`.
 
+`20261223000000_stock_notification_drop` adds `dropped_at` and `drop_reason`
+to `stock_notifications`, the twentieth CHECK constraint,
+`chk_stock_notice_outcome`, and recreates `idx_stock_notice_pending` to cover
+only rows neither sent nor dropped, so the partial index count stays at nine.
+
 ### Composite foreign keys in Prisma
 
 `sku_image_assignments` and `order_items` use composite foreign keys. Prisma
