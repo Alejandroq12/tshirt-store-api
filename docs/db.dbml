@@ -401,6 +401,7 @@ Table payment_links {
   stripe_payment_link_id varchar(255) [unique, not null]
   url varchar(500) [not null]
   created_by uuid [not null]
+  stripe_active boolean [not null, default: true]
   created_at timestamptz [not null, default: `now()`]
 
   Indexes {
@@ -411,8 +412,11 @@ Table payment_links {
   Note: '''
     Each link represents one SKU and a fixed quantity.
     sku_id uses RESTRICT, so a linked SKU cannot be hard-deleted.
-    A link is not revoked when its product changes; the webhook revalidates
-    the product when the payment completes.
+    stripe_active is the last state Stripe confirmed for the link. The
+    reconciliation scan compares it with the rule in data-lifecycle.md (product
+    active, not retired, SKU stock covers the quantity) and a sync job sets the
+    link at Stripe before storing the new value. The webhook still revalidates
+    the product and the stock when the payment completes.
 
     CHECK chk_payment_links_quantity is in constraints.sql.
   '''

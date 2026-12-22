@@ -48,6 +48,9 @@ The later `20260905000000_stock_notification_outbox` migration makes
 `stock_at_send` and `sent_at` nullable while an email is pending and adds the
 eighth partial index, `idx_stock_notice_pending`.
 
+`20261221000000_payment_link_stripe_state` adds only the
+`payment_links.stripe_active` column, so the counts above are unchanged.
+
 ### Composite foreign keys in Prisma
 
 `sku_image_assignments` and `order_items` use composite foreign keys. Prisma

@@ -25,8 +25,9 @@ it needs a migration.
 | The eighth partial index (`idx_stock_notice_pending`) | `prisma/migrations/20260905000000_stock_notification_outbox/migration.sql` |
 
 The directory timestamps guarantee order: `..._init` applies, then
-`..._constraints`, then `..._stock_notification_outbox`. `prisma migrate deploy`
-follows that order in CI and in production.
+`..._constraints`, then `..._stock_notification_outbox`, then
+`..._payment_link_stripe_state`, which adds a column and no SQL-only object.
+`prisma migrate deploy` follows that order in CI and in production.
 
 ## Two things that must not be broken
 
