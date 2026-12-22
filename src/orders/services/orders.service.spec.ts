@@ -16,6 +16,7 @@ import { PROBLEM_TYPE } from '../../common/problems';
 import { INT4_MAX } from '../../common/validation/int4';
 import type { EnvironmentVariables } from '../../config/env.validation';
 import type { StockCycleService } from '../../notifications/stock-cycle/stock-cycle.service';
+import { StockLedgerService } from '../../notifications/stock-cycle/stock-ledger.service';
 import type { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
 import type { StripeClient } from '../../payments/services/stripe.client';
 import type { PrismaService } from '../../prisma/prisma.service';
@@ -141,10 +142,9 @@ describe('OrdersService', () => {
     [Prisma.OrderUpdateManyArgs]
   >();
   const orderFindUniqueOrThrow = jest.fn();
-  const skuUpdate = jest.fn<Promise<unknown>, [Prisma.ProductSkuUpdateArgs]>();
+  const executeRaw = jest.fn<Promise<number>, [Prisma.Sql]>();
   const queryRaw = jest.fn<Promise<unknown>, [Prisma.Sql]>();
   const transaction = jest.fn();
-  const totalStock = jest.fn();
   const evaluateStockCycle = jest.fn();
   const enqueueNotifications = jest.fn();
   const cancelPaymentIntent = jest.fn<Promise<unknown>, [string]>();
@@ -159,28 +159,36 @@ describe('OrdersService', () => {
       updateMany: orderUpdateMany,
       findUniqueOrThrow: orderFindUniqueOrThrow,
     },
-    productSku: { update: skuUpdate },
     $queryRaw: queryRaw,
+    $executeRaw: executeRaw,
   };
   const prisma = {
     ...transactionClient,
     $transaction: transaction,
   } as unknown as PrismaService;
   const stockCycle = {
-    totalStock,
     evaluate: evaluateStockCycle,
   } as unknown as StockCycleService;
   const notifications = {
     enqueue: enqueueNotifications,
   } as unknown as StockNotificationProducer;
   const stripe = { cancelPaymentIntent } as unknown as StripeClient;
-  const service = new OrdersService(prisma, stockCycle, notifications, stripe, {
-    get: () => 'USD',
-  } as unknown as ConfigService<EnvironmentVariables, true>);
+  const service = new OrdersService(
+    prisma,
+    new StockLedgerService(stockCycle),
+    notifications,
+    stripe,
+    {
+      get: () => 'USD',
+    } as unknown as ConfigService<EnvironmentVariables, true>,
+  );
   const stockLocks = (): Prisma.Sql[] =>
     queryRaw.mock.calls
       .map(([query]) => query)
-      .filter((query) => !query.strings.join('').includes('FROM orders'));
+      .filter((query) => {
+        const text = query.strings.join('');
+        return !text.includes('FROM orders') && text.includes('FOR UPDATE');
+      });
   const historyQuery = (
     overrides: Partial<ListMyOrdersQuery> = {},
   ): ListMyOrdersQuery => ({ limit: 10, offset: 0, ...overrides });
@@ -202,9 +210,8 @@ describe('OrdersService', () => {
     orderFindUniqueOrThrow.mockResolvedValue(
       orderFixture(PrismaOrderStatus.PROCESSING),
     );
-    skuUpdate.mockResolvedValue({ id: SKU_A_ID });
+    executeRaw.mockResolvedValue(2);
     queryRaw.mockResolvedValue([]);
-    totalStock.mockResolvedValue(10);
     evaluateStockCycle.mockResolvedValue([]);
     enqueueNotifications.mockResolvedValue(undefined);
     cancelPaymentIntent.mockResolvedValue({ id: 'pi_pending' });
@@ -314,7 +321,7 @@ describe('OrdersService', () => {
     expect(cartInput).not.toHaveProperty(
       'select.items.select.sku.select.stockQuantity',
     );
-    expect(skuUpdate).not.toHaveBeenCalled();
+    expect(executeRaw).not.toHaveBeenCalled();
     expect(cartItemUpdate).not.toHaveBeenCalled();
     expect(cartItemDeleteMany).not.toHaveBeenCalled();
   });
@@ -656,7 +663,7 @@ describe('OrdersService', () => {
       where: { id: ORDER_ID, status: PrismaOrderStatus.PAID },
       data: { status: PrismaOrderStatus.PROCESSING },
     });
-    expect(skuUpdate).not.toHaveBeenCalled();
+    expect(executeRaw).not.toHaveBeenCalled();
   });
 
   it('advances processing to shipped for a manager', async () => {
@@ -701,7 +708,7 @@ describe('OrdersService', () => {
     expect(updateInput.data.status).toBe(PrismaOrderStatus.CANCELLED);
     expect(updateInput.data.cancelledAt).toBeInstanceOf(Date);
     expect(stockLocks()).toEqual([]);
-    expect(skuUpdate).not.toHaveBeenCalled();
+    expect(executeRaw).not.toHaveBeenCalled();
   });
 
   describe('the Payment Intent of a cancelled order', () => {
@@ -870,16 +877,13 @@ describe('OrdersService', () => {
       expect(updateInput.where).toEqual({ id: ORDER_ID, status });
       expect(updateInput.data.status).toBe(PrismaOrderStatus.CANCELLED);
       expect(updateInput.data.cancelledAt).toBeInstanceOf(Date);
-      expect(skuUpdate).toHaveBeenNthCalledWith(1, {
-        where: { id: SKU_B_ID },
-        data: { stockQuantity: { increment: 3 } },
-        select: { id: true },
-      });
-      expect(skuUpdate).toHaveBeenNthCalledWith(2, {
-        where: { id: SKU_A_ID },
-        data: { stockQuantity: { increment: 2 } },
-        select: { id: true },
-      });
+      expect(executeRaw).toHaveBeenCalledTimes(1);
+      const [stockUpdate] = executeRaw.mock.calls[0];
+      expect(stockUpdate.strings.join('')).toContain('UPDATE product_skus');
+      expect(stockUpdate.values).toEqual([SKU_B_ID, 3, SKU_A_ID, 2]);
+      expect(orderUpdateMany.mock.invocationCallOrder[0]).toBeLessThan(
+        executeRaw.mock.invocationCallOrder[0],
+      );
     },
   );
 
@@ -889,8 +893,12 @@ describe('OrdersService', () => {
       Promise.resolve(
         query.strings.join('').includes('FROM product_skus')
           ? [
-              { id: SKU_A_ID, stock_quantity: 10 },
-              { id: SKU_B_ID, stock_quantity: INT4_MAX - 2 },
+              { id: SKU_A_ID, productId: PRODUCT_A_ID, stockQuantity: 10 },
+              {
+                id: SKU_B_ID,
+                productId: PRODUCT_B_ID,
+                stockQuantity: INT4_MAX - 2,
+              },
             ]
           : [],
       ),
@@ -904,7 +912,7 @@ describe('OrdersService', () => {
       ),
     ).rejects.toThrow(ConflictException);
     expect(orderUpdateMany).not.toHaveBeenCalled();
-    expect(skuUpdate).not.toHaveBeenCalled();
+    expect(executeRaw).not.toHaveBeenCalled();
   });
 
   it('restores a quantity that reaches INT4_MAX exactly', async () => {
@@ -916,8 +924,16 @@ describe('OrdersService', () => {
       Promise.resolve(
         query.strings.join('').includes('FROM product_skus')
           ? [
-              { id: SKU_A_ID, stock_quantity: INT4_MAX - 2 },
-              { id: SKU_B_ID, stock_quantity: INT4_MAX - 3 },
+              {
+                id: SKU_A_ID,
+                productId: PRODUCT_A_ID,
+                stockQuantity: INT4_MAX - 2,
+              },
+              {
+                id: SKU_B_ID,
+                productId: PRODUCT_B_ID,
+                stockQuantity: INT4_MAX - 3,
+              },
             ]
           : [],
       ),
@@ -930,7 +946,7 @@ describe('OrdersService', () => {
         CLIENT,
       ),
     ).resolves.toMatchObject({ status: 'cancelled' });
-    expect(skuUpdate).toHaveBeenCalledTimes(2);
+    expect(executeRaw).toHaveBeenCalledTimes(1);
   });
 
   it('evaluates an upward stock crossing during cancellation and enqueues after commit', async () => {
@@ -938,11 +954,23 @@ describe('OrdersService', () => {
     orderFindUniqueOrThrow.mockResolvedValue(
       orderFixture(PrismaOrderStatus.CANCELLED, { paidAt: PAID_AT }),
     );
-    totalStock
-      .mockResolvedValueOnce(1)
-      .mockResolvedValueOnce(2)
-      .mockResolvedValueOnce(4)
-      .mockResolvedValueOnce(5);
+    const totals = [
+      [
+        { productId: PRODUCT_B_ID, total: BigInt(1) },
+        { productId: PRODUCT_A_ID, total: BigInt(2) },
+      ],
+      [
+        { productId: PRODUCT_B_ID, total: BigInt(4) },
+        { productId: PRODUCT_A_ID, total: BigInt(5) },
+      ],
+    ];
+    queryRaw.mockImplementation((query: Prisma.Sql) =>
+      Promise.resolve(
+        query.strings.join('').includes('GROUP BY product_id')
+          ? (totals.shift() ?? [])
+          : [],
+      ),
+    );
 
     await service.updateStatus(
       ORDER_ID,
@@ -1000,7 +1028,7 @@ describe('OrdersService', () => {
           CLIENT,
         ),
       ).rejects.toThrow(ConflictException);
-      expect(skuUpdate).not.toHaveBeenCalled();
+      expect(executeRaw).not.toHaveBeenCalled();
     },
   );
 

@@ -23,7 +23,7 @@ import {
 } from '../../common/problems';
 import { INT4_MAX } from '../../common/validation/int4';
 import type { EnvironmentVariables } from '../../config/env.validation';
-import { StockCycleService } from '../../notifications/stock-cycle/stock-cycle.service';
+import { StockLedgerService } from '../../notifications/stock-cycle/stock-ledger.service';
 import { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
 import { StripeClient } from '../../payments/services/stripe.client';
 import { isUniqueViolation } from '../../prisma/prisma-errors';
@@ -125,7 +125,7 @@ export class OrdersService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly stockCycle: StockCycleService,
+    private readonly ledger: StockLedgerService,
     private readonly notifications: StockNotificationProducer,
     private readonly stripe: StripeClient,
     config: ConfigService<EnvironmentVariables, true>,
@@ -414,7 +414,12 @@ export class OrdersService {
       throw new ConflictException();
     }
 
-    const stock = await this.lockStockRows(transaction, order.items);
+    const productIds = order.items.map(({ productId }) => productId);
+    const { skus } = await this.ledger.lock(
+      transaction,
+      productIds,
+      order.items.map(({ skuId }) => skuId),
+    );
     // A manager may set a SKU's stock up to the int column's limit; restoring
     // on top of it would overflow the column and answer a bare 500, leaving
     // the order impossible to cancel. Refuse it as the declared conflict.
@@ -423,56 +428,30 @@ export class OrdersService {
       restored.set(skuId, (restored.get(skuId) ?? 0) + quantity);
     }
     for (const [skuId, quantity] of restored) {
-      if ((stock.get(skuId) ?? 0) + quantity > INT4_MAX) {
+      if ((skus.get(skuId)?.stockQuantity ?? 0) + quantity > INT4_MAX) {
         throw new ConflictException();
       }
     }
-    const productIds = [
-      ...new Set(order.items.map(({ productId }) => productId)),
-    ].sort();
-    const totalsBefore = new Map<string, number>();
-    for (const productId of productIds) {
-      totalsBefore.set(
-        productId,
-        await this.stockCycle.totalStock(transaction, productId),
-      );
-    }
 
-    await this.changeStatus(
+    const { transitions } = await this.ledger.measure(
       transaction,
-      order.id,
-      order.status,
-      PrismaOrderStatus.CANCELLED,
-      new Date(),
+      productIds,
+      async () => {
+        await this.changeStatus(
+          transaction,
+          order.id,
+          order.status,
+          PrismaOrderStatus.CANCELLED,
+          new Date(),
+        );
+        await this.ledger.move(
+          transaction,
+          order.items.map(({ skuId, quantity }) => ({ skuId, quantity })),
+        );
+      },
     );
 
-    for (const item of [...order.items].sort((left, right) =>
-      left.skuId.localeCompare(right.skuId),
-    )) {
-      await transaction.productSku.update({
-        where: { id: item.skuId },
-        data: { stockQuantity: { increment: item.quantity } },
-        select: { id: true },
-      });
-    }
-
-    const notificationIds: string[] = [];
-    for (const productId of productIds) {
-      const totalAfter = await this.stockCycle.totalStock(
-        transaction,
-        productId,
-      );
-      notificationIds.push(
-        ...(await this.stockCycle.evaluate(
-          transaction,
-          productId,
-          totalsBefore.get(productId)!,
-          totalAfter,
-        )),
-      );
-    }
-
-    return notificationIds;
+    return this.ledger.evaluate(transaction, transitions);
   }
 
   private async changeStatus(
@@ -488,32 +467,6 @@ export class OrdersService {
     });
 
     if (result.count !== 1) throw new ConflictException();
-  }
-
-  private async lockStockRows(
-    transaction: Prisma.TransactionClient,
-    items: OrderItemRecord[],
-  ): Promise<Map<string, number>> {
-    const productIds = [
-      ...new Set(items.map(({ productId }) => productId)),
-    ].sort();
-    const skuIds = [...new Set(items.map(({ skuId }) => skuId))].sort();
-
-    if (productIds.length > 0) {
-      const ids = Prisma.join(productIds.map((id) => Prisma.sql`${id}::uuid`));
-      await transaction.$queryRaw(
-        Prisma.sql`SELECT id FROM products WHERE id IN (${ids}) ORDER BY id FOR UPDATE`,
-      );
-    }
-    if (skuIds.length === 0) return new Map();
-
-    const ids = Prisma.join(skuIds.map((id) => Prisma.sql`${id}::uuid`));
-    const skus = await transaction.$queryRaw<
-      { id: string; stock_quantity: number }[]
-    >(
-      Prisma.sql`SELECT id, stock_quantity FROM product_skus WHERE id IN (${ids}) ORDER BY id FOR UPDATE`,
-    );
-    return new Map(skus.map((sku) => [sku.id, sku.stock_quantity]));
   }
 
   private orderResponse(order: OrderRecord): OrderResponse {
