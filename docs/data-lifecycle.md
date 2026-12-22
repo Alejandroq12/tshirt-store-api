@@ -150,6 +150,15 @@ operation; it does not expose a DELETE unlike operation.
   commits meanwhile either refuses the sign-in or revokes its new session. A
   change replaces only the hash it verified, so it never overwrites a reset
   that committed first.
+- The password-changed email is queued after the change or reset commits.
+  The job carries only the user id; the worker reads the current address and
+  sends it with the same attempts and backoff as the other jobs. When Redis
+  does not take the job within 2 s, the email is sent once from memory, so a
+  change never fails because of its email.
+- The reset email carries the token, so it is never queued: Redis would store
+  the secret. It is sent once from memory after the response, and on SIGTERM
+  `MailService` waits for every send in progress before it closes the SMTP
+  transport.
 
 ## Low-stock notifications
 
