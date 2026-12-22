@@ -100,6 +100,25 @@ operation; it does not expose a DELETE unlike operation.
   stock. The money is refunded through Stripe outside this API and no field
   represents it.
 
+## Payment Links
+
+- A Payment Link is live when its product is active, the product is not
+  retired, and its SKU's stock is at least the link's quantity. This is the
+  contract's rule for a purchasable SKU, applied to the link's fixed quantity.
+- `payment_links.stripe_active` holds the last state Stripe confirmed. A new
+  link starts `true`, because Stripe creates it active.
+- The reconciliation scan, every 30 s, selects the links whose stored state
+  differs from the rule and enqueues one job per link. The job reads the
+  product and the stock again, sets the link active or inactive at Stripe, and
+  only then stores the new state. If Stripe fails, the row is unchanged and a
+  later scan selects it again.
+- The rule works both ways: a link turned off is turned on again once its
+  product is active again or its stock covers the quantity.
+- No endpoint changes a link's state, and the product and SKU endpoints never
+  call Stripe. Between the change and the next scan a link can still be paid;
+  the webhook rechecks the product and the stock and keeps such a payment
+  pending.
+
 ## Sessions and passwords
 
 - A session row is created at sign-up or sign-in and revoked, never deleted.
