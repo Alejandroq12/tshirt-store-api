@@ -8,6 +8,7 @@ import { StripeWebhookService } from '../../payments/services/stripe-webhook.ser
 import { PrismaService } from '../../prisma/prisma.service';
 import { jobFailureLog } from '../job-failure';
 import { PaymentLinkSyncProducer } from '../payment-link-sync/payment-link-sync.producer';
+import { PaymentRefundProducer } from '../payment-refund/payment-refund.producer';
 import { ReconciliationProducer } from './reconciliation.producer';
 import {
   PROCESS_STRIPE_EVENT_JOB,
@@ -35,6 +36,7 @@ export class ReconciliationWorker extends WorkerHost {
     private readonly notifications: StockNotificationProducer,
     private readonly linkAvailability: PaymentLinkAvailabilityService,
     private readonly linkSync: PaymentLinkSyncProducer,
+    private readonly refunds: PaymentRefundProducer,
   ) {
     super();
   }
@@ -95,18 +97,46 @@ export class ReconciliationWorker extends WorkerHost {
       (after) => this.linkAvailability.outOfSyncPage(after, SCAN_PAGE_SIZE),
       (ids) => this.linkSync.enqueue(ids),
     );
+    // A refund recorded by a committed webhook whose job was never enqueued,
+    // or used up its attempts while Stripe was down.
+    const unfinishedRefunds = await this.claimAll(
+      (after) =>
+        this.prisma.$queryRaw<PendingRow[]>(
+          Prisma.sql`
+            SELECT id
+            FROM stripe_webhook_events
+            WHERE refund_payment_intent_id IS NOT NULL
+              AND refunded_at IS NULL
+            ${
+              after === null
+                ? Prisma.empty
+                : Prisma.sql`AND (created_at, id) > (
+                    SELECT created_at, id
+                    FROM stripe_webhook_events
+                    WHERE id = ${after}::uuid
+                  )`
+            }
+            ORDER BY created_at, id
+            LIMIT ${SCAN_PAGE_SIZE}
+            FOR UPDATE SKIP LOCKED
+          `,
+        ),
+      (ids) => this.refunds.enqueue(ids),
+    );
 
     // The scan runs every 30 s; an idle one would log 2,880 lines a day.
     if (
       pendingStripeEvents > 0 ||
       pendingStockNotifications > 0 ||
-      outOfSyncPaymentLinks > 0
+      outOfSyncPaymentLinks > 0 ||
+      unfinishedRefunds > 0
     ) {
       this.logger.log(
         {
           pendingStripeEvents,
           pendingStockNotifications,
           outOfSyncPaymentLinks,
+          unfinishedRefunds,
         },
         'reconciliation scan completed',
       );
