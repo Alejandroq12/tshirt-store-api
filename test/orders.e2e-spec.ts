@@ -519,4 +519,37 @@ describe('Orders (e2e)', () => {
     });
     await expect(prisma.order.count()).resolves.toBe(1);
   });
+
+  it('refuses order creation, reading and status changes without a session, and creation by a manager', async () => {
+    const client = await createClient(prisma);
+    const manager = await createManager(prisma);
+    const managerToken = await login(manager);
+    const { product, sku } = await createProductWithSku(prisma);
+    const order = await createOrder({
+      clientId: client.id,
+      product,
+      sku,
+      status: OrderStatus.PAID,
+      totalAmount: '20.00',
+      createdAt: new Date('2026-09-01T10:00:00.000Z'),
+    });
+
+    await request(app.getHttpServer()).post('/v1/orders').expect(401);
+    await request(app.getHttpServer())
+      .post('/v1/orders')
+      .set('Authorization', `Bearer ${managerToken}`)
+      .expect(403);
+    await request(app.getHttpServer())
+      .get(`/v1/orders/${order.id}`)
+      .expect(401);
+    await request(app.getHttpServer())
+      .patch(`/v1/orders/${order.id}/status`)
+      .send({ status: 'processing' })
+      .expect(401);
+
+    await expect(prisma.order.count()).resolves.toBe(1);
+    await expect(
+      prisma.order.findUniqueOrThrow({ where: { id: order.id } }),
+    ).resolves.toMatchObject({ status: OrderStatus.PAID });
+  });
 });
