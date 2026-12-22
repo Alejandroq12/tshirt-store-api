@@ -17,6 +17,7 @@ import { SCAN_PAGE_SIZE } from '../src/notifications/reconciliation/reconciliati
 import { PrismaService } from '../src/prisma/prisma.service';
 import { createTestApp } from './support/create-test-app';
 import { truncateAll } from './support/database';
+import { allowServerError } from './support/response-check';
 import {
   createClient,
   createManager,
@@ -717,6 +718,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
       id: 'plink_unsaved',
       url: `https://buy.stripe.com/${'x'.repeat(500)}`,
     });
+    allowServerError();
 
     const response = await request(app.getHttpServer())
       .post('/v1/payment-links')
