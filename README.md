@@ -302,6 +302,11 @@ Editor.
 - A Stripe Payment Link whose local insert fails is deactivated before the
   error is returned. If the deactivation also fails, it is logged and the link
   stays active at Stripe with no local row.
+- A Payment Link is turned off at Stripe by the 30 s reconciliation scan, not
+  by the product or SKU change itself. Until the next scan and its sync job
+  finish, a link whose product was deactivated, retired or sold out can still
+  be paid; the webhook then rechecks the product and the stock and keeps that
+  payment pending. A Stripe outage extends the window until a sync succeeds.
 - A Checkout Session's total is recorded as Stripe charged it. The Payment Link
   froze the unit price in Stripe when it was created, and no local copy exists
   to compare it with; only the currency is checked.
