@@ -6,7 +6,10 @@ import type Stripe from 'stripe';
 
 import { fromMinorUnits, toMinorUnits } from '../../common/money/minor-units';
 import type { EnvironmentVariables } from '../../config/env.validation';
-import { StockCycleService } from '../../notifications/stock-cycle/stock-cycle.service';
+import {
+  StockLedgerService,
+  type StockTransition,
+} from '../../notifications/stock-cycle/stock-ledger.service';
 import { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
 import { PaymentRefundProducer } from '../../notifications/payment-refund/payment-refund.producer';
 import { isUniqueViolation } from '../../prisma/prisma-errors';
@@ -76,12 +79,6 @@ interface StockMutation {
   transitions: StockTransition[];
 }
 
-interface StockTransition {
-  productId: string;
-  totalBefore: number;
-  totalAfter: number;
-}
-
 type SupportedStripeEvent =
   Stripe.CheckoutSessionCompletedEvent | Stripe.PaymentIntentSucceededEvent;
 
@@ -121,7 +118,7 @@ export class StripeWebhookService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly stripe: StripeClient,
-    private readonly stockCycle: StockCycleService,
+    private readonly ledger: StockLedgerService,
     private readonly notifications: StockNotificationProducer,
     private readonly refunds: PaymentRefundProducer,
     config: ConfigService<EnvironmentVariables, true>,
@@ -339,7 +336,10 @@ export class StripeWebhookService {
     await this.reconcileCart(transaction, order.clientId, order.items);
     return {
       orderId: order.id,
-      notificationIds: await this.evaluateStock(transaction, stock.transitions),
+      notificationIds: await this.ledger.evaluate(
+        transaction,
+        stock.transitions,
+      ),
     };
   }
 
@@ -479,7 +479,10 @@ export class StripeWebhookService {
 
     return {
       orderId: order.id,
-      notificationIds: await this.evaluateStock(transaction, stock.transitions),
+      notificationIds: await this.ledger.evaluate(
+        transaction,
+        stock.transitions,
+      ),
     };
   }
 
@@ -512,22 +515,15 @@ export class StripeWebhookService {
       throw temporaryFailure('Payment has no order lines');
     }
 
-    await this.lockInventory(transaction, lines);
+    const productIds = lines.map(({ productId }) => productId);
+    await this.ledger.lock(
+      transaction,
+      productIds,
+      lines.map(({ skuId }) => skuId),
+    );
 
-    const productIds = [
-      ...new Set(lines.map(({ productId }) => productId)),
-    ].sort();
-    const totalsBefore = new Map<string, number>();
-    for (const productId of productIds) {
-      totalsBefore.set(
-        productId,
-        await this.stockCycle.totalStock(transaction, productId),
-      );
-    }
-
-    const skuIds = lines.map(({ skuId }) => skuId);
     const inventory = await transaction.productSku.findMany({
-      where: { id: { in: skuIds } },
+      where: { id: { in: lines.map(({ skuId }) => skuId) } },
       select: INVENTORY_SELECT,
     });
     const bySku = new Map(inventory.map((sku) => [sku.id, sku]));
@@ -545,71 +541,17 @@ export class StripeWebhookService {
       }
     }
 
-    for (const line of [...lines].sort((left, right) =>
-      left.skuId.localeCompare(right.skuId),
-    )) {
-      await transaction.productSku.update({
-        where: { id: line.skuId },
-        data: { stockQuantity: { decrement: line.quantity } },
-        select: { id: true },
-      });
-    }
-
-    const transitions: StockTransition[] = [];
-    for (const productId of productIds) {
-      const totalAfter = await this.stockCycle.totalStock(
-        transaction,
-        productId,
-      );
-      transitions.push({
-        productId,
-        totalBefore: totalsBefore.get(productId)!,
-        totalAfter,
-      });
-    }
+    const { transitions } = await this.ledger.measure(
+      transaction,
+      productIds,
+      () =>
+        this.ledger.move(
+          transaction,
+          lines.map(({ skuId, quantity }) => ({ skuId, quantity: -quantity })),
+        ),
+    );
 
     return { inventory: bySku, transitions };
-  }
-
-  private async evaluateStock(
-    transaction: Prisma.TransactionClient,
-    transitions: StockTransition[],
-  ): Promise<string[]> {
-    const notificationIds: string[] = [];
-
-    for (const { productId, totalBefore, totalAfter } of transitions) {
-      notificationIds.push(
-        ...(await this.stockCycle.evaluate(
-          transaction,
-          productId,
-          totalBefore,
-          totalAfter,
-        )),
-      );
-    }
-
-    return notificationIds;
-  }
-
-  private async lockInventory(
-    transaction: Prisma.TransactionClient,
-    lines: StockLine[],
-  ): Promise<void> {
-    const productIds = [
-      ...new Set(lines.map(({ productId }) => productId)),
-    ].sort();
-    const skuIds = [...new Set(lines.map(({ skuId }) => skuId))].sort();
-    const products = Prisma.join(
-      productIds.map((id) => Prisma.sql`${id}::uuid`),
-    );
-    const skus = Prisma.join(skuIds.map((id) => Prisma.sql`${id}::uuid`));
-
-    await transaction.$queryRaw(
-      Prisma.sql`SELECT id FROM products WHERE id IN (${products}) ORDER BY id FOR UPDATE`,
-    );
-    await transaction.$queryRaw(
-      Prisma.sql`SELECT id FROM product_skus WHERE id IN (${skus}) ORDER BY id FOR UPDATE`,
-    );
   }
 
   private async reconcileCart(
