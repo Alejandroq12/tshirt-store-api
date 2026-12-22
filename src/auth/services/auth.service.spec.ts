@@ -8,6 +8,7 @@ import { Prisma, UserRole } from '@prisma/client';
 
 import type { EnvironmentVariables } from '../../config/env.validation';
 import type { MailService } from '../../mail/mail.service';
+import type { PasswordChangedProducer } from '../../notifications/password-changed/password-changed.producer';
 import type { PrismaService } from '../../prisma/prisma.service';
 import { AuthService } from './auth.service';
 import type { PasswordService } from './password.service';
@@ -86,11 +87,21 @@ describe('AuthService', () => {
   } as unknown as TokenService;
   const send = jest.fn();
   const mail = { send } as unknown as MailService;
+  const enqueue = jest.fn();
+  const passwordChanged = { enqueue } as unknown as PasswordChangedProducer;
 
   const serviceWith = (ttl = '1h') =>
-    new AuthService(prisma, passwords, secretTokens, tokens, mail, {
-      get: () => ttl,
-    } as unknown as ConfigService<EnvironmentVariables, true>);
+    new AuthService(
+      prisma,
+      passwords,
+      secretTokens,
+      tokens,
+      mail,
+      passwordChanged,
+      {
+        get: () => ttl,
+      } as unknown as ConfigService<EnvironmentVariables, true>,
+    );
 
   beforeAll(() => {
     jest.useFakeTimers();
@@ -124,6 +135,7 @@ describe('AuthService', () => {
     resetCreate.mockResolvedValue(undefined);
     resetUpdateMany.mockResolvedValue({ count: 1 });
     send.mockResolvedValue(undefined);
+    enqueue.mockResolvedValue(undefined);
   });
 
   afterAll(() => {
@@ -471,12 +483,8 @@ describe('AuthService', () => {
       where: { userId: USER.id, usedAt: null },
       data: { usedAt: NOW },
     });
-    expect(send).toHaveBeenCalledWith(
-      expect.objectContaining({
-        to: USER.email,
-        subject: 'Your password was changed',
-      }),
-    );
+    expect(enqueue).toHaveBeenCalledWith(USER.id);
+    expect(send).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -554,7 +562,7 @@ describe('AuthService', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  it('changes a password, revokes every session, and sends the email', async () => {
+  it('changes a password, revokes every session, and queues the email', async () => {
     userFindUnique.mockResolvedValue({
       email: USER.email,
       passwordHash: USER.passwordHash,
@@ -584,9 +592,8 @@ describe('AuthService', () => {
       where: { userId: USER.id, usedAt: null },
       data: { usedAt: NOW },
     });
-    expect(send).toHaveBeenCalledWith(
-      expect.objectContaining({ to: USER.email }),
-    );
+    expect(enqueue).toHaveBeenCalledWith(USER.id);
+    expect(send).not.toHaveBeenCalled();
   });
 
   it('refuses to overwrite a password reset that committed during the change', async () => {
@@ -692,7 +699,7 @@ describe('AuthService', () => {
           newPassword: 'replacement-password',
         }),
       ).resolves.toBeUndefined();
-      expect(send).toHaveBeenCalledTimes(1);
+      expect(enqueue).toHaveBeenCalledWith(USER.id);
     });
 
     it('answers a committed password change without waiting', async () => {
@@ -707,7 +714,7 @@ describe('AuthService', () => {
           newPassword: 'replacement-password',
         }),
       ).resolves.toBeUndefined();
-      expect(send).toHaveBeenCalledTimes(1);
+      expect(enqueue).toHaveBeenCalledWith(USER.id);
     });
   });
 
@@ -811,6 +818,123 @@ describe('AuthService', () => {
         where: { userId: USER.id, revokedAt: null },
         data: { revokedAt: NOW },
       });
+    });
+  });
+
+  describe('when Redis does not take the password-changed job', () => {
+    const SESSION = {
+      id: USER.id,
+      role: UserRole.CLIENT,
+      sessionId: '22222222-2222-4222-8222-222222222222',
+    };
+
+    beforeEach(() => {
+      enqueue.mockRejectedValue(new Error('enqueue timed out'));
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('sends the email directly after a reset', async () => {
+      resetFindUnique.mockResolvedValue({
+        id: '33333333-3333-4333-8333-333333333333',
+        userId: USER.id,
+        expiresAt: new Date('2026-08-28T13:00:00.000Z'),
+        usedAt: null,
+        user: { email: USER.email },
+      });
+
+      await expect(
+        serviceWith().resetPassword({
+          resetToken: 'reset-token',
+          newPassword: 'replacement-password',
+        }),
+      ).resolves.toBeUndefined();
+      expect(enqueue).toHaveBeenCalledWith(USER.id);
+      expect(send).toHaveBeenCalledWith({
+        to: USER.email,
+        subject: 'Your password was changed',
+        text: 'Your T-Shirt Store password was changed.',
+      });
+    });
+
+    it('sends the email directly after a change', async () => {
+      userFindUnique.mockResolvedValue({
+        email: USER.email,
+        passwordHash: USER.passwordHash,
+      });
+
+      await expect(
+        serviceWith().changePassword(SESSION, {
+          currentPassword: 'example-password',
+          newPassword: 'replacement-password',
+        }),
+      ).resolves.toBeUndefined();
+      expect(send).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: USER.email,
+          subject: 'Your password was changed',
+        }),
+      );
+    });
+
+    it('logs the queue failure without the address', async () => {
+      const warn = jest
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => undefined);
+      userFindUnique.mockResolvedValue({
+        email: USER.email,
+        passwordHash: USER.passwordHash,
+      });
+
+      await serviceWith().changePassword(SESSION, {
+        currentPassword: 'example-password',
+        newPassword: 'replacement-password',
+      });
+
+      expect(warn).toHaveBeenCalledWith(
+        { error: 'Error' },
+        'password change email was not queued; sending it directly',
+      );
+      expect(JSON.stringify(warn.mock.calls)).not.toContain(USER.email);
+    });
+
+    it('keeps a committed change when the direct send also fails', async () => {
+      userFindUnique.mockResolvedValue({
+        email: USER.email,
+        passwordHash: USER.passwordHash,
+      });
+      send.mockRejectedValue(new Error('mail provider unavailable'));
+
+      await expect(
+        serviceWith().changePassword(SESSION, {
+          currentPassword: 'example-password',
+          newPassword: 'replacement-password',
+        }),
+      ).resolves.toBeUndefined();
+      expect(userUpdateMany).toHaveBeenCalledWith({
+        where: { id: USER.id, passwordHash: USER.passwordHash },
+        data: { passwordHash: 'new-hash' },
+      });
+    });
+
+    it('does not wait for a direct send that stalls', async () => {
+      userFindUnique.mockResolvedValue({
+        email: USER.email,
+        passwordHash: USER.passwordHash,
+      });
+      send.mockReturnValue(new Promise<void>(() => undefined));
+
+      await expect(
+        serviceWith().changePassword(SESSION, {
+          currentPassword: 'example-password',
+          newPassword: 'replacement-password',
+        }),
+      ).resolves.toBeUndefined();
+      expect(send).toHaveBeenCalledTimes(1);
     });
   });
 

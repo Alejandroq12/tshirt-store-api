@@ -5,10 +5,13 @@ import { BullModule } from '@nestjs/bullmq';
 import type { EnvironmentVariables } from '../config/env.validation';
 import { MailModule } from '../mail/mail.module';
 import { PrismaModule } from '../prisma/prisma.module';
+import { PasswordChangedProducer } from './password-changed/password-changed.producer';
+import { PasswordChangedWorker } from './password-changed/password-changed.worker';
 import { PaymentLinkSyncProducer } from './payment-link-sync/payment-link-sync.producer';
 import { PaymentRefundProducer } from './payment-refund/payment-refund.producer';
 import { ReconciliationProducer } from './reconciliation/reconciliation.producer';
 import {
+  PASSWORD_CHANGED_QUEUE,
   PAYMENT_LINK_SYNC_QUEUE,
   PAYMENT_REFUND_QUEUE,
   RECONCILIATION_QUEUE,
@@ -41,6 +44,7 @@ import { StockNotificationWorker } from './delivery/stock-notification.worker';
       { name: RECONCILIATION_QUEUE },
       { name: PAYMENT_LINK_SYNC_QUEUE },
       { name: PAYMENT_REFUND_QUEUE },
+      { name: PASSWORD_CHANGED_QUEUE },
     ),
     PrismaModule,
     MailModule,
@@ -51,7 +55,9 @@ import { StockNotificationWorker } from './delivery/stock-notification.worker';
     ReconciliationProducer,
     PaymentLinkSyncProducer,
     PaymentRefundProducer,
+    PasswordChangedProducer,
     StockNotificationWorker,
+    PasswordChangedWorker,
   ],
   exports: [
     BullModule,
@@ -60,6 +66,7 @@ import { StockNotificationWorker } from './delivery/stock-notification.worker';
     ReconciliationProducer,
     PaymentLinkSyncProducer,
     PaymentRefundProducer,
+    PasswordChangedProducer,
   ],
 })
 export class NotificationsModule {}
