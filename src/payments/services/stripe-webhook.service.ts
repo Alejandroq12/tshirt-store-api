@@ -399,22 +399,29 @@ export class StripeWebhookService {
     if (!link || !client) {
       throw temporaryFailure('Checkout Session cannot be matched locally');
     }
-
-    const stock = await this.decrementStock(transaction, [
-      {
-        skuId: link.skuId,
-        productId: link.sku.productId,
-        quantity: link.quantity,
-      },
-    ]);
-    const sku = stock.inventory.get(link.skuId);
-    if (!sku) throw temporaryFailure('Payment Link SKU was not found');
-
+    // Checked before the stock, so a charge a person must review is never
+    // refunded on its own.
     if (chargedCents % link.quantity !== 0) {
       throw temporaryFailure(
         'Checkout Session total is not a whole unit price',
       );
     }
+
+    let stock: StockMutation;
+    try {
+      stock = await this.decrementStock(transaction, [
+        {
+          skuId: link.skuId,
+          productId: link.sku.productId,
+          quantity: link.quantity,
+        },
+      ]);
+    } catch (error) {
+      if (!(error instanceof FinalPaymentFailure)) throw error;
+      return this.settleLinkSaleForRefund(session, error);
+    }
+    const sku = stock.inventory.get(link.skuId);
+    if (!sku) throw temporaryFailure('Payment Link SKU was not found');
 
     const totalAmount = fromMinorUnits(chargedCents);
     const unitPrice = fromMinorUnits(chargedCents / link.quantity);
@@ -448,6 +455,27 @@ export class StripeWebhookService {
     return {
       orderId: order.id,
       notificationIds: await this.evaluateStock(transaction, stock.transitions),
+    };
+  }
+
+  // A Payment Link sale creates its order only when it is served, so there is
+  // no order to cancel; the money to return is the session's Payment Intent.
+  private settleLinkSaleForRefund(
+    session: Stripe.Checkout.Session,
+    failure: FinalPaymentFailure,
+  ): ProcessedPayment {
+    const paymentIntentId = referencedId(session.payment_intent);
+    if (!paymentIntentId) {
+      throw temporaryFailure(
+        'Checkout Session has no Payment Intent to refund',
+      );
+    }
+
+    return {
+      orderId: null,
+      notificationIds: [],
+      reason: `${failure.message}; no order was created and the payment is refunded`,
+      refundPaymentIntentId: paymentIntentId,
     };
   }
 
