@@ -137,8 +137,7 @@ operation; it does not expose a DELETE unlike operation.
   product is active again or its stock covers the quantity.
 - No endpoint changes a link's state, and the product and SKU endpoints never
   call Stripe. Between the change and the next scan a link can still be paid;
-  the webhook rechecks the product and the stock and keeps such a payment
-  pending.
+  the webhook rechecks the product and the stock and refunds such a payment.
 
 ## Sessions and passwords
 

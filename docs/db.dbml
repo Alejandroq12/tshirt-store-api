@@ -445,8 +445,9 @@ Table stripe_webhook_events {
     The raw payload is stored so failed processing can be retried. A successful
     payment event is marked processed only in the same transaction that fully
     decrements every order line and applies the related order and cart changes.
-    An insufficient line leaves those mutations uncommitted and records the
-    event error for retry or reconciliation; stock is never partly decremented.
+    An insufficient line or an inactive product leaves stock and cart
+    untouched; the event is marked processed with its reason and records the
+    refund described below. Stock is never partly decremented.
     A succeeded Payment Intent is matched by its orderId metadata when that is
     a UUID, otherwise by stored intent id; one that matches no order is marked
     processed with that reason and no order.

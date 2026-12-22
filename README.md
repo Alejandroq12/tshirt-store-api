@@ -32,7 +32,8 @@ Main features:
 - Strict validation, Problem Details errors, CASL permissions, and safe logs
 
 The API does not include category management, manager sign-up, `GET /skus`,
-refunds, `/health`, `/docs`, or admin pages. The seed creates categories and the
+refunds for cancelling a paid order, `/health`, `/docs`, or admin pages. It
+refunds only a payment that can never become an order. The seed creates categories and the
 first manager. Product details include their SKUs.
 
 ## Stack
@@ -289,24 +290,36 @@ Editor.
 
 - Cancelling a pending Order cancels its Stripe Payment Intent after the
   cancellation commits. If that call fails, it is logged and the intent stays
-  open; the webhook will not pay a cancelled Order, so a late payment stays a
-  pending event for manual reconciliation. Cancelling a paid or processing
-  Order restores stock but refunds nothing: the money goes back through Stripe
-  by hand.
-- Permanent webhook errors have no dead-letter state. Only a succeeded Payment
-  Intent that matches no local order — in practice the one Stripe emits
-  alongside a Checkout Session — is marked processed, with the reason recorded.
-  Any other event that cannot succeed stays pending and is retried on every
-  reconciliation scan. The scan pages through all pending rows, so such events
-  do not hold back newer ones.
+  open; a late payment of that intent is refunded in full by the webhook.
+  Cancelling a paid or processing Order restores stock but refunds nothing: the
+  money goes back through Stripe by hand.
+- A payment that can never become an order — stock insufficient, a product
+  inactive or retired, or an Order already cancelled — is refunded in full
+  automatically, and a pending Order is cancelled. The refund is sent after the
+  webhook commits, by a retried job, under one idempotency key per Payment
+  Intent; the reconciliation scan re-enqueues any refund not finished. A Stripe
+  outage delays the refund, it never drops it. The buyer receives no email
+  about it; the Order shows `cancelled`.
+- When Stripe answers `charge_already_refunded`, for example after its
+  idempotency key expired, the refund is stored as finished without a Stripe
+  refund id.
+- Other permanent webhook errors have no dead-letter state and refund nothing:
+  an amount or currency other than the Order's, a Payment Link buyer with no
+  client account, or a payment for a cancelled Order that never stored its
+  Payment Intent id. Such events stay pending, are retried on every
+  reconciliation scan, and need a person to review them in Stripe. Only a
+  succeeded Payment Intent that matches no local order — in practice the one
+  Stripe emits alongside a Checkout Session — is marked processed, with the
+  reason recorded. The scan pages through all pending rows, so stuck events do
+  not hold back newer ones.
 - A Stripe Payment Link whose local insert fails is deactivated before the
   error is returned. If the deactivation also fails, it is logged and the link
   stays active at Stripe with no local row.
 - A Payment Link is turned off at Stripe by the 30 s reconciliation scan, not
   by the product or SKU change itself. Until the next scan and its sync job
   finish, a link whose product was deactivated, retired or sold out can still
-  be paid; the webhook then rechecks the product and the stock and keeps that
-  payment pending. A Stripe outage extends the window until a sync succeeds.
+  be paid; the webhook then rechecks the product and the stock and refunds that
+  payment. A Stripe outage extends the window until a sync succeeds.
 - A Checkout Session's total is recorded as Stripe charged it. The Payment Link
   froze the unit price in Stripe when it was created, and no local copy exists
   to compare it with; only the currency is checked.
