@@ -51,6 +51,11 @@ eighth partial index, `idx_stock_notice_pending`.
 `20261221000000_payment_link_stripe_state` adds only the
 `payment_links.stripe_active` column, so the counts above are unchanged.
 
+`20261222000000_stripe_event_refund` adds the three refund columns of
+`stripe_webhook_events`, the nineteenth CHECK constraint,
+`chk_webhook_refund`, and the ninth partial index,
+`idx_webhook_refund_pending`.
+
 ### Composite foreign keys in Prisma
 
 `sku_image_assignments` and `order_items` use composite foreign keys. Prisma

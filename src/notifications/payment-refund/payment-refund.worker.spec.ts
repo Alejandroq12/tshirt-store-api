@@ -1,0 +1,114 @@
+import { Logger } from '@nestjs/common';
+import type { Job } from 'bullmq';
+import Stripe from 'stripe';
+
+import type { StripeClient } from '../../payments/services/stripe.client';
+import type { PrismaService } from '../../prisma/prisma.service';
+import {
+  type PaymentRefundJob,
+  REFUND_PAYMENT_JOB,
+} from '../stock-notification.queue';
+import { PaymentRefundWorker } from './payment-refund.worker';
+
+const EVENT_ID = '11111111-1111-4111-8111-111111111111';
+
+const job = (name = REFUND_PAYMENT_JOB) =>
+  ({ name, data: { eventId: EVENT_ID } }) as Job<PaymentRefundJob>;
+
+const storedEvent = ({
+  refundPaymentIntentId = 'pi_1' as string | null,
+  refundedAt = null as Date | null,
+} = {}) => ({ id: EVENT_ID, refundPaymentIntentId, refundedAt });
+
+describe('PaymentRefundWorker', () => {
+  const findUnique = jest.fn();
+  const updateMany = jest.fn();
+  const refundPaymentIntent = jest.fn();
+  const prisma = {
+    stripeWebhookEvent: { findUnique, updateMany },
+  } as unknown as PrismaService;
+  const stripe = { refundPaymentIntent } as unknown as StripeClient;
+  const worker = new PaymentRefundWorker(prisma, stripe);
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    findUnique.mockResolvedValue(storedEvent());
+    updateMany.mockResolvedValue({ count: 1 });
+    refundPaymentIntent.mockResolvedValue({ id: 're_1' });
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('refunds the recorded Payment Intent and then stores the refund', async () => {
+    await worker.process(job());
+
+    expect(refundPaymentIntent).toHaveBeenCalledTimes(1);
+    expect(refundPaymentIntent).toHaveBeenCalledWith('pi_1');
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { id: EVENT_ID, refundedAt: null },
+      data: { stripeRefundId: 're_1', refundedAt: expect.any(Date) as Date },
+    });
+    expect(refundPaymentIntent.mock.invocationCallOrder[0]).toBeLessThan(
+      updateMany.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('finishes the refund without an id when Stripe reports it already refunded', async () => {
+    refundPaymentIntent.mockRejectedValue(
+      new Stripe.errors.StripeInvalidRequestError({
+        type: 'invalid_request_error',
+        code: 'charge_already_refunded',
+        message: 'Charge ch_1 has already been refunded.',
+      }),
+    );
+
+    await expect(worker.process(job())).resolves.toBeUndefined();
+
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { id: EVENT_ID, refundedAt: null },
+      data: { stripeRefundId: null, refundedAt: expect.any(Date) as Date },
+    });
+  });
+
+  it('leaves the refund unfinished and fails the job when Stripe fails', async () => {
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+    const failure = new Stripe.errors.StripeAPIError({
+      type: 'api_error',
+      message: 'Stripe unavailable for pi_1',
+    });
+    refundPaymentIntent.mockRejectedValue(failure);
+
+    await expect(worker.process(job())).rejects.toBe(failure);
+
+    expect(updateMany).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(
+      expect.not.objectContaining({ message: expect.anything() as unknown }),
+      'Stripe did not refund the payment',
+    );
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('pi_1');
+  });
+
+  it.each([
+    ['an event that no longer exists', null],
+    ['an event with no refund', storedEvent({ refundPaymentIntentId: null })],
+    ['a refund already finished', storedEvent({ refundedAt: new Date() })],
+  ])('calls Stripe for nothing on %s', async (_case, stored) => {
+    findUnique.mockResolvedValue(stored);
+
+    await worker.process(job());
+
+    expect(refundPaymentIntent).not.toHaveBeenCalled();
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  it('rejects an unknown job name', async () => {
+    await expect(worker.process(job('other'))).rejects.toThrow(
+      'Unsupported payment refund job: other',
+    );
+    expect(findUnique).not.toHaveBeenCalled();
+  });
+});

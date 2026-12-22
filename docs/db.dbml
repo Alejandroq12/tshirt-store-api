@@ -431,6 +431,9 @@ Table stripe_webhook_events {
   processed_at timestamptz
   error_message text
   created_at timestamptz [not null, default: `now()`]
+  refund_payment_intent_id varchar(255)
+  stripe_refund_id varchar(255)
+  refunded_at timestamptz
 
   Indexes {
     event_type [name: 'idx_webhook_type']
@@ -442,8 +445,9 @@ Table stripe_webhook_events {
     The raw payload is stored so failed processing can be retried. A successful
     payment event is marked processed only in the same transaction that fully
     decrements every order line and applies the related order and cart changes.
-    An insufficient line leaves those mutations uncommitted and records the
-    event error for retry or reconciliation; stock is never partly decremented.
+    An insufficient line or an inactive product leaves stock and cart
+    untouched; the event is marked processed with its reason and records the
+    refund described below. Stock is never partly decremented.
     A succeeded Payment Intent is matched by its orderId metadata when that is
     a UUID, otherwise by stored intent id; one that matches no order is marked
     processed with that reason and no order.
@@ -456,6 +460,15 @@ Table stripe_webhook_events {
 
     order_id is nullable because a Payment Link event can arrive before its
     order exists.
+
+    refund_payment_intent_id is set, in the transaction that marks the event
+    processed, when the payment can never become an order (insufficient stock,
+    an inactive or retired product, or an order already cancelled). A refund
+    job then calls Stripe and stores stripe_refund_id and refunded_at.
+    stripe_refund_id stays null when Stripe reports the payment already
+    refunded. CHECK chk_webhook_refund keeps that order of events, and partial
+    index idx_webhook_refund_pending supports the scan that re-enqueues
+    unfinished refunds. Neither column is returned by the API.
   '''
 }
 

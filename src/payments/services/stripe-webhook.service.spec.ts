@@ -6,6 +6,7 @@ import type Stripe from 'stripe';
 import type { EnvironmentVariables } from '../../config/env.validation';
 import type { StockCycleService } from '../../notifications/stock-cycle/stock-cycle.service';
 import type { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
+import type { PaymentRefundProducer } from '../../notifications/payment-refund/payment-refund.producer';
 import type { PrismaService } from '../../prisma/prisma.service';
 import { StripeWebhookService } from './stripe-webhook.service';
 import type { StripeClient } from './stripe.client';
@@ -146,6 +147,7 @@ describe('StripeWebhookService', () => {
   const totalStock = jest.fn();
   const evaluateStockCycle = jest.fn();
   const enqueueNotifications = jest.fn();
+  const enqueueRefunds = jest.fn();
   let lockedCartItems: LockedCartFixture[];
 
   interface LockedCartFixture {
@@ -195,11 +197,15 @@ describe('StripeWebhookService', () => {
   const notifications = {
     enqueue: enqueueNotifications,
   } as unknown as StockNotificationProducer;
+  const refunds = {
+    enqueue: enqueueRefunds,
+  } as unknown as PaymentRefundProducer;
   const service = new StripeWebhookService(
     prisma,
     stripe,
     stockCycle,
     notifications,
+    refunds,
     {
       get: (key: keyof EnvironmentVariables) => configValues[key],
     } as unknown as ConfigService<EnvironmentVariables, true>,
@@ -242,6 +248,7 @@ describe('StripeWebhookService', () => {
     totalStock.mockResolvedValue(10);
     evaluateStockCycle.mockResolvedValue([]);
     enqueueNotifications.mockResolvedValue(undefined);
+    enqueueRefunds.mockResolvedValue(undefined);
   });
 
   it('returns 400 for a missing or invalid signature without storing an event', async () => {
@@ -553,9 +560,31 @@ describe('StripeWebhookService', () => {
       'Payment Intent order cannot be paid',
     ],
     [
-      'a cancelled order',
+      'a cancelled order that does not hold this intent',
       paymentIntentEvent,
+      {
+        ...intentOrder,
+        status: OrderStatus.CANCELLED,
+        stripePaymentIntentId: null,
+      },
+      'Payment Intent order cannot be paid',
+    ],
+    [
+      'a cancelled order paid in another currency',
+      paymentIntentEventWith({ currency: 'eur' }),
       { ...intentOrder, status: OrderStatus.CANCELLED },
+      'Payment Intent currency is not the store currency',
+    ],
+    [
+      'a cancelled order paid a different amount',
+      paymentIntentEventWith({ amount_received: 4497 }),
+      { ...intentOrder, status: OrderStatus.CANCELLED },
+      'Payment Intent amount is not the order total',
+    ],
+    [
+      'a pending order whose intent id is not stored yet',
+      paymentIntentEvent,
+      { ...intentOrder, stripePaymentIntentId: null },
       'Payment Intent order cannot be paid',
     ],
     [
@@ -588,6 +617,31 @@ describe('StripeWebhookService', () => {
     },
   );
 
+  it('records a refund, moving no stock, for an intent paid after its order was cancelled', async () => {
+    orderFindUnique.mockResolvedValue({
+      ...intentOrder,
+      status: OrderStatus.CANCELLED,
+    });
+
+    await expect(service.process(STORED_EVENT_ID)).resolves.toBeUndefined();
+
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    expect(skuUpdate).not.toHaveBeenCalled();
+    expect(orderUpdateMany).not.toHaveBeenCalled();
+    expect(cartItemUpdate).not.toHaveBeenCalled();
+    expect(eventUpdate).toHaveBeenCalledWith({
+      where: { id: STORED_EVENT_ID },
+      data: {
+        orderId: ORDER_ID,
+        processedAt: expect.any(Date) as Date,
+        errorMessage:
+          'Payment Intent order was already cancelled; the payment is refunded',
+        refundPaymentIntentId: 'pi_1',
+      },
+    });
+    expect(eventUpdateOutside).not.toHaveBeenCalled();
+  });
+
   it('rolls back when the order changed between read and update', async () => {
     orderUpdateMany.mockResolvedValue({ count: 0 });
     lockedCartItems = [{ id: 'cart-a', skuId: SKU_A_ID, quantity: 5 }];
@@ -611,49 +665,105 @@ describe('StripeWebhookService', () => {
     expect(enqueueNotifications).not.toHaveBeenCalled();
   });
 
-  it('decrements nothing and leaves the event pending when any line lacks stock', async () => {
+  const expectCancelledForRefund = (reason: string) => {
+    expect(skuUpdate).not.toHaveBeenCalled();
+    expect(cartItemUpdate).not.toHaveBeenCalled();
+    expect(cartItemDeleteMany).not.toHaveBeenCalled();
+    expect(orderUpdateMany).toHaveBeenCalledTimes(1);
+    expect(orderUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: ORDER_ID,
+        status: OrderStatus.PENDING,
+        paymentMethod: PaymentMethod.PAYMENT_INTENT,
+        stripePaymentIntentId: 'pi_1',
+      },
+      data: {
+        status: OrderStatus.CANCELLED,
+        cancelledAt: expect.any(Date) as Date,
+      },
+    });
+    expect(eventUpdate).toHaveBeenCalledWith({
+      where: { id: STORED_EVENT_ID },
+      data: {
+        orderId: ORDER_ID,
+        processedAt: expect.any(Date) as Date,
+        errorMessage: `${reason}; the order was cancelled and the payment is refunded`,
+        refundPaymentIntentId: 'pi_1',
+      },
+    });
+    expect(eventUpdateOutside).not.toHaveBeenCalled();
+  };
+
+  it('cancels the order and records a refund, moving no stock, when any line lacks stock', async () => {
     skuFindMany.mockResolvedValue([
       inventory[0],
       { ...inventory[1], stockQuantity: 0 },
     ]);
+    lockedCartItems = [{ id: 'cart-a', skuId: SKU_A_ID, quantity: 5 }];
+
+    await expect(service.process(STORED_EVENT_ID)).resolves.toBeUndefined();
+
+    expectCancelledForRefund(`Insufficient stock for SKU ${SKU_B_ID}`);
+    expect(enqueueRefunds).toHaveBeenCalledWith([STORED_EVENT_ID]);
+    expect(transaction.mock.invocationCallOrder[0]).toBeLessThan(
+      enqueueRefunds.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('enqueues no refund for a payment that became an order', async () => {
+    await service.process(STORED_EVENT_ID);
+
+    expect(enqueueRefunds).toHaveBeenCalledWith([]);
+  });
+
+  it('enqueues no refund when the transaction fails', async () => {
+    skuFindMany.mockResolvedValue([
+      inventory[0],
+      { ...inventory[1], stockQuantity: 0 },
+    ]);
+    eventUpdate.mockRejectedValue(new Error('database unavailable'));
 
     await expect(service.process(STORED_EVENT_ID)).rejects.toThrow(
-      `Insufficient stock for SKU ${SKU_B_ID}`,
+      'database unavailable',
     );
 
-    expect(skuUpdate).not.toHaveBeenCalled();
-    expect(orderUpdateMany).not.toHaveBeenCalled();
-    expect(eventUpdate).not.toHaveBeenCalled();
-    expect(eventUpdateOutside).toHaveBeenCalledWith({
-      where: { id: STORED_EVENT_ID, processedAt: null },
-      data: { errorMessage: `Insufficient stock for SKU ${SKU_B_ID}` },
-    });
+    expect(enqueueRefunds).not.toHaveBeenCalled();
   });
 
   it.each([
     ['inactive', { isActive: false, deletedAt: null }],
     ['retired', { isActive: false, deletedAt: new Date(EVENT_TIME * 1000) }],
   ])(
-    'leaves stock, order and event pending when a product became %s after the intent',
+    'cancels the order and records a refund when a product became %s after the intent',
     async (_state, lifecycle) => {
       skuFindMany.mockResolvedValue([
         inventory[0],
         { ...inventory[1], product: { ...inventory[1].product, ...lifecycle } },
       ]);
 
-      await expect(service.process(STORED_EVENT_ID)).rejects.toThrow(
-        'Payment product is not active',
-      );
+      await expect(service.process(STORED_EVENT_ID)).resolves.toBeUndefined();
 
-      expect(skuUpdate).not.toHaveBeenCalled();
-      expect(orderUpdateMany).not.toHaveBeenCalled();
-      expect(eventUpdate).not.toHaveBeenCalled();
-      expect(eventUpdateOutside).toHaveBeenCalledWith({
-        where: { id: STORED_EVENT_ID, processedAt: null },
-        data: { errorMessage: 'Payment product is not active' },
-      });
+      expectCancelledForRefund('Payment product is not active');
     },
   );
+
+  it('leaves the event pending when the order changed before it could be cancelled', async () => {
+    skuFindMany.mockResolvedValue([
+      inventory[0],
+      { ...inventory[1], stockQuantity: 0 },
+    ]);
+    orderUpdateMany.mockResolvedValue({ count: 0 });
+
+    await expect(service.process(STORED_EVENT_ID)).rejects.toThrow(
+      'Payment Intent order changed concurrently',
+    );
+
+    expect(eventUpdate).not.toHaveBeenCalled();
+    expect(eventUpdateOutside).toHaveBeenCalledWith({
+      where: { id: STORED_EVENT_ID, processedAt: null },
+      data: { errorMessage: 'Payment Intent order changed concurrently' },
+    });
+  });
 
   it.each<[string, typeof inventory]>([
     ['a SKU missing from the inventory read', [inventory[0]]],
@@ -944,6 +1054,119 @@ describe('StripeWebhookService', () => {
       },
     });
   });
+
+  it.each<[string, Record<string, unknown>, string]>([
+    [
+      'out of stock',
+      { stockQuantity: 1 },
+      `Insufficient stock for SKU ${SKU_A_ID}`,
+    ],
+    [
+      'inactive',
+      { product: { ...inventory[0].product, isActive: false } },
+      'Payment product is not active',
+    ],
+    [
+      'retired',
+      {
+        product: {
+          ...inventory[0].product,
+          isActive: false,
+          deletedAt: new Date(EVENT_TIME * 1000),
+        },
+      },
+      'Payment product is not active',
+    ],
+  ])(
+    'creates no order and records a refund of the session payment when the link SKU is %s',
+    async (_state, change, message) => {
+      eventFindUnique.mockResolvedValue(
+        storedEvent(checkoutEventWith({ payment_intent: 'pi_link' })),
+      );
+      orderFindUnique.mockResolvedValue(null);
+      skuFindMany.mockResolvedValue([{ ...inventory[0], ...change }]);
+
+      await expect(service.process(STORED_EVENT_ID)).resolves.toBeUndefined();
+
+      expect(skuUpdate).not.toHaveBeenCalled();
+      expect(orderCreate).not.toHaveBeenCalled();
+      expect(eventUpdate).toHaveBeenCalledWith({
+        where: { id: STORED_EVENT_ID },
+        data: {
+          orderId: null,
+          processedAt: expect.any(Date) as Date,
+          errorMessage: `${message}; no order was created and the payment is refunded`,
+          refundPaymentIntentId: 'pi_link',
+        },
+      });
+      expect(eventUpdateOutside).not.toHaveBeenCalled();
+    },
+  );
+
+  it('takes the Payment Intent id from an expanded session object', async () => {
+    eventFindUnique.mockResolvedValue(
+      storedEvent(checkoutEventWith({ payment_intent: { id: 'pi_expanded' } })),
+    );
+    orderFindUnique.mockResolvedValue(null);
+    skuFindMany.mockResolvedValue([{ ...inventory[0], stockQuantity: 0 }]);
+
+    await service.process(STORED_EVENT_ID);
+
+    expect(eventUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          refundPaymentIntentId: 'pi_expanded',
+        }) as object,
+      }),
+    );
+  });
+
+  it('leaves an unservable link sale pending when the session names no Payment Intent', async () => {
+    eventFindUnique.mockResolvedValue(storedEvent(checkoutEvent));
+    orderFindUnique.mockResolvedValue(null);
+    skuFindMany.mockResolvedValue([{ ...inventory[0], stockQuantity: 0 }]);
+
+    await expect(service.process(STORED_EVENT_ID)).rejects.toThrow(
+      'Checkout Session has no Payment Intent to refund',
+    );
+
+    expect(eventUpdate).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, () => void, string]>([
+    [
+      'a buyer with no client account',
+      () => userFindFirst.mockResolvedValue(null),
+      'Checkout Session cannot be matched locally',
+    ],
+    [
+      'a total that does not divide into a whole unit price',
+      () =>
+        eventFindUnique.mockResolvedValue(
+          storedEvent(
+            checkoutEventWith({
+              amount_total: 3999,
+              payment_intent: 'pi_link',
+            }),
+          ),
+        ),
+      'Checkout Session total is not a whole unit price',
+    ],
+  ])(
+    'refunds nothing for %s even when the SKU is out of stock',
+    async (_name, arrange, message) => {
+      eventFindUnique.mockResolvedValue(
+        storedEvent(checkoutEventWith({ payment_intent: 'pi_link' })),
+      );
+      orderFindUnique.mockResolvedValue(null);
+      skuFindMany.mockResolvedValue([{ ...inventory[0], stockQuantity: 0 }]);
+      arrange();
+
+      await expect(service.process(STORED_EVENT_ID)).rejects.toThrow(message);
+
+      expect(eventUpdate).not.toHaveBeenCalled();
+    },
+  );
 
   it('refuses a total that does not divide into a whole unit price', async () => {
     eventFindUnique.mockResolvedValue(

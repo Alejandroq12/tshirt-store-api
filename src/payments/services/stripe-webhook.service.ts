@@ -8,6 +8,7 @@ import { fromMinorUnits, toMinorUnits } from '../../common/money/minor-units';
 import type { EnvironmentVariables } from '../../config/env.validation';
 import { StockCycleService } from '../../notifications/stock-cycle/stock-cycle.service';
 import { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
+import { PaymentRefundProducer } from '../../notifications/payment-refund/payment-refund.producer';
 import { isUniqueViolation } from '../../prisma/prisma-errors';
 import { PrismaService } from '../../prisma/prisma.service';
 import { StripeClient } from './stripe.client';
@@ -66,6 +67,8 @@ interface ProcessedPayment {
   orderId: string | null;
   notificationIds: string[];
   reason?: string;
+  // Set when the payment can never become an order and Stripe must refund it.
+  refundPaymentIntentId?: string;
 }
 
 interface StockMutation {
@@ -89,7 +92,18 @@ const isSupportedEvent = (event: Stripe.Event): event is SupportedStripeEvent =>
 const referencedId = (value: { id: string } | string | null): string | null =>
   typeof value === 'string' ? value : (value?.id ?? null);
 
-const processingError = (message: string): Error => new Error(message);
+// A retry may clear it: a row not yet written, a concurrent change, or data a
+// person must check. The transaction rolls back and the event stays pending.
+const temporaryFailure = (message: string): Error => new Error(message);
+
+// The payment can never become an order, whatever a retry finds: the stock or
+// the product that would serve it is gone.
+class FinalPaymentFailure extends Error {
+  override readonly name = 'FinalPaymentFailure';
+}
+
+const finalFailure = (message: string): FinalPaymentFailure =>
+  new FinalPaymentFailure(message);
 
 const settledWithoutOrder = (reason: string): ProcessedPayment => ({
   orderId: null,
@@ -109,6 +123,7 @@ export class StripeWebhookService {
     private readonly stripe: StripeClient,
     private readonly stockCycle: StockCycleService,
     private readonly notifications: StockNotificationProducer,
+    private readonly refunds: PaymentRefundProducer,
     config: ConfigService<EnvironmentVariables, true>,
   ) {
     this.webhookSecret = config.get('STRIPE_WEBHOOK_SECRET', { infer: true });
@@ -174,10 +189,10 @@ export class StripeWebhookService {
   }
 
   async process(storedEventId: string): Promise<void> {
-    let notificationIds: string[];
+    let committed: { notificationIds: string[]; refundEventIds: string[] };
 
     try {
-      notificationIds = await this.prisma.$transaction(async (transaction) => {
+      committed = await this.prisma.$transaction(async (transaction) => {
         await transaction.$queryRaw(
           Prisma.sql`SELECT id FROM stripe_webhook_events WHERE id = ${storedEventId}::uuid FOR UPDATE`,
         );
@@ -185,7 +200,9 @@ export class StripeWebhookService {
         const stored = await transaction.stripeWebhookEvent.findUnique({
           where: { id: storedEventId },
         });
-        if (!stored || stored.processedAt) return [];
+        if (!stored || stored.processedAt) {
+          return { notificationIds: [], refundEventIds: [] };
+        }
 
         const event = stored.payload as unknown as SupportedStripeEvent;
         const processed =
@@ -199,10 +216,16 @@ export class StripeWebhookService {
             orderId: processed.orderId,
             processedAt: new Date(),
             errorMessage: processed.reason ?? null,
+            ...(processed.refundPaymentIntentId
+              ? { refundPaymentIntentId: processed.refundPaymentIntentId }
+              : {}),
           },
         });
 
-        return processed.notificationIds;
+        return {
+          notificationIds: processed.notificationIds,
+          refundEventIds: processed.refundPaymentIntentId ? [stored.id] : [],
+        };
       });
     } catch (error) {
       await this.prisma.stripeWebhookEvent
@@ -217,7 +240,9 @@ export class StripeWebhookService {
       throw error;
     }
 
-    await this.notifications.enqueue(notificationIds);
+    await this.notifications.enqueue(committed.notificationIds);
+    // After the commit, so Stripe is never called while row locks are held.
+    await this.refunds.enqueue(committed.refundEventIds);
   }
 
   private async processPaymentIntent(
@@ -228,7 +253,7 @@ export class StripeWebhookService {
     const orderId = intent.metadata.orderId;
 
     if (intent.status !== 'succeeded') {
-      throw processingError('Payment Intent event is missing payment data');
+      throw temporaryFailure('Payment Intent event is missing payment data');
     }
 
     // Every intent this API creates carries its order's UUID. Any other value
@@ -247,7 +272,7 @@ export class StripeWebhookService {
       );
     }
     if (order.paymentMethod !== PaymentMethod.PAYMENT_INTENT) {
-      throw processingError('Payment Intent order was not found');
+      throw temporaryFailure('Payment Intent order was not found');
     }
 
     // paidAt stays set once this intent paid the order, through processing,
@@ -255,22 +280,44 @@ export class StripeWebhookService {
     if (order.paidAt !== null && order.stripePaymentIntentId === intent.id) {
       return { orderId: order.id, notificationIds: [] };
     }
+    // The order was cancelled while pending and its own intent was paid
+    // afterwards. An intent id the order does not hold yet may still be
+    // written by the request that created it, so that case is retried.
+    const cancelledBeforePayment =
+      order.status === OrderStatus.CANCELLED &&
+      order.stripePaymentIntentId === intent.id;
     if (
-      order.status !== OrderStatus.PENDING ||
-      order.stripePaymentIntentId !== intent.id
+      !cancelledBeforePayment &&
+      (order.status !== OrderStatus.PENDING ||
+        order.stripePaymentIntentId !== intent.id)
     ) {
-      throw processingError('Payment Intent order cannot be paid');
+      throw temporaryFailure('Payment Intent order cannot be paid');
     }
     if (intent.currency !== this.stripeCurrency) {
-      throw processingError(
+      throw temporaryFailure(
         'Payment Intent currency is not the store currency',
       );
     }
     if (intent.amount_received !== toMinorUnits(order.totalAmount)) {
-      throw processingError('Payment Intent amount is not the order total');
+      throw temporaryFailure('Payment Intent amount is not the order total');
+    }
+    if (cancelledBeforePayment) {
+      return {
+        orderId: order.id,
+        notificationIds: [],
+        reason:
+          'Payment Intent order was already cancelled; the payment is refunded',
+        refundPaymentIntentId: intent.id,
+      };
     }
 
-    const stock = await this.decrementStock(transaction, order.items);
+    let stock: StockMutation;
+    try {
+      stock = await this.decrementStock(transaction, order.items);
+    } catch (error) {
+      if (!(error instanceof FinalPaymentFailure)) throw error;
+      return this.cancelForRefund(transaction, order.id, intent.id, error);
+    }
 
     const updated = await transaction.order.updateMany({
       where: {
@@ -286,13 +333,43 @@ export class StripeWebhookService {
       },
     });
     if (updated.count !== 1) {
-      throw processingError('Payment Intent order changed concurrently');
+      throw temporaryFailure('Payment Intent order changed concurrently');
     }
 
     await this.reconcileCart(transaction, order.clientId, order.items);
     return {
       orderId: order.id,
       notificationIds: await this.evaluateStock(transaction, stock.transitions),
+    };
+  }
+
+  // The stock and the cart are left as they are: nothing was taken from them.
+  // The guarded update fails when the client cancelled meanwhile, and the
+  // retry then finds a cancelled order.
+  private async cancelForRefund(
+    transaction: Prisma.TransactionClient,
+    orderId: string,
+    paymentIntentId: string,
+    failure: FinalPaymentFailure,
+  ): Promise<ProcessedPayment> {
+    const cancelled = await transaction.order.updateMany({
+      where: {
+        id: orderId,
+        status: OrderStatus.PENDING,
+        paymentMethod: PaymentMethod.PAYMENT_INTENT,
+        stripePaymentIntentId: paymentIntentId,
+      },
+      data: { status: OrderStatus.CANCELLED, cancelledAt: new Date() },
+    });
+    if (cancelled.count !== 1) {
+      throw temporaryFailure('Payment Intent order changed concurrently');
+    }
+
+    return {
+      orderId,
+      notificationIds: [],
+      reason: `${failure.message}; the order was cancelled and the payment is refunded`,
+      refundPaymentIntentId: paymentIntentId,
     };
   }
 
@@ -320,10 +397,10 @@ export class StripeWebhookService {
       chargedCents === null ||
       chargedCents <= 0
     ) {
-      throw processingError('Checkout Session is missing payment data');
+      throw temporaryFailure('Checkout Session is missing payment data');
     }
     if (session.currency !== this.stripeCurrency) {
-      throw processingError(
+      throw temporaryFailure(
         'Checkout Session currency is not the store currency',
       );
     }
@@ -345,22 +422,31 @@ export class StripeWebhookService {
       }),
     ]);
     if (!link || !client) {
-      throw processingError('Checkout Session cannot be matched locally');
+      throw temporaryFailure('Checkout Session cannot be matched locally');
     }
-
-    const stock = await this.decrementStock(transaction, [
-      {
-        skuId: link.skuId,
-        productId: link.sku.productId,
-        quantity: link.quantity,
-      },
-    ]);
-    const sku = stock.inventory.get(link.skuId);
-    if (!sku) throw processingError('Payment Link SKU was not found');
-
+    // Checked before the stock, so a charge a person must review is never
+    // refunded on its own.
     if (chargedCents % link.quantity !== 0) {
-      throw processingError('Checkout Session total is not a whole unit price');
+      throw temporaryFailure(
+        'Checkout Session total is not a whole unit price',
+      );
     }
+
+    let stock: StockMutation;
+    try {
+      stock = await this.decrementStock(transaction, [
+        {
+          skuId: link.skuId,
+          productId: link.sku.productId,
+          quantity: link.quantity,
+        },
+      ]);
+    } catch (error) {
+      if (!(error instanceof FinalPaymentFailure)) throw error;
+      return this.settleLinkSaleForRefund(session, error);
+    }
+    const sku = stock.inventory.get(link.skuId);
+    if (!sku) throw temporaryFailure('Payment Link SKU was not found');
 
     const totalAmount = fromMinorUnits(chargedCents);
     const unitPrice = fromMinorUnits(chargedCents / link.quantity);
@@ -397,12 +483,33 @@ export class StripeWebhookService {
     };
   }
 
+  // A Payment Link sale creates its order only when it is served, so there is
+  // no order to cancel; the money to return is the session's Payment Intent.
+  private settleLinkSaleForRefund(
+    session: Stripe.Checkout.Session,
+    failure: FinalPaymentFailure,
+  ): ProcessedPayment {
+    const paymentIntentId = referencedId(session.payment_intent);
+    if (!paymentIntentId) {
+      throw temporaryFailure(
+        'Checkout Session has no Payment Intent to refund',
+      );
+    }
+
+    return {
+      orderId: null,
+      notificationIds: [],
+      reason: `${failure.message}; no order was created and the payment is refunded`,
+      refundPaymentIntentId: paymentIntentId,
+    };
+  }
+
   private async decrementStock(
     transaction: Prisma.TransactionClient,
     lines: StockLine[],
   ): Promise<StockMutation> {
     if (lines.length === 0) {
-      throw processingError('Payment has no order lines');
+      throw temporaryFailure('Payment has no order lines');
     }
 
     await this.lockInventory(transaction, lines);
@@ -428,13 +535,13 @@ export class StripeWebhookService {
     for (const line of lines) {
       const sku = bySku.get(line.skuId);
       if (!sku || sku.productId !== line.productId) {
-        throw processingError('Payment SKU was not found');
+        throw temporaryFailure('Payment SKU was not found');
       }
       if (!sku.product.isActive || sku.product.deletedAt !== null) {
-        throw processingError('Payment product is not active');
+        throw finalFailure('Payment product is not active');
       }
       if (sku.stockQuantity < line.quantity) {
-        throw processingError(`Insufficient stock for SKU ${line.skuId}`);
+        throw finalFailure(`Insufficient stock for SKU ${line.skuId}`);
       }
     }
 

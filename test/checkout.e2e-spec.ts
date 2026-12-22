@@ -10,6 +10,7 @@ import Stripe from 'stripe';
 
 import {
   PAYMENT_LINK_SYNC_QUEUE,
+  PAYMENT_REFUND_QUEUE,
   RECONCILIATION_QUEUE,
   SCAN_PENDING_JOB,
   STOCK_NOTIFICATION_QUEUE,
@@ -48,6 +49,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
   const createPaymentIntent = jest.fn();
   const cancelPaymentIntent = jest.fn();
   const setPaymentLinkActive = jest.fn();
+  const refundPaymentIntent = jest.fn();
   const sendMail = jest.fn();
   const constructEvent = jest.fn(
     (payload: Buffer, signature: string, secret: string) =>
@@ -64,6 +66,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
         createPaymentIntent,
         cancelPaymentIntent,
         setPaymentLinkActive,
+        refundPaymentIntent,
         constructEvent,
       },
     })) as INestApplication<App>;
@@ -89,6 +92,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
       id: 'plink_checkout',
       active: false,
     });
+    refundPaymentIntent.mockResolvedValue({ id: 're_checkout' });
     sendMail.mockResolvedValue(undefined);
   });
 
@@ -1184,7 +1188,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
     ).resolves.toMatchObject({ stockQuantity: 10 });
   });
 
-  it('rolls back every payment effect and keeps the event pending when stock changed', async () => {
+  it('cancels the order and records a refund, moving no stock, when stock changed', async () => {
     const client = await createClient(prisma);
     const token = await login(client);
     const { sku } = await createProductWithSku(prisma, {
@@ -1215,13 +1219,15 @@ describe('Checkout and Stripe payments (e2e)', () => {
     const event = paymentIntentEvent(orderId, 'pi_checkout', 3998);
     await postWebhook(event).expect(204);
 
-    await expect(
-      prisma.order.findUniqueOrThrow({ where: { id: orderId } }),
-    ).resolves.toMatchObject({
-      status: OrderStatus.PENDING,
+    const order = await prisma.order.findUniqueOrThrow({
+      where: { id: orderId },
+    });
+    expect(order).toMatchObject({
+      status: OrderStatus.CANCELLED,
       paidAt: null,
       stripePaymentIntentId: 'pi_checkout',
     });
+    expect(order.cancelledAt).toBeInstanceOf(Date);
     await expect(
       prisma.productSku.findUniqueOrThrow({ where: { id: sku.id } }),
     ).resolves.toMatchObject({ stockQuantity: 1 });
@@ -1234,8 +1240,238 @@ describe('Checkout and Stripe payments (e2e)', () => {
     const stored = await prisma.stripeWebhookEvent.findUniqueOrThrow({
       where: { stripeEventId: event.id },
     });
-    expect(stored.processedAt).toBeNull();
+    expect(stored).toMatchObject({
+      orderId,
+      refundPaymentIntentId: 'pi_checkout',
+    });
+    expect(stored.processedAt).toBeInstanceOf(Date);
     expect(stored.errorMessage).toContain('Insufficient stock');
+  });
+
+  const waitForRefund = async (stripeEventId: string) => {
+    for (let attempt = 0; attempt < 400; attempt += 1) {
+      const event = await prisma.stripeWebhookEvent.findUnique({
+        where: { stripeEventId },
+      });
+      if (event?.refundedAt) return event;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+
+    throw new Error(`Expected the refund of Stripe event ${stripeEventId}`);
+  };
+
+  // Waits for the refund queue to go idle, so a later assertion sees every
+  // Stripe call a replay or a scan could have caused.
+  const settleRefunds = async () => {
+    const refunds = app.get<Queue>(getQueueToken(PAYMENT_REFUND_QUEUE));
+    for (let attempt = 0; attempt < 400; attempt += 1) {
+      const counts = await refunds.getJobCounts('waiting', 'active', 'delayed');
+      if (Object.values(counts).every((count) => count === 0)) return;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+
+    throw new Error('Expected the refund queue to finish');
+  };
+
+  const payOrderThatRanOutOfStock = async () => {
+    const client = await createClient(prisma);
+    const token = await login(client);
+    const { sku } = await createProductWithSku(prisma, {
+      isActive: true,
+      stockQuantity: 2,
+    });
+    const orderId = await placeOrderWithIntent(token, sku.id);
+    // Another buyer took the last units after this order's intent was made.
+    await prisma.productSku.update({
+      where: { id: sku.id },
+      data: { stockQuantity: 0 },
+    });
+
+    return { client, sku, orderId };
+  };
+
+  it('refunds once, cancels the order and moves no stock when a buyer pays for stock that is gone', async () => {
+    const { sku, orderId } = await payOrderThatRanOutOfStock();
+    const event = paymentIntentEvent(orderId, 'pi_checkout', 3998);
+
+    await postWebhook(event).expect(204);
+    const refunded = await waitForRefund(event.id);
+    await postWebhook(event).expect(204);
+    await runScan();
+    await settleRefunds();
+
+    expect(refundPaymentIntent).toHaveBeenCalledTimes(1);
+    expect(refundPaymentIntent).toHaveBeenCalledWith('pi_checkout');
+    expect(refunded).toMatchObject({
+      orderId,
+      refundPaymentIntentId: 'pi_checkout',
+      stripeRefundId: 're_checkout',
+    });
+    await expect(
+      prisma.order.findUniqueOrThrow({ where: { id: orderId } }),
+    ).resolves.toMatchObject({ status: OrderStatus.CANCELLED, paidAt: null });
+    await expect(
+      prisma.productSku.findUniqueOrThrow({ where: { id: sku.id } }),
+    ).resolves.toMatchObject({ stockQuantity: 0 });
+    await expect(prisma.stripeWebhookEvent.count()).resolves.toBe(1);
+  });
+
+  it('retries a refund Stripe could not make and finishes it once', async () => {
+    const { orderId } = await payOrderThatRanOutOfStock();
+    refundPaymentIntent.mockRejectedValueOnce(new Error('Stripe unavailable'));
+    const event = paymentIntentEvent(orderId, 'pi_checkout', 3998);
+
+    await postWebhook(event).expect(204);
+    // The job's own backoff retries it 2 s later.
+    const refunded = await waitForRefund(event.id);
+    await runScan();
+    await settleRefunds();
+
+    expect(refundPaymentIntent.mock.calls).toEqual([
+      ['pi_checkout'],
+      ['pi_checkout'],
+    ]);
+    expect(refunded.stripeRefundId).toBe('re_checkout');
+  });
+
+  it('takes a payment Stripe reports as already refunded as refunded', async () => {
+    const { orderId } = await payOrderThatRanOutOfStock();
+    refundPaymentIntent.mockRejectedValueOnce(
+      new Stripe.errors.StripeInvalidRequestError({
+        type: 'invalid_request_error',
+        code: 'charge_already_refunded',
+        message: 'Charge ch_checkout has already been refunded.',
+      }),
+    );
+    const event = paymentIntentEvent(orderId, 'pi_checkout', 3998);
+
+    await postWebhook(event).expect(204);
+    const refunded = await waitForRefund(event.id);
+    await settleRefunds();
+
+    expect(refundPaymentIntent).toHaveBeenCalledTimes(1);
+    expect(refunded).toMatchObject({
+      refundPaymentIntentId: 'pi_checkout',
+      stripeRefundId: null,
+    });
+  });
+
+  it('sends a recorded refund whose job never ran from the scheduled scan', async () => {
+    const { orderId } = await payOrderThatRanOutOfStock();
+    const event = paymentIntentEvent(orderId, 'pi_checkout', 3998);
+    // Stored as the webhook leaves it when the enqueue after the commit fails.
+    await prisma.order.update({
+      where: { id: orderId },
+      data: { status: OrderStatus.CANCELLED, cancelledAt: new Date() },
+    });
+    await prisma.stripeWebhookEvent.create({
+      data: {
+        stripeEventId: event.id,
+        eventType: event.type,
+        payload: event,
+        orderId,
+        processedAt: new Date(),
+        refundPaymentIntentId: 'pi_checkout',
+      },
+    });
+
+    await runScan();
+    await waitForRefund(event.id);
+
+    expect(refundPaymentIntent).toHaveBeenCalledTimes(1);
+    expect(refundPaymentIntent).toHaveBeenCalledWith('pi_checkout');
+  });
+
+  it('refunds a payment that arrives after its pending order was cancelled', async () => {
+    const client = await createClient(prisma);
+    const token = await login(client);
+    const { sku } = await createProductWithSku(prisma, {
+      isActive: true,
+      stockQuantity: 10,
+    });
+    const orderId = await placeOrderWithIntent(token, sku.id);
+    await cancelOrder(token, orderId).expect(200);
+    const event = paymentIntentEvent(orderId, 'pi_checkout', 3998);
+
+    await postWebhook(event).expect(204);
+    const refunded = await waitForRefund(event.id);
+
+    expect(refundPaymentIntent).toHaveBeenCalledTimes(1);
+    expect(refundPaymentIntent).toHaveBeenCalledWith('pi_checkout');
+    expect(refunded).toMatchObject({
+      orderId,
+      errorMessage:
+        'Payment Intent order was already cancelled; the payment is refunded',
+    });
+    await expect(
+      prisma.order.findUniqueOrThrow({ where: { id: orderId } }),
+    ).resolves.toMatchObject({ status: OrderStatus.CANCELLED, paidAt: null });
+    await expect(
+      prisma.productSku.findUniqueOrThrow({ where: { id: sku.id } }),
+    ).resolves.toMatchObject({ stockQuantity: 10 });
+  });
+
+  it('refunds a Payment Link sale its SKU cannot serve and creates no order', async () => {
+    const client = await createClient(prisma, {
+      email: 'link-sold-out@example.com',
+    });
+    const { sku } = await createProductWithSku(prisma, {
+      isActive: true,
+      price: '25.00',
+      stockQuantity: 5,
+    });
+    await createPaymentLinkFor(sku.id);
+    await prisma.productSku.update({
+      where: { id: sku.id },
+      data: { stockQuantity: 1 },
+    });
+    const intentId = `pi_${randomUUID()}`;
+    const event = checkoutSessionEvent(client.email, intentId);
+
+    await postWebhook(event).expect(204);
+    const refunded = await waitForRefund(event.id);
+    await postWebhook(event).expect(204);
+    await settleRefunds();
+
+    expect(refundPaymentIntent).toHaveBeenCalledTimes(1);
+    expect(refundPaymentIntent).toHaveBeenCalledWith(intentId);
+    expect(refunded).toMatchObject({
+      orderId: null,
+      refundPaymentIntentId: intentId,
+    });
+    await expect(prisma.order.count()).resolves.toBe(0);
+    await expect(
+      prisma.productSku.findUniqueOrThrow({ where: { id: sku.id } }),
+    ).resolves.toMatchObject({ stockQuantity: 1 });
+  });
+
+  it('refunds nothing for a Payment Link buyer with no client account', async () => {
+    const { sku } = await createProductWithSku(prisma, {
+      isActive: true,
+      price: '25.00',
+      stockQuantity: 5,
+    });
+    await createPaymentLinkFor(sku.id);
+    await prisma.productSku.update({
+      where: { id: sku.id },
+      data: { stockQuantity: 0 },
+    });
+    const event = checkoutSessionEvent(
+      'nobody@example.com',
+      `pi_${randomUUID()}`,
+    );
+
+    await postWebhook(event).expect(204);
+
+    const stored = await prisma.stripeWebhookEvent.findUniqueOrThrow({
+      where: { stripeEventId: event.id },
+    });
+    expect(stored).toMatchObject({
+      processedAt: null,
+      refundPaymentIntentId: null,
+      errorMessage: 'Checkout Session cannot be matched locally',
+    });
+    expect(refundPaymentIntent).not.toHaveBeenCalled();
   });
 
   it.each([
