@@ -8,6 +8,7 @@ import { fromMinorUnits, toMinorUnits } from '../../common/money/minor-units';
 import type { EnvironmentVariables } from '../../config/env.validation';
 import { StockCycleService } from '../../notifications/stock-cycle/stock-cycle.service';
 import { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
+import { PaymentRefundProducer } from '../../notifications/payment-refund/payment-refund.producer';
 import { isUniqueViolation } from '../../prisma/prisma-errors';
 import { PrismaService } from '../../prisma/prisma.service';
 import { StripeClient } from './stripe.client';
@@ -122,6 +123,7 @@ export class StripeWebhookService {
     private readonly stripe: StripeClient,
     private readonly stockCycle: StockCycleService,
     private readonly notifications: StockNotificationProducer,
+    private readonly refunds: PaymentRefundProducer,
     config: ConfigService<EnvironmentVariables, true>,
   ) {
     this.webhookSecret = config.get('STRIPE_WEBHOOK_SECRET', { infer: true });
@@ -187,10 +189,10 @@ export class StripeWebhookService {
   }
 
   async process(storedEventId: string): Promise<void> {
-    let notificationIds: string[];
+    let committed: { notificationIds: string[]; refundEventIds: string[] };
 
     try {
-      notificationIds = await this.prisma.$transaction(async (transaction) => {
+      committed = await this.prisma.$transaction(async (transaction) => {
         await transaction.$queryRaw(
           Prisma.sql`SELECT id FROM stripe_webhook_events WHERE id = ${storedEventId}::uuid FOR UPDATE`,
         );
@@ -198,7 +200,9 @@ export class StripeWebhookService {
         const stored = await transaction.stripeWebhookEvent.findUnique({
           where: { id: storedEventId },
         });
-        if (!stored || stored.processedAt) return [];
+        if (!stored || stored.processedAt) {
+          return { notificationIds: [], refundEventIds: [] };
+        }
 
         const event = stored.payload as unknown as SupportedStripeEvent;
         const processed =
@@ -218,7 +222,10 @@ export class StripeWebhookService {
           },
         });
 
-        return processed.notificationIds;
+        return {
+          notificationIds: processed.notificationIds,
+          refundEventIds: processed.refundPaymentIntentId ? [stored.id] : [],
+        };
       });
     } catch (error) {
       await this.prisma.stripeWebhookEvent
@@ -233,7 +240,9 @@ export class StripeWebhookService {
       throw error;
     }
 
-    await this.notifications.enqueue(notificationIds);
+    await this.notifications.enqueue(committed.notificationIds);
+    // After the commit, so Stripe is never called while row locks are held.
+    await this.refunds.enqueue(committed.refundEventIds);
   }
 
   private async processPaymentIntent(

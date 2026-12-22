@@ -5,6 +5,7 @@ import { AuthorizationModule } from '../authorization/authorization.module';
 import { CaslAbilityFactory } from '../authorization/casl-ability.factory';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { PaymentLinkSyncWorker } from '../notifications/payment-link-sync/payment-link-sync.worker';
+import { PaymentRefundWorker } from '../notifications/payment-refund/payment-refund.worker';
 import { ReconciliationWorker } from '../notifications/reconciliation/reconciliation.worker';
 import { PrismaModule } from '../prisma/prisma.module';
 import { PaymentIntentsController } from './payment-intents.controller';
@@ -41,6 +42,7 @@ class PaymentsAbilityRegistrar implements OnModuleInit {
     StripeClient,
     ReconciliationWorker,
     PaymentLinkSyncWorker,
+    PaymentRefundWorker,
     PaymentsAbilityRegistrar,
   ],
   exports: [StripeClient, StripeWebhookService],

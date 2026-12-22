@@ -6,6 +6,7 @@ import type Stripe from 'stripe';
 import type { EnvironmentVariables } from '../../config/env.validation';
 import type { StockCycleService } from '../../notifications/stock-cycle/stock-cycle.service';
 import type { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
+import type { PaymentRefundProducer } from '../../notifications/payment-refund/payment-refund.producer';
 import type { PrismaService } from '../../prisma/prisma.service';
 import { StripeWebhookService } from './stripe-webhook.service';
 import type { StripeClient } from './stripe.client';
@@ -146,6 +147,7 @@ describe('StripeWebhookService', () => {
   const totalStock = jest.fn();
   const evaluateStockCycle = jest.fn();
   const enqueueNotifications = jest.fn();
+  const enqueueRefunds = jest.fn();
   let lockedCartItems: LockedCartFixture[];
 
   interface LockedCartFixture {
@@ -195,11 +197,15 @@ describe('StripeWebhookService', () => {
   const notifications = {
     enqueue: enqueueNotifications,
   } as unknown as StockNotificationProducer;
+  const refunds = {
+    enqueue: enqueueRefunds,
+  } as unknown as PaymentRefundProducer;
   const service = new StripeWebhookService(
     prisma,
     stripe,
     stockCycle,
     notifications,
+    refunds,
     {
       get: (key: keyof EnvironmentVariables) => configValues[key],
     } as unknown as ConfigService<EnvironmentVariables, true>,
@@ -242,6 +248,7 @@ describe('StripeWebhookService', () => {
     totalStock.mockResolvedValue(10);
     evaluateStockCycle.mockResolvedValue([]);
     enqueueNotifications.mockResolvedValue(undefined);
+    enqueueRefunds.mockResolvedValue(undefined);
   });
 
   it('returns 400 for a missing or invalid signature without storing an event', async () => {
@@ -697,6 +704,30 @@ describe('StripeWebhookService', () => {
     await expect(service.process(STORED_EVENT_ID)).resolves.toBeUndefined();
 
     expectCancelledForRefund(`Insufficient stock for SKU ${SKU_B_ID}`);
+    expect(enqueueRefunds).toHaveBeenCalledWith([STORED_EVENT_ID]);
+    expect(transaction.mock.invocationCallOrder[0]).toBeLessThan(
+      enqueueRefunds.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('enqueues no refund for a payment that became an order', async () => {
+    await service.process(STORED_EVENT_ID);
+
+    expect(enqueueRefunds).toHaveBeenCalledWith([]);
+  });
+
+  it('enqueues no refund when the transaction fails', async () => {
+    skuFindMany.mockResolvedValue([
+      inventory[0],
+      { ...inventory[1], stockQuantity: 0 },
+    ]);
+    eventUpdate.mockRejectedValue(new Error('database unavailable'));
+
+    await expect(service.process(STORED_EVENT_ID)).rejects.toThrow(
+      'database unavailable',
+    );
+
+    expect(enqueueRefunds).not.toHaveBeenCalled();
   });
 
   it.each([

@@ -5,11 +5,15 @@ export const RECONCILIATION_QUEUE = 'reconciliation';
 // Its own queue: the reconciliation queue runs one job at a time, so a Stripe
 // outage held there would delay the pending payments behind it.
 export const PAYMENT_LINK_SYNC_QUEUE = 'payment-link-sync';
+// Its own queue for the same reason: a Stripe outage must not hold back the
+// reconciliation of pending payments.
+export const PAYMENT_REFUND_QUEUE = 'payment-refunds';
 
 export const SEND_STOCK_NOTIFICATION_JOB = 'send-stock-notification';
 export const SCAN_PENDING_JOB = 'scan-pending';
 export const PROCESS_STRIPE_EVENT_JOB = 'process-stripe-event';
 export const SYNC_PAYMENT_LINK_JOB = 'sync-payment-link';
+export const REFUND_PAYMENT_JOB = 'refund-payment';
 
 export const RECONCILIATION_SCHEDULER_ID = 'pending-reconciliation';
 export const RECONCILIATION_INTERVAL_MS = 30_000;
@@ -50,4 +54,9 @@ export interface StripeReconciliationJob {
 
 export interface PaymentLinkSyncJob {
   paymentLinkId: string;
+}
+
+// The stored Stripe event that recorded the refund, not the Payment Intent.
+export interface PaymentRefundJob {
+  eventId: string;
 }
