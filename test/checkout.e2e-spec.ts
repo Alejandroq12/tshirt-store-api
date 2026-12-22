@@ -631,6 +631,246 @@ describe('Checkout and Stripe payments (e2e)', () => {
     ]);
   });
 
+  describe('a pending low-stock warning at send time', () => {
+    // The pending row is written directly and handed to the worker by a scan,
+    // so every change below lands before the worker reads it.
+    const setUpPendingWarning = async () => {
+      const manager = await createManager(prisma);
+      const interested = await createClient(prisma, {
+        email: 'interested@example.com',
+      });
+      const managerToken = await login(manager);
+      const interestedToken = await login(interested);
+      const { product, sku } = await createProductWithSku(prisma, {
+        isActive: true,
+        stockQuantity: 2,
+      });
+      await prisma.productImage.create({
+        data: {
+          productId: product.id,
+          url: 'https://cdn.example.com/classic-crew.webp',
+          s3Key: `products/${product.id}/classic-crew.webp`,
+          isFallback: true,
+          isProductPrimary: true,
+        },
+      });
+      await request(app.getHttpServer())
+        .patch(`/v1/products/${product.id}/like`)
+        .set('Authorization', `Bearer ${interestedToken}`)
+        .send({ liked: true })
+        .expect(200);
+      const notification = await prisma.stockNotification.create({
+        data: {
+          clientId: interested.id,
+          productId: product.id,
+          lowStockCycle: product.lowStockCycle,
+        },
+      });
+
+      return {
+        managerToken,
+        interested,
+        interestedToken,
+        product,
+        sku,
+        notification,
+      };
+    };
+
+    const runScan = async () => {
+      const queue = app.get<Queue<Record<string, never>>>(
+        getQueueToken(RECONCILIATION_QUEUE),
+      );
+      await queue.add(
+        SCAN_PENDING_JOB,
+        {},
+        {
+          jobId: `scan-${randomUUID()}`,
+          removeOnComplete: true,
+          removeOnFail: true,
+        },
+      );
+    };
+
+    const waitForSettled = async (id: string) => {
+      for (let attempt = 0; attempt < 200; attempt += 1) {
+        const row = await prisma.stockNotification.findUniqueOrThrow({
+          where: { id },
+        });
+        if (row.sentAt || row.droppedAt) return row;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+
+      throw new Error(`Expected stock notification ${id} to be settled`);
+    };
+
+    const expectDropped = async (id: string, dropReason: string) => {
+      await runScan();
+      const row = await waitForSettled(id);
+
+      expect(row).toMatchObject({
+        sentAt: null,
+        stockAtSend: null,
+        dropReason,
+      });
+      expect(row.droppedAt).toBeInstanceOf(Date);
+      expect(sendMail).not.toHaveBeenCalled();
+    };
+
+    it('drops it when the product was deactivated', async () => {
+      const { managerToken, product, notification } =
+        await setUpPendingWarning();
+      await request(app.getHttpServer())
+        .patch(`/v1/products/${product.id}`)
+        .set('Authorization', `Bearer ${managerToken}`)
+        .send({ status: 'inactive' })
+        .expect(200);
+
+      await expectDropped(notification.id, 'PRODUCT_UNAVAILABLE');
+    });
+
+    it('drops it when the product was retired', async () => {
+      const { managerToken, product, notification } =
+        await setUpPendingWarning();
+      await request(app.getHttpServer())
+        .patch(`/v1/products/${product.id}`)
+        .set('Authorization', `Bearer ${managerToken}`)
+        .send({ status: 'retired' })
+        .expect(200);
+
+      await expectDropped(notification.id, 'PRODUCT_UNAVAILABLE');
+    });
+
+    it('drops it when the client no longer likes the product', async () => {
+      const { interestedToken, product, notification } =
+        await setUpPendingWarning();
+      await request(app.getHttpServer())
+        .patch(`/v1/products/${product.id}/like`)
+        .set('Authorization', `Bearer ${interestedToken}`)
+        .send({ liked: false })
+        .expect(200);
+
+      await expectDropped(notification.id, 'NOT_LIKED');
+    });
+
+    it('drops it when the client bought the product', async () => {
+      const { interestedToken, sku, notification } =
+        await setUpPendingWarning();
+      await request(app.getHttpServer())
+        .post('/v1/me/cart/items')
+        .set('Authorization', `Bearer ${interestedToken}`)
+        .send({ skuId: sku.id, quantity: 1 })
+        .expect(201);
+      const orderResponse = await request(app.getHttpServer())
+        .post('/v1/orders')
+        .set('Authorization', `Bearer ${interestedToken}`)
+        .expect(201);
+      const orderId = (orderResponse.body as CreatedOrderBody).id;
+      await request(app.getHttpServer())
+        .post('/v1/payment-intents')
+        .set('Authorization', `Bearer ${interestedToken}`)
+        .send({ orderId })
+        .expect(201);
+      await postWebhook(
+        paymentIntentEvent(orderId, 'pi_checkout', 1999),
+      ).expect(204);
+      await expect(
+        prisma.order.findUniqueOrThrow({ where: { id: orderId } }),
+      ).resolves.toMatchObject({ status: OrderStatus.PAID });
+
+      await expectDropped(notification.id, 'PURCHASED');
+    });
+
+    it('drops it when total stock is above 3 again', async () => {
+      const { managerToken, sku, notification } = await setUpPendingWarning();
+      await request(app.getHttpServer())
+        .patch(`/v1/skus/${sku.id}`)
+        .set('Authorization', `Bearer ${managerToken}`)
+        .send({ stockQuantity: 8 })
+        .expect(200);
+
+      await expectDropped(notification.id, 'RESTOCKED');
+    });
+
+    it('drops it without retrying when SMTP refuses the recipient for good', async () => {
+      const { notification } = await setUpPendingWarning();
+      sendMail.mockRejectedValue(
+        Object.assign(new Error('550 5.1.1 Recipient address rejected'), {
+          code: 'EENVELOPE',
+          command: 'RCPT TO',
+          responseCode: 550,
+        }),
+      );
+
+      await runScan();
+      const row = await waitForSettled(notification.id);
+
+      expect(row).toMatchObject({
+        sentAt: null,
+        dropReason: 'RECIPIENT_REFUSED',
+      });
+      expect(row.droppedAt).toBeInstanceOf(Date);
+      expect(sendMail).toHaveBeenCalledTimes(1);
+
+      await runScan();
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      expect(sendMail).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps retrying when SMTP refuses the sender with the same code', async () => {
+      const { notification } = await setUpPendingWarning();
+      sendMail.mockRejectedValue(
+        Object.assign(new Error('550 5.7.1 Sender address rejected'), {
+          code: 'EENVELOPE',
+          command: 'MAIL FROM',
+          responseCode: 550,
+        }),
+      );
+      const queue = app.get<Queue>(getQueueToken(STOCK_NOTIFICATION_QUEUE));
+
+      await runScan();
+      let state = 'unknown';
+      for (
+        let attempt = 0;
+        attempt < 200 && state !== 'delayed';
+        attempt += 1
+      ) {
+        const job = await queue.getJob(notification.id);
+        state = job ? await job.getState() : 'missing';
+        if (state !== 'delayed') {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+      }
+
+      // Delayed is BullMQ waiting to run the next attempt.
+      expect(state).toBe('delayed');
+      await expect(
+        prisma.stockNotification.findUniqueOrThrow({
+          where: { id: notification.id },
+        }),
+      ).resolves.toMatchObject({ sentAt: null, droppedAt: null });
+      await queue.remove(notification.id);
+    });
+
+    it('sends it once when the audience still holds', async () => {
+      const { interested, notification } = await setUpPendingWarning();
+
+      await runScan();
+      const row = await waitForSettled(notification.id);
+
+      expect(row).toMatchObject({ droppedAt: null, dropReason: null });
+      expect(row.sentAt).toBeInstanceOf(Date);
+      expect(row.stockAtSend).toBe(2);
+
+      await runScan();
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      expect(sendMail).toHaveBeenCalledTimes(1);
+      expect(sendMail).toHaveBeenCalledWith(
+        expect.objectContaining({ to: interested.email }),
+      );
+    });
+  });
+
   it('creates a paid Payment Link order only from the webhook and leaves the cart unchanged', async () => {
     const manager = await createManager(prisma);
     const client = await createClient(prisma, { email: 'buyer@example.com' });

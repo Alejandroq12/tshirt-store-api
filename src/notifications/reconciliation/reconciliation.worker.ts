@@ -85,6 +85,7 @@ export class ReconciliationWorker extends WorkerHost {
             SELECT id
             FROM stock_notifications
             WHERE sent_at IS NULL
+              AND dropped_at IS NULL
             ${after === null ? Prisma.empty : Prisma.sql`AND id > ${after}::uuid`}
             ORDER BY id
             LIMIT ${SCAN_PAGE_SIZE}

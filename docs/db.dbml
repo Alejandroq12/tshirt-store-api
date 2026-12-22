@@ -29,6 +29,14 @@ Enum PaymentMethod {
   PAYMENT_INTENT
 }
 
+Enum StockNotificationDropReason {
+  PRODUCT_UNAVAILABLE
+  NOT_LIKED
+  PURCHASED
+  RESTOCKED
+  RECIPIENT_REFUSED
+}
+
 // ============================================================ Auth
 
 Table users {
@@ -481,6 +489,8 @@ Table stock_notifications {
   low_stock_cycle int [not null]
   stock_at_send int
   sent_at timestamptz
+  dropped_at timestamptz
+  drop_reason StockNotificationDropReason
 
   Indexes {
     product_id [name: 'idx_stock_notice_product']
@@ -490,7 +500,12 @@ Table stock_notifications {
   Note: '''
     Records a low-stock email due to a client for a product. Null stock_at_send
     and sent_at mean the email is pending; the worker fills both after sending.
-    Partial index idx_stock_notice_pending supports reconciliation scans.
+    The worker sets dropped_at and drop_reason instead when, at send time, the
+    product is inactive or retired, the like is gone, the client bought the
+    product, total stock is above 3, or the SMTP server refused the recipient
+    for good. CHECK chk_stock_notice_outcome keeps a row from being both sent
+    and dropped. Partial index idx_stock_notice_pending covers rows neither
+    sent nor dropped and supports reconciliation scans.
 
     A client has not purchased the product when no order line for any of its
     SKUs belongs to an order that is paid and not cancelled.

@@ -129,7 +129,10 @@ transaction.
 
 Low stock means total Product stock crosses from above 3 to 3 or less. The
 worker emails clients who liked the Product and have not kept a paid purchase
-of it. The email includes a Product image. BullMQ retries five times with
+of it. The email includes a Product image. Right before sending, the worker
+checks that audience and the stock again and drops the email when they no
+longer hold; an SMTP server that refuses the recipient for good (a 5xx answer
+to `RCPT TO`) also drops it. BullMQ retries other failures five times with
 exponential backoff. A scan runs every 30 seconds to recover pending work; it
 restarts a job that used up its attempts no sooner than five minutes after it
 failed. Failed jobs stay in Redis for at most seven days and 1,000 per queue,
@@ -225,7 +228,7 @@ are one supported source. Validation checks value shape, not provider access.
 
 ## Database and seed
 
-Prisma creates 16 models and 21 foreign keys. SQL migrations add 19 CHECK
+Prisma creates 16 models and 21 foreign keys. SQL migrations add 20 CHECK
 constraints, 9 partial indexes, and one trigger that blocks hard deletion of
 Products. Key rules include non-negative stock, correct line totals, one pending
 order per client, and one low-stock email per client, Product, and cycle.
@@ -327,14 +330,6 @@ Editor.
   refuses a `STORE_CURRENCY` with zero or three, such as JPY or KWD.
 - Payment Link buyers are matched to a CLIENT by checkout email.
 - Stock email delivery is at least once, so a crash can cause a duplicate.
-- The low-stock audience is fixed when stock crosses the threshold. A pending
-  email is still sent if, before the worker runs, the client buys or unlikes
-  the Product, the Product is deactivated or retired, or it is restocked.
-  Skipping it would need a resolved-but-not-sent state on
-  `stock_notifications`, which the schema does not have.
-- An email the SMTP server refuses for good, such as a 550 for a deleted
-  mailbox, has no dead-letter state either: it is tried five times again every
-  five minutes until the address changes.
 - The five-minute spacing relies on the failed job still being in Redis. With
   more than 1,000 failed jobs in one queue, the oldest are trimmed and the next
   30 s scan adds them again at once.

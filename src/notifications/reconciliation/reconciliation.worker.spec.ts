@@ -97,6 +97,7 @@ describe('ReconciliationWorker', () => {
     expect(events).not.toContain('(created_at, id) >');
     expect(stock).toContain('FROM stock_notifications');
     expect(stock).toContain('sent_at IS NULL');
+    expect(stock).toContain('AND dropped_at IS NULL');
     expect(stock).toContain('ORDER BY id');
     expect(stock).toContain('FOR UPDATE SKIP LOCKED');
     expect(stock).not.toContain('AND id >');
