@@ -3,9 +3,11 @@ import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Prisma } from '@prisma/client';
 import type { Job } from 'bullmq';
 
+import { PaymentLinkAvailabilityService } from '../../payments/services/payment-link-availability.service';
 import { StripeWebhookService } from '../../payments/services/stripe-webhook.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { jobFailureLog } from '../job-failure';
+import { PaymentLinkSyncProducer } from '../payment-link-sync/payment-link-sync.producer';
 import { ReconciliationProducer } from './reconciliation.producer';
 import {
   PROCESS_STRIPE_EVENT_JOB,
@@ -31,6 +33,8 @@ export class ReconciliationWorker extends WorkerHost {
     private readonly webhooks: StripeWebhookService,
     private readonly reconciliation: ReconciliationProducer,
     private readonly notifications: StockNotificationProducer,
+    private readonly linkAvailability: PaymentLinkAvailabilityService,
+    private readonly linkSync: PaymentLinkSyncProducer,
   ) {
     super();
   }
@@ -87,11 +91,23 @@ export class ReconciliationWorker extends WorkerHost {
         ),
       (ids) => this.notifications.enqueue(ids),
     );
+    const outOfSyncPaymentLinks = await this.claimAll(
+      (after) => this.linkAvailability.outOfSyncPage(after, SCAN_PAGE_SIZE),
+      (ids) => this.linkSync.enqueue(ids),
+    );
 
     // The scan runs every 30 s; an idle one would log 2,880 lines a day.
-    if (pendingStripeEvents > 0 || pendingStockNotifications > 0) {
+    if (
+      pendingStripeEvents > 0 ||
+      pendingStockNotifications > 0 ||
+      outOfSyncPaymentLinks > 0
+    ) {
       this.logger.log(
-        { pendingStripeEvents, pendingStockNotifications },
+        {
+          pendingStripeEvents,
+          pendingStockNotifications,
+          outOfSyncPaymentLinks,
+        },
         'reconciliation scan completed',
       );
     }

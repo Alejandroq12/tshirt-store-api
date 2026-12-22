@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { Job } from 'bullmq';
 
+import type { PaymentLinkAvailabilityService } from '../../payments/services/payment-link-availability.service';
 import type { StripeWebhookService } from '../../payments/services/stripe-webhook.service';
 import type { PrismaService } from '../../prisma/prisma.service';
 import type { ReconciliationProducer } from './reconciliation.producer';
@@ -11,10 +12,12 @@ import {
   type StripeReconciliationJob,
 } from '../stock-notification.queue';
 import type { StockNotificationProducer } from '../delivery/stock-notification.producer';
+import type { PaymentLinkSyncProducer } from '../payment-link-sync/payment-link-sync.producer';
 import { ReconciliationWorker, SCAN_PAGE_SIZE } from './reconciliation.worker';
 
 const EVENT_ID = '11111111-1111-4111-8111-111111111111';
 const NOTIFICATION_ID = '22222222-2222-4222-8222-222222222222';
+const LINK_ID = '33333333-3333-4333-8333-333333333333';
 
 const pageOf = (size: number, offset = 0) =>
   Array.from({ length: size }, (_, index) => ({
@@ -37,11 +40,21 @@ describe('ReconciliationWorker', () => {
   const notifications = {
     enqueue: enqueueNotifications,
   } as unknown as StockNotificationProducer;
+  const outOfSyncPage = jest.fn();
+  const enqueueLinks = jest.fn();
+  const linkAvailability = {
+    outOfSyncPage,
+  } as unknown as PaymentLinkAvailabilityService;
+  const linkSync = {
+    enqueue: enqueueLinks,
+  } as unknown as PaymentLinkSyncProducer;
   const worker = new ReconciliationWorker(
     prisma,
     webhooks,
     reconciliation,
     notifications,
+    linkAvailability,
+    linkSync,
   );
   const scan = () =>
     worker.process({
@@ -54,6 +67,8 @@ describe('ReconciliationWorker', () => {
     processWebhook.mockResolvedValue(undefined);
     enqueueStripeEvents.mockResolvedValue(undefined);
     enqueueNotifications.mockResolvedValue(undefined);
+    outOfSyncPage.mockResolvedValue([]);
+    enqueueLinks.mockResolvedValue(undefined);
   });
 
   it('scans and enqueues only pending rows while claiming them with SKIP LOCKED', async () => {
@@ -125,6 +140,34 @@ describe('ReconciliationWorker', () => {
     ]);
   });
 
+  it('enqueues one sync job per Payment Link whose Stripe state is wrong', async () => {
+    queryRaw.mockResolvedValue([]);
+    outOfSyncPage.mockResolvedValueOnce([{ id: LINK_ID }]);
+
+    await scan();
+
+    expect(outOfSyncPage).toHaveBeenCalledTimes(1);
+    expect(outOfSyncPage).toHaveBeenCalledWith(null, SCAN_PAGE_SIZE);
+    expect(enqueueLinks).toHaveBeenCalledWith([LINK_ID]);
+  });
+
+  it('pages past a full page of out-of-sync Payment Links', async () => {
+    const firstPage = pageOf(SCAN_PAGE_SIZE);
+    queryRaw.mockResolvedValue([]);
+    outOfSyncPage.mockResolvedValueOnce(firstPage).mockResolvedValueOnce([]);
+
+    await scan();
+
+    expect(outOfSyncPage.mock.calls).toEqual([
+      [null, SCAN_PAGE_SIZE],
+      [firstPage.at(-1)!.id, SCAN_PAGE_SIZE],
+    ]);
+    expect(enqueueLinks.mock.calls).toEqual([
+      [firstPage.map(({ id }) => id)],
+      [[]],
+    ]);
+  });
+
   it('logs a scan that found pending rows and stays quiet for an idle one', async () => {
     const log = jest
       .spyOn(Logger.prototype, 'log')
@@ -140,7 +183,11 @@ describe('ReconciliationWorker', () => {
 
     expect(log).toHaveBeenCalledTimes(1);
     expect(log).toHaveBeenCalledWith(
-      { pendingStripeEvents: 1, pendingStockNotifications: 0 },
+      {
+        pendingStripeEvents: 1,
+        pendingStockNotifications: 0,
+        outOfSyncPaymentLinks: 0,
+      },
       'reconciliation scan completed',
     );
     log.mockRestore();
