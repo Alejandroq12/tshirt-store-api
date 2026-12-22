@@ -14,6 +14,8 @@ import { durationMilliseconds } from '../../config/duration';
 import type { EnvironmentVariables } from '../../config/env.validation';
 import { type EmailMessage, MailService } from '../../mail/mail.service';
 import { providerErrorLog } from '../../logging/provider-error';
+import { PasswordChangedProducer } from '../../notifications/password-changed/password-changed.producer';
+import { PASSWORD_CHANGED_EMAIL } from '../../notifications/password-changed/password-changed.worker';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { SessionPrincipal } from '../types/session-principal';
 import {
@@ -61,6 +63,7 @@ export class AuthService {
     private readonly secretTokens: SecretTokenService,
     private readonly tokens: TokenService,
     private readonly mail: MailService,
+    private readonly passwordChanged: PasswordChangedProducer,
     config: ConfigService<EnvironmentVariables, true>,
   ) {
     this.resetTokenTtl = durationMilliseconds(
@@ -207,7 +210,7 @@ export class AuthService {
     const tokenHash = this.secretTokens.digest(input.resetToken);
     const now = new Date();
 
-    const email = await this.prisma.$transaction(async (transaction) => {
+    const user = await this.prisma.$transaction(async (transaction) => {
       const token = await transaction.passwordResetToken.findUnique({
         where: { tokenHash },
         select: {
@@ -240,10 +243,10 @@ export class AuthService {
       });
       await this.retireResetTokens(transaction, token.userId, now);
 
-      return token.user.email;
+      return { id: token.userId, email: token.user.email };
     });
 
-    this.sendPasswordChanged(email);
+    await this.queuePasswordChanged(user.id, user.email);
   }
 
   async changePassword(
@@ -282,7 +285,7 @@ export class AuthService {
       await this.retireResetTokens(transaction, user.id, now);
     });
 
-    this.sendPasswordChanged(stored.email);
+    await this.queuePasswordChanged(user.id, stored.email);
   }
 
   async isSessionActive(user: SessionPrincipal): Promise<boolean> {
@@ -348,21 +351,29 @@ export class AuthService {
     };
   }
 
-  private sendPasswordChanged(email: string): void {
-    this.notify(
-      {
-        to: email,
-        subject: 'Your password was changed',
-        text: 'Your T-Shirt Store password was changed.',
-      },
-      'password change',
-    );
+  // Runs after the commit. The job carries only the id; when Redis does not
+  // take it, the email is sent from memory as before, so the change never
+  // fails because of its email.
+  private async queuePasswordChanged(
+    userId: string,
+    email: string,
+  ): Promise<void> {
+    try {
+      await this.passwordChanged.enqueue(userId);
+    } catch (error) {
+      this.logger.warn(
+        providerErrorLog(error),
+        'password change email was not queued; sending it directly',
+      );
+      this.notify({ to: email, ...PASSWORD_CHANGED_EMAIL }, 'password change');
+    }
   }
 
   // The response does not wait for SMTP. A known address on forgot-password
   // otherwise answered as late as the SMTP time limits allow while an
   // unknown one answered at once, and a slow server could hold a reset or
   // change that had already committed past Heroku's 30 s router limit.
+  // MailService waits for the send on shutdown.
   private notify(message: EmailMessage, purpose: string): void {
     this.mail.send(message).catch((error: unknown) => {
       this.logger.error(

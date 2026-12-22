@@ -73,6 +73,19 @@ describe('Authentication (e2e)', () => {
     return body === undefined ? operation : operation.send(body);
   };
 
+  // The password-changed email is sent by the queue worker after the
+  // response, so the test waits for it.
+  const waitForPasswordChangedEmail = async () => {
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const calls = sendMail.mock.calls.filter(
+        ([message]) => message.subject === 'Your password was changed',
+      );
+      if (calls.length > 0) return calls;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new Error('The password-changed email was not sent');
+  };
+
   const signUp = async (): Promise<AuthSessionBody> => {
     const response = await post('/v1/auth/sign-up', CLIENT).expect(201);
     return response.body as AuthSessionBody;
@@ -239,7 +252,7 @@ describe('Authentication (e2e)', () => {
     expect(await prisma.passwordResetToken.count()).toBe(1);
   });
 
-  it('uses a reset token once, revokes every session, and sends the notification inline', async () => {
+  it('uses a reset token once, revokes every session, and queues the notification', async () => {
     const first = await signUp();
     const secondResponse = await post('/v1/auth/login', {
       email: CLIENT.email,
@@ -255,8 +268,9 @@ describe('Authentication (e2e)', () => {
     }).expect(204);
 
     expect(response.text).toBe('');
-    expect(sendMail).toHaveBeenCalledTimes(1);
-    expect(sendMail.mock.calls[0][0]).toMatchObject({
+    const sent = await waitForPasswordChangedEmail();
+    expect(sent).toHaveLength(1);
+    expect(sent[0][0]).toMatchObject({
       to: CLIENT.email,
       subject: 'Your password was changed',
     });
@@ -319,8 +333,9 @@ describe('Authentication (e2e)', () => {
       .expect(204);
 
     expect(response.text).toBe('');
-    expect(sendMail).toHaveBeenCalledTimes(1);
-    expect(sendMail.mock.calls[0][0]).toMatchObject({
+    const sent = await waitForPasswordChangedEmail();
+    expect(sent).toHaveLength(1);
+    expect(sent[0][0]).toMatchObject({
       to: CLIENT.email,
       subject: 'Your password was changed',
     });
