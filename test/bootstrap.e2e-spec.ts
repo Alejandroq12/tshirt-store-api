@@ -102,6 +102,18 @@ describe('Application bootstrap (e2e)', () => {
       expect(exposed).toContain('X-Request-Id');
       expect(exposed).toContain('Retry-After');
     });
+
+    it('exposes the Location of a created product, SKU or order', async () => {
+      const { headers } = await get('/v1/probe/guarded').set(
+        'Origin',
+        'http://localhost:5173',
+      );
+
+      const exposed = (headers['access-control-expose-headers'] ?? '').split(
+        /,\s*/,
+      );
+      expect(exposed).toContain('Location');
+    });
   });
 
   describe('correlation id', () => {

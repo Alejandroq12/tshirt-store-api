@@ -17,6 +17,7 @@ import { SCAN_PAGE_SIZE } from '../src/notifications/reconciliation/reconciliati
 import { PrismaService } from '../src/prisma/prisma.service';
 import { createTestApp } from './support/create-test-app';
 import { truncateAll } from './support/database';
+import { allowServerError } from './support/response-check';
 import {
   createClient,
   createManager,
@@ -717,6 +718,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
       id: 'plink_unsaved',
       url: `https://buy.stripe.com/${'x'.repeat(500)}`,
     });
+    allowServerError();
 
     const response = await request(app.getHttpServer())
       .post('/v1/payment-links')
@@ -1244,5 +1246,47 @@ describe('Checkout and Stripe payments (e2e)', () => {
       .expect(400);
 
     await expect(prisma.stripeWebhookEvent.count()).resolves.toBe(0);
+  });
+
+  it('refuses a Payment Intent without a session or with an invalid order id, and a Payment Link for an unknown SKU or when Stripe fails', async () => {
+    const manager = await createManager(prisma);
+    const client = await createClient(prisma);
+    const managerToken = await login(manager);
+    const clientToken = await login(client);
+    const { sku } = await createProductWithSku(prisma, { isActive: true });
+
+    await request(app.getHttpServer())
+      .post('/v1/payment-intents')
+      .send({ orderId: randomUUID() })
+      .expect(401);
+    await request(app.getHttpServer())
+      .post('/v1/payment-intents')
+      .set('Authorization', `Bearer ${clientToken}`)
+      .send({ orderId: 'not-a-uuid' })
+      .expect(422);
+    expect(createPaymentIntent).not.toHaveBeenCalled();
+
+    await request(app.getHttpServer())
+      .post('/v1/payment-links')
+      .set('Authorization', `Bearer ${managerToken}`)
+      .send({ skuId: randomUUID(), quantity: 1 })
+      .expect(404);
+    expect(createPaymentLink).not.toHaveBeenCalled();
+
+    createPaymentLink.mockRejectedValueOnce(
+      new Error('private provider diagnostics'),
+    );
+    const providerFailure = await request(app.getHttpServer())
+      .post('/v1/payment-links')
+      .set('Authorization', `Bearer ${managerToken}`)
+      .send({ skuId: sku.id, quantity: 1 })
+      .expect(502);
+    expect(providerFailure.body).toEqual({
+      type: 'about:blank',
+      title: 'Bad Gateway',
+      status: 502,
+      instance: '/v1/payment-links',
+    });
+    await expect(prisma.paymentLink.count()).resolves.toBe(0);
   });
 });

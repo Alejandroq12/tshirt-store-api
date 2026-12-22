@@ -577,4 +577,38 @@ describe('Products (e2e)', () => {
       prisma.product.delete({ where: { id: product.id } }),
     ).rejects.toThrow(/cannot be physically deleted/i);
   });
+
+  it('refuses a like without a client session, from a manager, for a hidden product, or with an invalid body', async () => {
+    const category = await createCategory();
+    const active = await createProduct(category.id, { status: 'active' });
+    const inactive = await createProduct(category.id, { status: 'inactive' });
+    const client = await login('CLIENT');
+    const manager = await login('MANAGER');
+    const like = (productId: string, token?: string) => {
+      const operation = request(app.getHttpServer()).patch(
+        `/v1/products/${productId}/like`,
+      );
+      return token
+        ? operation.set('Authorization', `Bearer ${token}`)
+        : operation;
+    };
+
+    await like(active.id).send({ liked: true }).expect(401);
+    await like(active.id, manager.accessToken)
+      .send({ liked: true })
+      .expect(403);
+    await like(randomUUID(), client.accessToken)
+      .send({ liked: true })
+      .expect(404);
+    await like(inactive.id, client.accessToken)
+      .send({ liked: true })
+      .expect(404);
+    await like(active.id, client.accessToken)
+      .send({ liked: 'yes' })
+      .expect(422);
+    await like('not-a-uuid', client.accessToken)
+      .send({ liked: true })
+      .expect(422);
+    await expect(prisma.productLike.count()).resolves.toBe(0);
+  });
 });

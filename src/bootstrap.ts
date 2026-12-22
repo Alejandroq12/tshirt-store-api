@@ -58,7 +58,7 @@ export function configureApp(app: INestApplication): INestApplication {
   app.enableCors({
     origin: parseOrigins(config.get('CORS_ALLOWED_ORIGINS', { infer: true })),
     credentials: true,
-    exposedHeaders: ['X-Request-Id', 'Retry-After'],
+    exposedHeaders: ['X-Request-Id', 'Retry-After', 'Location'],
   });
 
   app.useGlobalPipes(

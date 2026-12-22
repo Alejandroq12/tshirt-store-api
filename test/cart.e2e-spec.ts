@@ -241,4 +241,23 @@ describe('Cart (e2e)', () => {
       prisma.productSku.findUniqueOrThrow({ where: { id: scarce.id } }),
     ).resolves.toMatchObject({ stockQuantity: 1 });
   });
+
+  it('refuses an invalid quantity, SKU id or item id with 422 and changes nothing', async () => {
+    const client = await createClient(prisma);
+    const token = await login(client);
+    const { sku } = await createProductWithSku(prisma, { isActive: true });
+    const created = await addItem(token, sku.id, 2).expect(201);
+    const itemId = (created.body as CartItemResponse).id;
+
+    await addItem(token, sku.id, 0).expect(422);
+    await addItem(token, 'not-a-uuid', 1).expect(422);
+    await updateItem(token, itemId, 0).expect(422);
+    await updateItem(token, 'not-a-uuid', 1).expect(422);
+    await removeItem(token, 'not-a-uuid').expect(422);
+
+    await expect(
+      prisma.cartItem.findUniqueOrThrow({ where: { id: itemId } }),
+    ).resolves.toMatchObject({ quantity: 2 });
+    await expect(prisma.cartItem.count()).resolves.toBe(1);
+  });
 });
