@@ -8,6 +8,7 @@ import { ReconciliationWorker } from '../notifications/reconciliation/reconcilia
 import { PrismaModule } from '../prisma/prisma.module';
 import { PaymentIntentsController } from './payment-intents.controller';
 import { PaymentLinksController } from './payment-links.controller';
+import { PaymentLinkAvailabilityService } from './services/payment-link-availability.service';
 import { PaymentsService } from './services/payments.service';
 import { StripeWebhookController } from './stripe-webhook.controller';
 import { StripeWebhookService } from './services/stripe-webhook.service';
@@ -34,6 +35,7 @@ class PaymentsAbilityRegistrar implements OnModuleInit {
   ],
   providers: [
     PaymentsService,
+    PaymentLinkAvailabilityService,
     StripeWebhookService,
     StripeClient,
     ReconciliationWorker,
