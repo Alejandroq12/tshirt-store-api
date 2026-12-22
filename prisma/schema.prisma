@@ -294,6 +294,10 @@ model StripeWebhookEvent {
   errorMessage  String?   @map("error_message") @db.Text
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
+  refundPaymentIntentId String?   @map("refund_payment_intent_id") @db.VarChar(255)
+  stripeRefundId        String?   @map("stripe_refund_id") @db.VarChar(255)
+  refundedAt            DateTime? @map("refunded_at") @db.Timestamptz(6)
+
   order Order? @relation(fields: [orderId], references: [id], onDelete: Restrict)
 
   @@index([eventType], map: "idx_webhook_type")
