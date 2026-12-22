@@ -214,9 +214,46 @@ describe('MailService', () => {
     });
   });
 
-  it('closes the transport on shutdown', () => {
-    serviceWith().onModuleDestroy();
+  it('closes the transport on shutdown', async () => {
+    await serviceWith().onApplicationShutdown();
 
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for the emails in progress before closing the transport', async () => {
+    let deliver: () => void = () => undefined;
+    sendMail.mockReturnValue(
+      new Promise<void>((resolve) => {
+        deliver = resolve;
+      }),
+    );
+    const service = serviceWith();
+    const sending = service.send({
+      to: 'ana@example.com',
+      subject: 'Reset your password',
+      text: 't',
+    });
+
+    const closing = service.onApplicationShutdown();
+    await Promise.resolve();
+    expect(close).not.toHaveBeenCalled();
+
+    deliver();
+    await sending;
+    await closing;
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('still closes the transport when a send in progress fails', async () => {
+    sendMail.mockRejectedValue(new Error('connection refused'));
+    const service = serviceWith();
+    const failed = expect(
+      service.send({ to: 'ana@example.com', subject: 's', text: 't' }),
+    ).rejects.toThrow('connection refused');
+
+    await service.onApplicationShutdown();
+
+    await failed;
     expect(close).toHaveBeenCalledTimes(1);
   });
 });
