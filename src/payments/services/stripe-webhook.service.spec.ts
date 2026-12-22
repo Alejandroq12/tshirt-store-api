@@ -553,9 +553,31 @@ describe('StripeWebhookService', () => {
       'Payment Intent order cannot be paid',
     ],
     [
-      'a cancelled order',
+      'a cancelled order that does not hold this intent',
       paymentIntentEvent,
+      {
+        ...intentOrder,
+        status: OrderStatus.CANCELLED,
+        stripePaymentIntentId: null,
+      },
+      'Payment Intent order cannot be paid',
+    ],
+    [
+      'a cancelled order paid in another currency',
+      paymentIntentEventWith({ currency: 'eur' }),
       { ...intentOrder, status: OrderStatus.CANCELLED },
+      'Payment Intent currency is not the store currency',
+    ],
+    [
+      'a cancelled order paid a different amount',
+      paymentIntentEventWith({ amount_received: 4497 }),
+      { ...intentOrder, status: OrderStatus.CANCELLED },
+      'Payment Intent amount is not the order total',
+    ],
+    [
+      'a pending order whose intent id is not stored yet',
+      paymentIntentEvent,
+      { ...intentOrder, stripePaymentIntentId: null },
       'Payment Intent order cannot be paid',
     ],
     [
@@ -587,6 +609,31 @@ describe('StripeWebhookService', () => {
       });
     },
   );
+
+  it('records a refund, moving no stock, for an intent paid after its order was cancelled', async () => {
+    orderFindUnique.mockResolvedValue({
+      ...intentOrder,
+      status: OrderStatus.CANCELLED,
+    });
+
+    await expect(service.process(STORED_EVENT_ID)).resolves.toBeUndefined();
+
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    expect(skuUpdate).not.toHaveBeenCalled();
+    expect(orderUpdateMany).not.toHaveBeenCalled();
+    expect(cartItemUpdate).not.toHaveBeenCalled();
+    expect(eventUpdate).toHaveBeenCalledWith({
+      where: { id: STORED_EVENT_ID },
+      data: {
+        orderId: ORDER_ID,
+        processedAt: expect.any(Date) as Date,
+        errorMessage:
+          'Payment Intent order was already cancelled; the payment is refunded',
+        refundPaymentIntentId: 'pi_1',
+      },
+    });
+    expect(eventUpdateOutside).not.toHaveBeenCalled();
+  });
 
   it('rolls back when the order changed between read and update', async () => {
     orderUpdateMany.mockResolvedValue({ count: 0 });

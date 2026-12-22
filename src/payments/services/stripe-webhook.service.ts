@@ -271,9 +271,16 @@ export class StripeWebhookService {
     if (order.paidAt !== null && order.stripePaymentIntentId === intent.id) {
       return { orderId: order.id, notificationIds: [] };
     }
+    // The order was cancelled while pending and its own intent was paid
+    // afterwards. An intent id the order does not hold yet may still be
+    // written by the request that created it, so that case is retried.
+    const cancelledBeforePayment =
+      order.status === OrderStatus.CANCELLED &&
+      order.stripePaymentIntentId === intent.id;
     if (
-      order.status !== OrderStatus.PENDING ||
-      order.stripePaymentIntentId !== intent.id
+      !cancelledBeforePayment &&
+      (order.status !== OrderStatus.PENDING ||
+        order.stripePaymentIntentId !== intent.id)
     ) {
       throw temporaryFailure('Payment Intent order cannot be paid');
     }
@@ -284,6 +291,15 @@ export class StripeWebhookService {
     }
     if (intent.amount_received !== toMinorUnits(order.totalAmount)) {
       throw temporaryFailure('Payment Intent amount is not the order total');
+    }
+    if (cancelledBeforePayment) {
+      return {
+        orderId: order.id,
+        notificationIds: [],
+        reason:
+          'Payment Intent order was already cancelled; the payment is refunded',
+        refundPaymentIntentId: intent.id,
+      };
     }
 
     let stock: StockMutation;

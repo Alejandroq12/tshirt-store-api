@@ -345,7 +345,8 @@ export class OrdersService {
       });
 
       // Only a pending order's intent can still take a payment; a paid one is
-      // refunded by hand. The id comes from the row read after the status
+      // refunded by hand. A payment that still lands is refunded by the
+      // webhook. The id comes from the row read after the status
       // update, which holds its lock, so an intent claimed while this request
       // ran is not missed.
       const openIntentId =
@@ -366,8 +367,7 @@ export class OrdersService {
 
   // Runs after commit, so a Stripe outage never holds row locks or undoes the
   // cancellation. If it fails the intent stays open; the webhook refuses to pay
-  // a cancelled order, so a late payment waits as a pending event for manual
-  // reconciliation. Only the message is logged: a Stripe error can carry the
+  // a cancelled order and refunds a late payment instead. Only the message is logged: a Stripe error can carry the
   // whole Payment Intent, client_secret included.
   private async cancelPaymentIntent(
     orderId: string,
