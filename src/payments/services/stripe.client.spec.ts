@@ -3,6 +3,7 @@ import Stripe from 'stripe';
 
 import type { EnvironmentVariables } from '../../config/env.validation';
 import {
+  isAlreadyRefunded,
   STRIPE_MAX_NETWORK_RETRIES,
   STRIPE_TIMEOUT_MS,
   StripeClient,
@@ -133,6 +134,61 @@ describe('StripeClient', () => {
       );
       expect(cancel).toHaveBeenCalledTimes(1);
       expect(cancel).toHaveBeenCalledWith('pi_1');
+    });
+  });
+
+  describe('refundPaymentIntent', () => {
+    it('refunds the whole Payment Intent under a key fixed by its id', async () => {
+      const refund = { id: 're_1', payment_intent: 'pi_1' };
+      const create = jest
+        .spyOn(
+          Object.getPrototypeOf(signer.refunds) as Stripe.RefundResource,
+          'create',
+        )
+        .mockResolvedValue(refund as Stripe.Response<Stripe.Refund>);
+      const client = clientWith();
+
+      await expect(client.refundPaymentIntent('pi_1')).resolves.toBe(refund);
+      await client.refundPaymentIntent('pi_1');
+
+      expect(create).toHaveBeenCalledTimes(2);
+      expect(create).toHaveBeenNthCalledWith(
+        1,
+        { payment_intent: 'pi_1' },
+        { idempotencyKey: 'refund-pi_1' },
+      );
+      expect(create).toHaveBeenNthCalledWith(
+        2,
+        { payment_intent: 'pi_1' },
+        { idempotencyKey: 'refund-pi_1' },
+      );
+    });
+  });
+
+  describe('isAlreadyRefunded', () => {
+    it('recognises Stripe reporting the charge already refunded', () => {
+      const error = new Stripe.errors.StripeInvalidRequestError({
+        type: 'invalid_request_error',
+        code: 'charge_already_refunded',
+        message: 'Charge ch_1 has already been refunded.',
+      });
+
+      expect(isAlreadyRefunded(error)).toBe(true);
+    });
+
+    it.each([
+      [
+        'another Stripe error',
+        new Stripe.errors.StripeInvalidRequestError({
+          type: 'invalid_request_error',
+          code: 'charge_disputed',
+          message: 'Charge ch_1 has been charged back.',
+        }),
+      ],
+      ['a network failure', new Error('socket hang up')],
+      ['a value that is not an error', { code: 'charge_already_refunded' }],
+    ])('does not treat %s as a finished refund', (_name, error) => {
+      expect(isAlreadyRefunded(error)).toBe(false);
     });
   });
 
