@@ -46,7 +46,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
   const createPaymentLink = jest.fn();
   const createPaymentIntent = jest.fn();
   const cancelPaymentIntent = jest.fn();
-  const deactivatePaymentLink = jest.fn();
+  const setPaymentLinkActive = jest.fn();
   const sendMail = jest.fn();
   const constructEvent = jest.fn(
     (payload: Buffer, signature: string, secret: string) =>
@@ -62,7 +62,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
         createPaymentLink,
         createPaymentIntent,
         cancelPaymentIntent,
-        deactivatePaymentLink,
+        setPaymentLinkActive,
         constructEvent,
       },
     })) as INestApplication<App>;
@@ -84,7 +84,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
       id: 'pi_checkout',
       status: 'canceled',
     });
-    deactivatePaymentLink.mockResolvedValue({
+    setPaymentLinkActive.mockResolvedValue({
       id: 'plink_checkout',
       active: false,
     });
@@ -732,8 +732,8 @@ describe('Checkout and Stripe payments (e2e)', () => {
       status: 500,
       instance: '/v1/payment-links',
     });
-    expect(deactivatePaymentLink).toHaveBeenCalledTimes(1);
-    expect(deactivatePaymentLink).toHaveBeenCalledWith('plink_unsaved');
+    expect(setPaymentLinkActive).toHaveBeenCalledTimes(1);
+    expect(setPaymentLinkActive).toHaveBeenCalledWith('plink_unsaved', false);
     await expect(prisma.paymentLink.count()).resolves.toBe(0);
   });
 

@@ -19,7 +19,7 @@ interface TestAppOverrides {
     | 'createPaymentIntent'
     | 'createPaymentLink'
     | 'cancelPaymentIntent'
-    | 'deactivatePaymentLink'
+    | 'setPaymentLinkActive'
   >;
 }
 

@@ -74,7 +74,7 @@ describe('PaymentsService', () => {
   const orderCreate = jest.fn();
   const createPaymentLink = jest.fn();
   const createPaymentIntent = jest.fn();
-  const deactivatePaymentLink = jest.fn();
+  const setPaymentLinkActive = jest.fn();
   const prisma = {
     productSku: { findUnique: skuFindUnique },
     paymentLink: { create: paymentLinkCreate },
@@ -89,7 +89,7 @@ describe('PaymentsService', () => {
     createPaymentLink,
     createPaymentIntent,
     cancelPaymentIntent,
-    deactivatePaymentLink,
+    setPaymentLinkActive,
   } as unknown as StripeClient;
   const service = new PaymentsService(prisma, stripe, {
     get: () => 'USD',
@@ -119,7 +119,7 @@ describe('PaymentsService', () => {
       id: 'pi_1',
       client_secret: 'pi_1_secret_safe',
     });
-    deactivatePaymentLink.mockResolvedValue({ id: 'plink_1', active: false });
+    setPaymentLinkActive.mockResolvedValue({ id: 'plink_1', active: false });
   });
 
   afterEach(() => {
@@ -177,7 +177,7 @@ describe('PaymentsService', () => {
       },
     });
     expect(orderCreate).not.toHaveBeenCalled();
-    expect(deactivatePaymentLink).not.toHaveBeenCalled();
+    expect(setPaymentLinkActive).not.toHaveBeenCalled();
     expect(response).toEqual({
       id: LINK_ID,
       skuId: SKU_ID,
@@ -194,10 +194,10 @@ describe('PaymentsService', () => {
     await expect(
       service.createLink({ skuId: SKU_ID, quantity: 2 }, MANAGER),
     ).rejects.toBe(failure);
-    expect(deactivatePaymentLink).toHaveBeenCalledTimes(1);
-    expect(deactivatePaymentLink).toHaveBeenCalledWith('plink_1');
+    expect(setPaymentLinkActive).toHaveBeenCalledTimes(1);
+    expect(setPaymentLinkActive).toHaveBeenCalledWith('plink_1', false);
     expect(paymentLinkCreate.mock.invocationCallOrder[0]).toBeLessThan(
-      deactivatePaymentLink.mock.invocationCallOrder[0],
+      setPaymentLinkActive.mock.invocationCallOrder[0],
     );
   });
 
@@ -207,12 +207,12 @@ describe('PaymentsService', () => {
       .mockImplementation(() => undefined);
     const failure = new Error('database unavailable');
     paymentLinkCreate.mockRejectedValue(failure);
-    deactivatePaymentLink.mockRejectedValue(new Error('Stripe unavailable'));
+    setPaymentLinkActive.mockRejectedValue(new Error('Stripe unavailable'));
 
     await expect(
       service.createLink({ skuId: SKU_ID, quantity: 2 }, MANAGER),
     ).rejects.toBe(failure);
-    expect(deactivatePaymentLink).toHaveBeenCalledWith('plink_1');
+    expect(setPaymentLinkActive).toHaveBeenCalledWith('plink_1', false);
     expect(logError).toHaveBeenCalledTimes(1);
     expect(logError).toHaveBeenCalledWith(
       { stripePaymentLinkId: 'plink_1', error: 'Error' },
