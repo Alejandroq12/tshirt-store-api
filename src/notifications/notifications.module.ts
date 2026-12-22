@@ -18,6 +18,7 @@ import {
   STOCK_NOTIFICATION_QUEUE,
 } from './stock-notification.queue';
 import { StockCycleService } from './stock-cycle/stock-cycle.service';
+import { StockLedgerService } from './stock-cycle/stock-ledger.service';
 import { StockNotificationProducer } from './delivery/stock-notification.producer';
 import { StockNotificationWorker } from './delivery/stock-notification.worker';
 
@@ -51,6 +52,7 @@ import { StockNotificationWorker } from './delivery/stock-notification.worker';
   ],
   providers: [
     StockCycleService,
+    StockLedgerService,
     StockNotificationProducer,
     ReconciliationProducer,
     PaymentLinkSyncProducer,
@@ -62,6 +64,7 @@ import { StockNotificationWorker } from './delivery/stock-notification.worker';
   exports: [
     BullModule,
     StockCycleService,
+    StockLedgerService,
     StockNotificationProducer,
     ReconciliationProducer,
     PaymentLinkSyncProducer,
