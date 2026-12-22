@@ -79,8 +79,8 @@ operation; it does not expose a DELETE unlike operation.
   order and validates every frozen order line. Stock is decremented in full for
   every line or not at all. The paid status, stock changes, cart reconciliation,
   stock-cycle evaluation, and processed-event marker commit in one transaction.
-  An insufficient line leaves all those values unchanged and the event stored
-  as unprocessed with its error; partial stock deductions are forbidden.
+  An insufficient line leaves stock and cart unchanged; partial stock
+  deductions are forbidden. Such a payment is refunded, as described below.
 - A 204 webhook response acknowledges durable event receipt, not completed
   business processing. A scan scheduled every 30 s claims stored events with
   `processed_at IS NULL` using `FOR UPDATE SKIP LOCKED` and enqueues their ids;
@@ -99,6 +99,27 @@ operation; it does not expose a DELETE unlike operation.
 - Cancelling a paid or processing order returns its items' quantities to
   stock. The money is refunded through Stripe outside this API and no field
   represents it.
+
+## Refunds of payments that cannot become an order
+
+- A verified payment is refunded in full, automatically, only when it can never
+  become an order: a line's stock is insufficient, a product is inactive or
+  retired, or the Payment Intent paid an order that is already `cancelled`.
+- In one transaction, a `pending` order moves to `cancelled`, the webhook event
+  is marked processed with its reason, and the event records the Payment
+  Intent to refund. Stock and cart are not touched. A Payment Link sale has no
+  order; the payment to refund is the session's `payment_intent`.
+- Stripe is called after the commit, by a retried job on its own queue, with
+  one idempotency key per Payment Intent. The reconciliation scan re-enqueues
+  every recorded refund that has not finished.
+- When Stripe reports the payment already refunded, the refund counts as done.
+  The event stores the Stripe refund id, when Stripe returned one, and the time
+  the refund finished. The API never returns them: the contract says "refund
+  data is not returned".
+- A webhook that arrives before its order stores the Payment Intent id is a
+  temporary failure and is retried, not refunded. Every other failure — an
+  amount or currency other than the order's, a Payment Link buyer with no
+  client account — is not refunded and stays pending for a person to review.
 
 ## Payment Links
 
