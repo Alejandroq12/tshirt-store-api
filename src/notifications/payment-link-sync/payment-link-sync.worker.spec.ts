@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import type { Job } from 'bullmq';
 
 import type { StripeClient } from '../../payments/services/stripe.client';
@@ -43,6 +44,10 @@ describe('PaymentLinkSyncWorker', () => {
     setPaymentLinkActive.mockResolvedValue({ id: 'plink_1' });
   });
 
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   it.each([
     ['an inactive product', { isActive: false }],
     ['a retired product', { deletedAt: new Date() }],
@@ -76,6 +81,31 @@ describe('PaymentLinkSyncWorker', () => {
       where: { id: LINK_ID, stripeActive: false },
       data: { stripeActive: true },
     });
+  });
+
+  it('leaves the stored state unchanged and fails the job when Stripe fails', async () => {
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+    const failure = Object.assign(new Error('Stripe unavailable'), {
+      type: 'StripeConnectionError',
+    });
+    findUnique.mockResolvedValue(storedLink({ stockQuantity: 0 }));
+    setPaymentLinkActive.mockRejectedValue(failure);
+
+    await expect(worker.process(job())).rejects.toBe(failure);
+
+    expect(setPaymentLinkActive).toHaveBeenCalledWith('plink_1', false);
+    expect(updateMany).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(
+      {
+        paymentLinkId: LINK_ID,
+        active: false,
+        error: 'Error',
+        type: 'StripeConnectionError',
+      },
+      'Stripe did not update the Payment Link',
+    );
   });
 
   it('calls nothing when the stored state already matches the rule', async () => {
