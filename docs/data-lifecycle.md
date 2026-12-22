@@ -172,3 +172,14 @@ operation; it does not expose a DELETE unlike operation.
   transaction. BullMQ receives only that row's id after commit. The worker
   reloads the current email address and fallback image, sends the email, and
   then records `stock_at_send` and `sent_at`.
+- Right before sending, the worker checks the audience again: the product is
+  active and not retired, the client still likes it, the client has not bought
+  it, and its total stock is still 3 or less. When any of these no longer
+  holds, the email is not sent and the row is dropped.
+- A notification ends one of two ways: sent, with `sent_at`, or dropped, with
+  `dropped_at` and `drop_reason`. Never both; `chk_stock_notice_outcome`
+  enforces it. A dropped row is final, and the reconciliation scan skips it.
+- An SMTP server that refuses the recipient for good — a 5xx answer to
+  `RCPT TO` — drops the row instead of retrying it. A refusal of the sender
+  (`MAIL FROM`) or any other failure is retried, because it is not the
+  recipient's fault and would otherwise drop every pending email.
