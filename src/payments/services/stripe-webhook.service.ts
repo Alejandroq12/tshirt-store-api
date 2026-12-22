@@ -89,7 +89,18 @@ const isSupportedEvent = (event: Stripe.Event): event is SupportedStripeEvent =>
 const referencedId = (value: { id: string } | string | null): string | null =>
   typeof value === 'string' ? value : (value?.id ?? null);
 
-const processingError = (message: string): Error => new Error(message);
+// A retry may clear it: a row not yet written, a concurrent change, or data a
+// person must check. The transaction rolls back and the event stays pending.
+const temporaryFailure = (message: string): Error => new Error(message);
+
+// The payment can never become an order, whatever a retry finds: the stock or
+// the product that would serve it is gone.
+class FinalPaymentFailure extends Error {
+  override readonly name = 'FinalPaymentFailure';
+}
+
+const finalFailure = (message: string): FinalPaymentFailure =>
+  new FinalPaymentFailure(message);
 
 const settledWithoutOrder = (reason: string): ProcessedPayment => ({
   orderId: null,
@@ -228,7 +239,7 @@ export class StripeWebhookService {
     const orderId = intent.metadata.orderId;
 
     if (intent.status !== 'succeeded') {
-      throw processingError('Payment Intent event is missing payment data');
+      throw temporaryFailure('Payment Intent event is missing payment data');
     }
 
     // Every intent this API creates carries its order's UUID. Any other value
@@ -247,7 +258,7 @@ export class StripeWebhookService {
       );
     }
     if (order.paymentMethod !== PaymentMethod.PAYMENT_INTENT) {
-      throw processingError('Payment Intent order was not found');
+      throw temporaryFailure('Payment Intent order was not found');
     }
 
     // paidAt stays set once this intent paid the order, through processing,
@@ -259,15 +270,15 @@ export class StripeWebhookService {
       order.status !== OrderStatus.PENDING ||
       order.stripePaymentIntentId !== intent.id
     ) {
-      throw processingError('Payment Intent order cannot be paid');
+      throw temporaryFailure('Payment Intent order cannot be paid');
     }
     if (intent.currency !== this.stripeCurrency) {
-      throw processingError(
+      throw temporaryFailure(
         'Payment Intent currency is not the store currency',
       );
     }
     if (intent.amount_received !== toMinorUnits(order.totalAmount)) {
-      throw processingError('Payment Intent amount is not the order total');
+      throw temporaryFailure('Payment Intent amount is not the order total');
     }
 
     const stock = await this.decrementStock(transaction, order.items);
@@ -286,7 +297,7 @@ export class StripeWebhookService {
       },
     });
     if (updated.count !== 1) {
-      throw processingError('Payment Intent order changed concurrently');
+      throw temporaryFailure('Payment Intent order changed concurrently');
     }
 
     await this.reconcileCart(transaction, order.clientId, order.items);
@@ -320,10 +331,10 @@ export class StripeWebhookService {
       chargedCents === null ||
       chargedCents <= 0
     ) {
-      throw processingError('Checkout Session is missing payment data');
+      throw temporaryFailure('Checkout Session is missing payment data');
     }
     if (session.currency !== this.stripeCurrency) {
-      throw processingError(
+      throw temporaryFailure(
         'Checkout Session currency is not the store currency',
       );
     }
@@ -345,7 +356,7 @@ export class StripeWebhookService {
       }),
     ]);
     if (!link || !client) {
-      throw processingError('Checkout Session cannot be matched locally');
+      throw temporaryFailure('Checkout Session cannot be matched locally');
     }
 
     const stock = await this.decrementStock(transaction, [
@@ -356,10 +367,12 @@ export class StripeWebhookService {
       },
     ]);
     const sku = stock.inventory.get(link.skuId);
-    if (!sku) throw processingError('Payment Link SKU was not found');
+    if (!sku) throw temporaryFailure('Payment Link SKU was not found');
 
     if (chargedCents % link.quantity !== 0) {
-      throw processingError('Checkout Session total is not a whole unit price');
+      throw temporaryFailure(
+        'Checkout Session total is not a whole unit price',
+      );
     }
 
     const totalAmount = fromMinorUnits(chargedCents);
@@ -402,7 +415,7 @@ export class StripeWebhookService {
     lines: StockLine[],
   ): Promise<StockMutation> {
     if (lines.length === 0) {
-      throw processingError('Payment has no order lines');
+      throw temporaryFailure('Payment has no order lines');
     }
 
     await this.lockInventory(transaction, lines);
@@ -428,13 +441,13 @@ export class StripeWebhookService {
     for (const line of lines) {
       const sku = bySku.get(line.skuId);
       if (!sku || sku.productId !== line.productId) {
-        throw processingError('Payment SKU was not found');
+        throw temporaryFailure('Payment SKU was not found');
       }
       if (!sku.product.isActive || sku.product.deletedAt !== null) {
-        throw processingError('Payment product is not active');
+        throw finalFailure('Payment product is not active');
       }
       if (sku.stockQuantity < line.quantity) {
-        throw processingError(`Insufficient stock for SKU ${line.skuId}`);
+        throw finalFailure(`Insufficient stock for SKU ${line.skuId}`);
       }
     }
 
