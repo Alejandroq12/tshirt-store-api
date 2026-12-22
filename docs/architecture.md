@@ -131,7 +131,7 @@ dashboards, or tools such as Sentry or New Relic should cover:
 - PostgreSQL pool saturation, slow queries, lock waits, and deadlocks.
 - Redis availability, queue depth, oldest job age, retries, and exhausted jobs.
 - Count and age of webhook events with `processed_at IS NULL` and notification
-  rows with `sent_at IS NULL`.
+  rows neither sent nor dropped.
 - Stripe signature/provider failures, Mailtrap delivery failures, and S3 upload
   failures.
 - Payment/order/stock mismatches and attempts to reduce stock below zero.
