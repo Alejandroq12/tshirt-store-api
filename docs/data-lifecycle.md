@@ -130,6 +130,23 @@ operation; it does not expose a DELETE unlike operation.
 - No other failure is refunded automatically. It is retried or it goes to a
   person, as described below.
 
+## The refund email
+
+- Issue #21 reports a buyer with "no news about what is going to happen". The
+  buyer gets one email per refund, only after Stripe confirms the refund and
+  `refunded_at` is stored.
+- It goes to the order's client, or to the email of the Checkout Session when a
+  Payment Link sale left no order. It gives the amount and the currency, says
+  that the order could not be completed and that the bank may take 5 to 10
+  business days, and names the order when there is one.
+- `refund_email_settled_at` is set when the email is sent, or when the SMTP
+  server refuses the recipient for good. Any other failure is retried,
+  including a refusal of the sender.
+- The email has its own queue and job, so a failed email never repeats the
+  refund. The job carries only the event id. The reconciliation scan
+  re-enqueues every email that is not settled.
+- A payment in review gets no email.
+
 ## Payments that need a person
 
 - `stripe_webhook_events.review_required_at` marks a payment the system cannot

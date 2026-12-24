@@ -9,6 +9,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { jobFailureLog } from '../job-failure';
 import { PaymentLinkSyncProducer } from '../payment-link-sync/payment-link-sync.producer';
 import { PaymentRefundProducer } from '../payment-refund/payment-refund.producer';
+import { RefundEmailProducer } from '../refund-email/refund-email.producer';
 import { ReconciliationProducer } from './reconciliation.producer';
 import {
   PROCESS_STRIPE_EVENT_JOB,
@@ -37,6 +38,7 @@ export class ReconciliationWorker extends WorkerHost {
     private readonly linkAvailability: PaymentLinkAvailabilityService,
     private readonly linkSync: PaymentLinkSyncProducer,
     private readonly refunds: PaymentRefundProducer,
+    private readonly refundEmails: RefundEmailProducer,
   ) {
     super();
   }
@@ -126,13 +128,39 @@ export class ReconciliationWorker extends WorkerHost {
         ),
       (ids) => this.refunds.enqueue(ids),
     );
+    const unsentRefundEmails = await this.claimAll(
+      (after) =>
+        this.prisma.$queryRaw<PendingRow[]>(
+          Prisma.sql`
+            SELECT id
+            FROM stripe_webhook_events
+            WHERE refunded_at IS NOT NULL
+              AND refund_email_settled_at IS NULL
+              AND review_required_at IS NULL
+            ${
+              after === null
+                ? Prisma.empty
+                : Prisma.sql`AND (created_at, id) > (
+                    SELECT created_at, id
+                    FROM stripe_webhook_events
+                    WHERE id = ${after}::uuid
+                  )`
+            }
+            ORDER BY created_at, id
+            LIMIT ${SCAN_PAGE_SIZE}
+            FOR UPDATE SKIP LOCKED
+          `,
+        ),
+      (ids) => this.refundEmails.enqueue(ids),
+    );
 
     // The scan runs every 30 s; an idle one would log 2,880 lines a day.
     if (
       pendingStripeEvents > 0 ||
       pendingStockNotifications > 0 ||
       outOfSyncPaymentLinks > 0 ||
-      unfinishedRefunds > 0
+      unfinishedRefunds > 0 ||
+      unsentRefundEmails > 0
     ) {
       this.logger.log(
         {
@@ -140,6 +168,7 @@ export class ReconciliationWorker extends WorkerHost {
           pendingStockNotifications,
           outOfSyncPaymentLinks,
           unfinishedRefunds,
+          unsentRefundEmails,
         },
         'reconciliation scan completed',
       );

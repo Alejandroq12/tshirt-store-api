@@ -9,12 +9,15 @@ import { PasswordChangedProducer } from './password-changed/password-changed.pro
 import { PasswordChangedWorker } from './password-changed/password-changed.worker';
 import { PaymentLinkSyncProducer } from './payment-link-sync/payment-link-sync.producer';
 import { PaymentRefundProducer } from './payment-refund/payment-refund.producer';
+import { RefundEmailProducer } from './refund-email/refund-email.producer';
+import { RefundEmailWorker } from './refund-email/refund-email.worker';
 import { ReconciliationProducer } from './reconciliation/reconciliation.producer';
 import {
   PASSWORD_CHANGED_QUEUE,
   PAYMENT_LINK_SYNC_QUEUE,
   PAYMENT_REFUND_QUEUE,
   RECONCILIATION_QUEUE,
+  REFUND_EMAIL_QUEUE,
   STOCK_NOTIFICATION_QUEUE,
 } from './stock-notification.queue';
 import { StockCycleService } from './stock-cycle/stock-cycle.service';
@@ -45,6 +48,7 @@ import { StockNotificationWorker } from './delivery/stock-notification.worker';
       { name: RECONCILIATION_QUEUE },
       { name: PAYMENT_LINK_SYNC_QUEUE },
       { name: PAYMENT_REFUND_QUEUE },
+      { name: REFUND_EMAIL_QUEUE },
       { name: PASSWORD_CHANGED_QUEUE },
     ),
     PrismaModule,
@@ -57,9 +61,11 @@ import { StockNotificationWorker } from './delivery/stock-notification.worker';
     ReconciliationProducer,
     PaymentLinkSyncProducer,
     PaymentRefundProducer,
+    RefundEmailProducer,
     PasswordChangedProducer,
     StockNotificationWorker,
     PasswordChangedWorker,
+    RefundEmailWorker,
   ],
   exports: [
     BullModule,
@@ -69,6 +75,7 @@ import { StockNotificationWorker } from './delivery/stock-notification.worker';
     ReconciliationProducer,
     PaymentLinkSyncProducer,
     PaymentRefundProducer,
+    RefundEmailProducer,
     PasswordChangedProducer,
   ],
 })

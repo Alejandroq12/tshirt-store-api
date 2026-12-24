@@ -10,6 +10,7 @@ import {
 } from '../../payments/services/stripe.client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { jobFailureLog } from '../job-failure';
+import { RefundEmailProducer } from '../refund-email/refund-email.producer';
 import {
   PAYMENT_REFUND_QUEUE,
   type PaymentRefundJob,
@@ -30,6 +31,7 @@ export class PaymentRefundWorker extends WorkerHost {
   constructor(
     private readonly prisma: PrismaService,
     private readonly stripe: StripeClient,
+    private readonly refundEmails: RefundEmailProducer,
   ) {
     super();
   }
@@ -86,6 +88,8 @@ export class PaymentRefundWorker extends WorkerHost {
       where: { id: event.id, refundedAt: null },
       data: { stripeRefundId: refund?.id ?? null, refundedAt: new Date() },
     });
+    // A separate job: if the email fails, only the email is retried.
+    await this.refundEmails.enqueue([event.id]);
   }
 
   // chk_webhook_refund keeps stripe_refund_id for finished refunds, so the
