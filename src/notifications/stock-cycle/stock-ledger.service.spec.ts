@@ -1,6 +1,5 @@
 import { Prisma } from '@prisma/client';
 
-import type { StockCycleService } from './stock-cycle.service';
 import { StockLedgerService } from './stock-ledger.service';
 
 const PRODUCT_A_ID = 'b0000000-0000-4000-8000-000000000001';
@@ -16,9 +15,7 @@ describe('StockLedgerService', () => {
     $queryRaw: queryRaw,
     $executeRaw: executeRaw,
   } as unknown as Prisma.TransactionClient;
-  const ledger = new StockLedgerService({
-    evaluate,
-  } as unknown as StockCycleService);
+  const ledger = new StockLedgerService({ evaluate });
 
   const sqlOf = (mock: jest.Mock, call: number) => {
     const [query] = mock.mock.calls[call] as [Prisma.Sql];
