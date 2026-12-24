@@ -112,6 +112,16 @@ operation; it does not expose a DELETE unlike operation.
 - Stripe is called after the commit, by a retried job on its own queue, with
   one idempotency key per Payment Intent. The reconciliation scan re-enqueues
   every recorded refund that has not finished.
+- A payment ends one way: an order or a refund, never both and never two
+  refunds. Stripe may report one payment with two events that have different
+  ids, so comparing event ids is not enough.
+- `uq_webhook_refund_intent` lets one event per Payment Intent record a refund.
+  A Payment Link sale looks for its order and for a recorded refund again after
+  it locks the product, because another event may have settled the same payment
+  while this one waited. When a refund is already recorded, the event is marked
+  processed with that reason: no order, no stock change and no second refund. A
+  repeated event of an order that was cancelled and refunded is settled the
+  same way.
 - When Stripe reports the payment already refunded, the refund counts as done.
   The event stores the Stripe refund id, when Stripe returned one, and the time
   the refund finished. The API never returns them: the contract says "refund
