@@ -366,8 +366,8 @@ Editor.
   malware scan.
 - On SIGTERM, Nest runs each provider's destroy hook before it stops the HTTP
   server, so a request still in flight during a restart can lose its S3 client
-  or SMTP transport and answer 500. Nothing commits half-way: transactions roll
-  back and pending events and notifications are recovered by the scan.
+  and answer 500. Nothing commits half-way: transactions roll back and pending
+  events and notifications are recovered by the scan.
 - There is no app health endpoint or tracing. Heroku threshold alerts are not
   available on Basic dynos; metrics are in the Heroku dashboard.
 - `npm audit` is not clean. On 2026-12-01, after every in-range fix and the
