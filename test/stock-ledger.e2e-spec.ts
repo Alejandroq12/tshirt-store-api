@@ -15,6 +15,7 @@ import {
   createProductWithSku,
   KNOWN_PASSWORD,
 } from './support/fixtures';
+import { resetRateLimit } from './support/rate-limit';
 
 interface AuthSessionBody {
   accessToken: string;
@@ -55,6 +56,7 @@ describe('Stock effects of a payment and a cancellation (e2e)', () => {
 
   beforeEach(async () => {
     await truncateAll(prisma);
+    resetRateLimit(app);
     jest.clearAllMocks();
     createPaymentIntent.mockResolvedValue({
       id: 'pi_ledger',

@@ -1,5 +1,6 @@
 import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
 
+import { LoginThrottle } from '../security/login-throttle.decorator';
 import { PasswordResetThrottle } from '../security/password-reset-throttle.decorator';
 import type { SessionPrincipal } from './types/session-principal';
 import {
@@ -30,6 +31,7 @@ export class AuthController {
 
   @Post('login')
   @Public()
+  @LoginThrottle()
   @HttpCode(HttpStatus.OK)
   login(@Body() input: LoginRequest): Promise<AuthSessionResponse> {
     return this.auth.login(input);

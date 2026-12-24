@@ -1,48 +1,54 @@
-import { ConfigService } from '@nestjs/config';
+import type { ExecutionContext } from '@nestjs/common';
+import type { ConfigService } from '@nestjs/config';
 
 import type { EnvironmentVariables } from '../config/env.validation';
+import { LoginThrottle } from './login-throttle.decorator';
+import { PasswordResetThrottle } from './password-reset-throttle.decorator';
 import { buildThrottlerOptions } from './rate-limit.module';
 
-const configWith = (values: Partial<EnvironmentVariables>) =>
+class Routes {
+  @LoginThrottle()
+  login(this: void) {}
+
+  @PasswordResetThrottle()
+  reset(this: void) {}
+}
+
+const contextOf = (route: keyof Routes) =>
   ({
-    get: (key: keyof EnvironmentVariables) => values[key],
-  }) as unknown as ConfigService<EnvironmentVariables, true>;
+    getHandler: () => Routes.prototype[route],
+  }) as unknown as ExecutionContext;
 
-const optionsFor = (limit: number, ttlSeconds: number) => {
-  const built = buildThrottlerOptions(
-    configWith({
-      PASSWORD_RESET_RATE_LIMIT: limit,
-      PASSWORD_RESET_RATE_TTL_SECONDS: ttlSeconds,
-    }),
-  );
-
-  return Array.isArray(built) ? { throttlers: built } : built;
+const VALUES: Partial<EnvironmentVariables> = {
+  LOGIN_RATE_LIMIT: 10,
+  LOGIN_RATE_TTL_SECONDS: 60,
+  PASSWORD_RESET_RATE_LIMIT: 5,
+  PASSWORD_RESET_RATE_TTL_SECONDS: 900,
 };
 
+const options = buildThrottlerOptions({
+  get: (key: keyof EnvironmentVariables) => VALUES[key],
+} as unknown as ConfigService<EnvironmentVariables, true>);
+const [throttler] = options.throttlers;
+
 describe('buildThrottlerOptions', () => {
-  it('keeps the throttler named default', () => {
-    expect(optionsFor(5, 900).throttlers[0]).toMatchObject({ name: 'default' });
+  it('configures exactly one throttler, named default', () => {
+    expect(options.throttlers).toHaveLength(1);
+    expect(throttler.name).toBe('default');
   });
 
-  it('converts the window from seconds to the milliseconds the library wants', () => {
-    expect(optionsFor(5, 900).throttlers[0]).toMatchObject({ ttl: 900_000 });
-  });
+  // The windows are configured in seconds and the library wants milliseconds.
+  it.each([
+    ['login', 10, 60_000, 'Too many sign-in attempts. Try again later.'],
+    ['reset', 5, 900_000, 'Too many password-reset requests. Try again later.'],
+  ] as const)(
+    'gives %s its own configured limit, window and message',
+    (route, limit, ttl, message) => {
+      const context = contextOf(route);
 
-  it('takes the limit from configuration rather than a constant', () => {
-    expect(optionsFor(3, 60).throttlers[0]).toMatchObject({ limit: 3 });
-    expect(optionsFor(50, 60).throttlers[0]).toMatchObject({ limit: 50 });
-  });
-
-  it('replaces the library message, which names its own exception class', () => {
-    const { errorMessage } = optionsFor(5, 900) as { errorMessage: string };
-
-    expect(errorMessage).toBe(
-      'Too many password-reset requests. Try again later.',
-    );
-    expect(errorMessage).not.toContain('ThrottlerException');
-  });
-
-  it('configures exactly one throttler', () => {
-    expect(optionsFor(5, 900).throttlers).toHaveLength(1);
-  });
+      expect(throttler.limit(context)).toBe(limit);
+      expect(throttler.ttl(context)).toBe(ttl);
+      expect(options.errorMessage(context)).toBe(message);
+    },
+  );
 });

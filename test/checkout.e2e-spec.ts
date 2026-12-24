@@ -29,6 +29,7 @@ import {
   createProductWithSku,
   KNOWN_PASSWORD,
 } from './support/fixtures';
+import { resetRateLimit } from './support/rate-limit';
 
 interface AuthSessionBody {
   accessToken: string;
@@ -78,6 +79,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
 
   beforeEach(async () => {
     await truncateAll(prisma);
+    resetRateLimit(app);
     jest.clearAllMocks();
     createPaymentLink.mockResolvedValue({
       id: 'plink_checkout',

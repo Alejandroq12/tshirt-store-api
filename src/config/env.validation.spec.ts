@@ -19,6 +19,8 @@ const completeEnvironment = (): Record<string, string> => ({
   PASSWORD_HASH_MEMORY_KIB: '19456',
   PASSWORD_HASH_TIME_COST: '2',
   PASSWORD_HASH_PARALLELISM: '1',
+  LOGIN_RATE_LIMIT: '10',
+  LOGIN_RATE_TTL_SECONDS: '900',
   PASSWORD_RESET_RATE_LIMIT: '5',
   PASSWORD_RESET_RATE_TTL_SECONDS: '900',
   STORE_CURRENCY: 'USD',
@@ -204,25 +206,39 @@ describe('validateEnvironment', () => {
     });
   });
 
-  describe('PASSWORD_RESET_RATE_TTL_SECONDS', () => {
-    const withWindow = (seconds: string) => ({
-      ...completeEnvironment(),
-      PASSWORD_RESET_RATE_TTL_SECONDS: seconds,
-    });
-
-    it.each(['2147484', '2592000'])(
-      'refuses %s, past the longest delay a timer can wait',
-      (seconds) => {
-        expect(() => validateEnvironment(withWindow(seconds))).toThrow(
-          /PASSWORD_RESET_RATE_TTL_SECONDS must not be greater than 2147483/,
-        );
-      },
-    );
-
-    it('accepts 2147483, the longest window a timer can hold', () => {
-      expect(validateEnvironment(withWindow('2147483'))).toMatchObject({
-        PASSWORD_RESET_RATE_TTL_SECONDS: 2147483,
+  describe.each(['PASSWORD_RESET_RATE_TTL_SECONDS', 'LOGIN_RATE_TTL_SECONDS'])(
+    '%s',
+    (variable) => {
+      const withWindow = (seconds: string) => ({
+        ...completeEnvironment(),
+        [variable]: seconds,
       });
+
+      it.each(['2147484', '2592000'])(
+        'refuses %s, past the longest delay a timer can wait',
+        (seconds) => {
+          expect(() => validateEnvironment(withWindow(seconds))).toThrow(
+            `${variable} must not be greater than 2147483`,
+          );
+        },
+      );
+
+      it('accepts 2147483, the longest window a timer can hold', () => {
+        expect(validateEnvironment(withWindow('2147483'))).toMatchObject({
+          [variable]: 2147483,
+        });
+      });
+    },
+  );
+
+  it('limits sign-in when the variables are absent, as in an older deployment', () => {
+    const environment = completeEnvironment();
+    delete environment.LOGIN_RATE_LIMIT;
+    delete environment.LOGIN_RATE_TTL_SECONDS;
+
+    expect(validateEnvironment(environment)).toMatchObject({
+      LOGIN_RATE_LIMIT: 10,
+      LOGIN_RATE_TTL_SECONDS: 900,
     });
   });
 

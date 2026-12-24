@@ -2,6 +2,7 @@ import { GUARDS_METADATA, HTTP_CODE_METADATA } from '@nestjs/common/constants';
 import { ThrottlerGuard } from '@nestjs/throttler';
 
 import type { SessionPrincipal } from './types/session-principal';
+import { IS_LOGIN_THROTTLE } from '../security/login-throttle.decorator';
 import { AuthController } from './auth.controller';
 import type { AuthService } from './services/auth.service';
 import { IS_PUBLIC } from './decorators/public.decorator';
@@ -100,11 +101,10 @@ describe('AuthController', () => {
     }
   });
 
-  it('applies the password-reset throttle to exactly two operations', () => {
-    const throttled = ['forgotPassword', 'resetPassword'] as const;
+  it('throttles sign-in and the two password-reset operations only', () => {
+    const throttled = ['login', 'forgotPassword', 'resetPassword'] as const;
     const unthrottled = [
       'signUp',
-      'login',
       'logout',
       'refreshAccessToken',
       'changePassword',
@@ -116,6 +116,9 @@ describe('AuthController', () => {
     for (const method of unthrottled) {
       expect(metadataFor(GUARDS_METADATA, method)).toBeUndefined();
     }
+    expect(metadataFor(IS_LOGIN_THROTTLE, 'login')).toBe(true);
+    expect(metadataFor(IS_LOGIN_THROTTLE, 'forgotPassword')).toBeUndefined();
+    expect(metadataFor(IS_LOGIN_THROTTLE, 'resetPassword')).toBeUndefined();
   });
 
   it('uses the response status codes declared by the contract', () => {

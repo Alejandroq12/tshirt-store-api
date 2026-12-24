@@ -22,6 +22,7 @@ import {
   createManager,
   KNOWN_PASSWORD,
 } from './support/fixtures';
+import { resetRateLimit } from './support/rate-limit';
 
 interface AuthSessionBody {
   accessToken: string;
@@ -71,6 +72,7 @@ describe('Product images (e2e)', () => {
 
   beforeEach(async () => {
     await truncateAll(prisma);
+    resetRateLimit(app);
     objectSequence = 0;
     storageUpload.mockReset().mockImplementation((input) => {
       const key = `${input.prefix}/image-${(objectSequence += 1)}.${IMAGE_CONTENT_TYPES[input.contentType]}`;
