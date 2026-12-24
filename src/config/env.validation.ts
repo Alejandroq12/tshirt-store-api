@@ -1,3 +1,4 @@
+import { applyDecorators } from '@nestjs/common';
 import { plainToInstance, Transform, Type } from 'class-transformer';
 import {
   IsEnum,
@@ -180,6 +181,23 @@ const IsUsableDuration = () =>
 
 const MAX_TIMER_SECONDS = Math.floor((2 ** 31 - 1) / 1000);
 
+const IsRateLimit = (): PropertyDecorator =>
+  applyDecorators(
+    Type(() => Number),
+    IsInt({ message: '$property must be an integer' }),
+    Min(1),
+  );
+
+// The throttler expires each window with setTimeout, which runs a delay above
+// 2^31 - 1 ms after 1 ms instead, so a longer window let every request through.
+const IsRateWindow = (): PropertyDecorator =>
+  applyDecorators(
+    IsRateLimit(),
+    Max(MAX_TIMER_SECONDS, {
+      message: `$property must not be greater than ${MAX_TIMER_SECONDS} (about 24 days)`,
+    }),
+  );
+
 export class EnvironmentVariables {
   @IsEnum(NodeEnvironment)
   NODE_ENV!: NodeEnvironment;
@@ -259,20 +277,16 @@ export class EnvironmentVariables {
   @Max(16)
   PASSWORD_HASH_PARALLELISM!: number;
 
-  @Type(() => Number)
-  @IsInt({ message: 'PASSWORD_RESET_RATE_LIMIT must be an integer' })
-  @Min(1)
+  @IsRateLimit()
+  LOGIN_RATE_LIMIT!: number;
+
+  @IsRateWindow()
+  LOGIN_RATE_TTL_SECONDS!: number;
+
+  @IsRateLimit()
   PASSWORD_RESET_RATE_LIMIT!: number;
 
-  @Type(() => Number)
-  @IsInt({ message: 'PASSWORD_RESET_RATE_TTL_SECONDS must be an integer' })
-  @Min(1)
-  // The throttler expires each window with setTimeout, which runs a delay
-  // above 2^31 - 1 ms after 1 ms instead, so a longer window let every
-  // request through.
-  @Max(MAX_TIMER_SECONDS, {
-    message: `PASSWORD_RESET_RATE_TTL_SECONDS must not be greater than ${MAX_TIMER_SECONDS} (about 24 days)`,
-  })
+  @IsRateWindow()
   PASSWORD_RESET_RATE_TTL_SECONDS!: number;
 
   @Matches(/^[A-Z]{3}$/, {
@@ -367,6 +381,8 @@ const DEFAULTS: Record<string, string> = {
   PASSWORD_HASH_MEMORY_KIB: '19456',
   PASSWORD_HASH_TIME_COST: '2',
   PASSWORD_HASH_PARALLELISM: '1',
+  LOGIN_RATE_LIMIT: '10',
+  LOGIN_RATE_TTL_SECONDS: '900',
   PASSWORD_RESET_RATE_LIMIT: '5',
   PASSWORD_RESET_RATE_TTL_SECONDS: '900',
   SMTP_SECURE: 'false',

@@ -17,6 +17,7 @@ import {
   createManager,
   KNOWN_PASSWORD,
 } from './support/fixtures';
+import { resetRateLimit } from './support/rate-limit';
 
 interface AuthSessionBody {
   accessToken: string;
@@ -35,6 +36,7 @@ describe('SKUs (e2e)', () => {
 
   beforeEach(async () => {
     await truncateAll(prisma);
+    resetRateLimit(app);
   });
 
   afterAll(async () => {

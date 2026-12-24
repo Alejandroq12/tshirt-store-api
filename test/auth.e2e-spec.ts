@@ -395,7 +395,7 @@ describe('Authentication (e2e)', () => {
   });
 });
 
-describe('Password-reset rate limit (e2e)', () => {
+describe('Authentication rate limits (e2e)', () => {
   let app: INestApplication<App>;
   let prisma: PrismaService;
   const sendMail = jest.fn<
@@ -447,6 +447,33 @@ describe('Password-reset rate limit (e2e)', () => {
       .post('/v1/auth/reset-password')
       .send({})
       .expect(429);
+  });
+
+  it('returns 429 on login after the configured limit, even with the right password', async () => {
+    const login = (password: string) =>
+      request(app.getHttpServer())
+        .post('/v1/auth/login')
+        .send({ email: CLIENT.email, password });
+    await request(app.getHttpServer())
+      .post('/v1/auth/sign-up')
+      .send(CLIENT)
+      .expect(201);
+
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      await login('wrong-password').expect(401);
+    }
+
+    const refused = await login(CLIENT.password).expect(429);
+    expect(refused.headers['retry-after']).toMatch(/^\d+$/);
+    expect(refused.body).toMatchObject({
+      status: 429,
+      detail: 'Too many sign-in attempts. Try again later.',
+    });
+    // Each operation has its own quota, so a locked-out user can still reset.
+    await request(app.getHttpServer())
+      .post('/v1/auth/forgot-password')
+      .send({ email: CLIENT.email })
+      .expect(202);
   });
 
   it('clears an exhausted in-memory quota', async () => {
