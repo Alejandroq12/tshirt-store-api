@@ -29,7 +29,7 @@ mcp/contract-server.mjs  a server that exposes api/openapi.yaml as tools
 
 ## The contract is the source of truth, mechanically
 
-`api/openapi.yaml` declares 28 operations. `mcp/contract-server.mjs` reads it and
+`api/openapi.yaml` declares 29 operations. `mcp/contract-server.mjs` reads it and
 answers four questions over MCP: list the operations, describe one, name the next
 unimplemented one, and report progress. Implementation is detected by controller
 method name — `CLAUDE.md` makes "the controller method is named exactly after the
@@ -115,7 +115,7 @@ one verdict.
 
 **Hooks** cover the lifecycle. Beyond the two refusals above, `SessionStart`
 prints where the work stands — branch, tree state, operations implemented out of
-28, what is next — so a session begins oriented, and `Stop` gives one reminder
+29, what is next — so a session begins oriented, and `Stop` gives one reminder
 per session when source files changed and no spec changed with them.
 
 ## The same review, in CI

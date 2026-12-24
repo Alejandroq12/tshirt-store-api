@@ -7,10 +7,10 @@ translating them into code.
 
 ## 1. Before writing the first line
 
-### NestJS's default `ValidationPipe` breaks 24 of the 28 operations
+### NestJS's default `ValidationPipe` breaks 24 of the 29 operations
 
 NestJS returns `400` when validation fails. The contract documents `422` for
-24 of the 28 operations. Without this configuration, almost the entire contract
+24 of the 29 operations. Without this configuration, almost the entire contract
 is contradicted by the first request with an invalid payload.
 
 ```ts

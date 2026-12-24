@@ -41,7 +41,7 @@ dependency list in `package.json`, the environment schema in `src/config/`, and
 Look for:
 
 - **Routes and operations** that are not in the contract. Any route is either
-  one of the 28 operations or a finding. There is no health route, no `/docs`
+  one of the 29 operations or a finding. There is no `/docs`
   route, no admin view.
 - **Mechanisms with no consumer.** A guard, pipe, decorator, interceptor or
   service that nothing uses, or that only its own spec uses.

@@ -5,7 +5,7 @@ buy and pay for them, and track their orders. Managers run the catalogue,
 stock and shipping, and send Payment Links. See the
 [Product section in CLAUDE.md](CLAUDE.md#product) for the flows and rules.
 
-A NestJS API for a T-shirt store. It implements all 28 operations in
+A NestJS API for a T-shirt store. It implements all 29 operations in
 [`api/openapi.yaml`](api/openapi.yaml), including authentication, catalog,
 carts, orders, Stripe payments, signed webhooks, and low-stock email jobs.
 
@@ -32,7 +32,7 @@ Main features:
 - Strict validation, Problem Details errors, CASL permissions, and safe logs
 
 The API does not include category management, manager sign-up, `GET /skus`,
-refunds for cancelling a paid order, `/health`, `/docs`, or admin pages. It
+refunds for cancelling a paid order, `/docs`, or admin pages. It
 refunds only a payment that can never become an order. The seed creates categories and the
 first manager. Product details include their SKUs.
 
@@ -79,6 +79,7 @@ src/cart/              client cart
 src/orders/            snapshots, history, and status changes
 src/payments/          Payment Links, Payment Intents, and the Stripe webhook
 src/notifications/     stock-cycle/, delivery/, reconciliation/
+src/health/            health check for an uptime monitor
 src/authorization/     CASL permissions
 src/security/          password-reset rate limit
 src/common/            validation and Problem Details errors
@@ -89,8 +90,8 @@ test/                  end-to-end tests and fixtures
 
 Each feature slice has the same shape: the module with its CASL registrar, the
 controllers and the DTO at the root, services in `services/`, response
-interfaces in `types/`; `auth` has no registrar and also keeps `guards/` and
-`decorators/`. Controllers handle HTTP. DTOs validate input. Services hold
+interfaces in `types/`; `auth` and `health` have no registrar, and `auth` also
+keeps `guards/` and `decorators/`. Controllers handle HTTP. DTOs validate input. Services hold
 business rules and transactions. Guards handle authentication and permissions.
 Feature modules register their CASL rules. Services use Prisma directly, so
 there is no extra repository layer that only repeats Prisma calls.
@@ -406,8 +407,11 @@ Editor.
   server, so a request still in flight during a restart can lose its S3 client
   and answer 500. Nothing commits half-way: transactions roll back and pending
   events and notifications are recovered by the scan.
-- There is no app health endpoint or tracing. Heroku threshold alerts are not
-  available on Basic dynos; metrics are in the Heroku dashboard.
+- `GET /v1/health` answers 200 while PostgreSQL answers within 2 s and 503
+  otherwise. It does not check Redis, Stripe, S3 or SMTP, and nothing calls it
+  until an uptime monitor is pointed at it.
+- There is no tracing. Heroku threshold alerts are not available on Basic
+  dynos; metrics are in the Heroku dashboard.
 - `npm audit` is not clean. On 2026-12-01, after every in-range fix and the
   move to nodemailer 10, production dependencies have 4 high advisories, all
   in the Prisma CLI that runs migrations (`prisma`, `@prisma/config`,
@@ -471,7 +475,8 @@ See also [`docs/architecture.md`](docs/architecture.md),
 A folder fails the structure rule when it has more than 10 files and more than
 3 name stems at once. A feature slice keeps one shape: the module with its CASL
 registrar, the controllers and the DTO at the root, services in `services/`,
-response interfaces in `types/`; `auth` has no registrar and also keeps
+response interfaces in `types/`; `auth` and `health` have no
+registrar, and `auth` also keeps
 `guards/` and `decorators/`.
 
 1. `/structure-audit <name>`: diagnosis and proposal; changes nothing. Use a
