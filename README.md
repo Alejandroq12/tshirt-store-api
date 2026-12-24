@@ -333,8 +333,11 @@ Editor.
   automatically, and a pending Order is cancelled. The refund is sent after the
   webhook commits, by a retried job, under one idempotency key per Payment
   Intent; the reconciliation scan re-enqueues any refund not finished. A Stripe
-  outage delays the refund, it never drops it. The buyer receives no email
-  about it; the Order shows `cancelled`.
+  outage delays the refund, it never drops it. The Order shows `cancelled`,
+  and the buyer gets one email once Stripe confirms the refund.
+- The refund email goes out when Stripe accepts the refund, which it can still
+  report as `pending`. If that refund fails days later, the buyer is not told.
+  An address the SMTP server refuses for good is not tried again.
 - When Stripe answers `charge_already_refunded`, for example after its
   idempotency key expired, the refund is stored as finished without a Stripe
   refund id.
@@ -363,7 +366,8 @@ Editor.
 - Money conversion supports only currencies with two decimal places. The boot
   refuses a `STORE_CURRENCY` with zero or three, such as JPY or KWD.
 - Payment Link buyers are matched to a CLIENT by checkout email.
-- Stock email delivery is at least once, so a crash can cause a duplicate.
+- Delivery of the stock and refund emails is at least once, so a crash can cause
+  a duplicate.
 - The five-minute spacing relies on the failed job still being in Redis. With
   more than 1,000 failed jobs in one queue, the oldest are trimmed and the next
   30 s scan adds them again at once.
