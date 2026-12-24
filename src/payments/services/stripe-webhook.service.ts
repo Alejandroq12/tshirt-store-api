@@ -89,9 +89,33 @@ const isSupportedEvent = (event: Stripe.Event): event is SupportedStripeEvent =>
 const referencedId = (value: { id: string } | string | null): string | null =>
   typeof value === 'string' ? value : (value?.id ?? null);
 
-// A retry may clear it: a row not yet written, a concurrent change, or data a
-// person must check. The transaction rolls back and the event stays pending.
+// A retry may clear it, such as a concurrent change. The transaction rolls back
+// and the event stays pending.
 const temporaryFailure = (message: string): Error => new Error(message);
+
+const WAIT_FOR_LOCAL_DATA_MS = 24 * 60 * 60_000;
+
+// The payment cannot be settled without a person. retryForMs is how long after
+// the event something outside this service may still fix it.
+class PaymentReviewFailure extends Error {
+  override readonly name = 'PaymentReviewFailure';
+
+  constructor(
+    message: string,
+    readonly retryForMs: number,
+  ) {
+    super(message);
+  }
+}
+
+// What Stripe charged does not fit the order or the link, and never will.
+const mismatchFailure = (message: string): PaymentReviewFailure =>
+  new PaymentReviewFailure(message, 0);
+
+// A row this payment needs may still be written: the buyer signs up, or the
+// request that created the intent stores its id.
+const missingDataFailure = (message: string): PaymentReviewFailure =>
+  new PaymentReviewFailure(message, WAIT_FOR_LOCAL_DATA_MS);
 
 // The payment can never become an order, whatever a retry finds: the stock or
 // the product that would serve it is gone.
@@ -250,7 +274,7 @@ export class StripeWebhookService {
     const orderId = intent.metadata.orderId;
 
     if (intent.status !== 'succeeded') {
-      throw temporaryFailure('Payment Intent event is missing payment data');
+      throw mismatchFailure('Payment Intent event is missing payment data');
     }
 
     // Every intent this API creates carries its order's UUID. Any other value
@@ -269,7 +293,7 @@ export class StripeWebhookService {
       );
     }
     if (order.paymentMethod !== PaymentMethod.PAYMENT_INTENT) {
-      throw temporaryFailure('Payment Intent order was not found');
+      throw mismatchFailure('Payment Intent order was not found');
     }
 
     // paidAt stays set once this intent paid the order, through processing,
@@ -288,15 +312,18 @@ export class StripeWebhookService {
       (order.status !== OrderStatus.PENDING ||
         order.stripePaymentIntentId !== intent.id)
     ) {
-      throw temporaryFailure('Payment Intent order cannot be paid');
+      const message = 'Payment Intent order cannot be paid';
+      throw order.stripePaymentIntentId === null
+        ? missingDataFailure(message)
+        : mismatchFailure(message);
     }
     if (intent.currency !== this.stripeCurrency) {
-      throw temporaryFailure(
+      throw mismatchFailure(
         'Payment Intent currency is not the store currency',
       );
     }
     if (intent.amount_received !== toMinorUnits(order.totalAmount)) {
-      throw temporaryFailure('Payment Intent amount is not the order total');
+      throw mismatchFailure('Payment Intent amount is not the order total');
     }
     if (cancelledBeforePayment) {
       // Two events that both pass this check cannot both commit: the second
@@ -408,10 +435,10 @@ export class StripeWebhookService {
       chargedCents === null ||
       chargedCents <= 0
     ) {
-      throw temporaryFailure('Checkout Session is missing payment data');
+      throw mismatchFailure('Checkout Session is missing payment data');
     }
     if (session.currency !== this.stripeCurrency) {
-      throw temporaryFailure(
+      throw mismatchFailure(
         'Checkout Session currency is not the store currency',
       );
     }
@@ -430,14 +457,12 @@ export class StripeWebhookService {
       }),
     ]);
     if (!link || !client) {
-      throw temporaryFailure('Checkout Session cannot be matched locally');
+      throw missingDataFailure('Checkout Session cannot be matched locally');
     }
     // Checked before the stock, so a charge a person must review is never
     // refunded on its own.
     if (chargedCents % link.quantity !== 0) {
-      throw temporaryFailure(
-        'Checkout Session total is not a whole unit price',
-      );
+      throw mismatchFailure('Checkout Session total is not a whole unit price');
     }
 
     const lines = [
@@ -553,9 +578,7 @@ export class StripeWebhookService {
   ): ProcessedPayment {
     const paymentIntentId = referencedId(session.payment_intent);
     if (!paymentIntentId) {
-      throw temporaryFailure(
-        'Checkout Session has no Payment Intent to refund',
-      );
+      throw mismatchFailure('Checkout Session has no Payment Intent to refund');
     }
 
     return {
