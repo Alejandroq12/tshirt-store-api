@@ -308,6 +308,8 @@ model StripeWebhookEvent {
   stripeRefundId        String?   @map("stripe_refund_id") @db.VarChar(255)
   refundedAt            DateTime? @map("refunded_at") @db.Timestamptz(6)
 
+  reviewRequiredAt DateTime? @map("review_required_at") @db.Timestamptz(6)
+
   order Order? @relation(fields: [orderId], references: [id], onDelete: Restrict)
 
   @@index([eventType], map: "idx_webhook_type")

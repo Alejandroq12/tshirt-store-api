@@ -442,6 +442,7 @@ Table stripe_webhook_events {
   refund_payment_intent_id varchar(255)
   stripe_refund_id varchar(255)
   refunded_at timestamptz
+  review_required_at timestamptz
 
   Indexes {
     event_type [name: 'idx_webhook_type']
@@ -479,6 +480,10 @@ Table stripe_webhook_events {
     unfinished refunds. Neither column is returned by the API.
     Partial unique index uq_webhook_refund_intent allows one recorded refund
     per Payment Intent, because Stripe may report one payment with two events.
+
+    review_required_at is set when no retry can settle the event, or when Stripe
+    could not make its refund, and error_message holds the reason. Clearing it
+    hands the event back to the reconciliation scan.
   '''
 }
 

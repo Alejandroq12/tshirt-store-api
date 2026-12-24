@@ -32,7 +32,8 @@ The directory timestamps guarantee order: `..._init` applies, then
 `..._payment_link_stripe_state`, which adds a column and no SQL-only object,
 then `..._stripe_event_refund`, then `..._stock_notification_drop`, which
 drops and recreates `idx_stock_notice_pending`, then
-`..._stripe_event_single_refund`.
+`..._stripe_event_single_refund`, then `..._stripe_event_review`, which adds a
+column and no SQL-only object.
 `prisma migrate deploy` follows that order in CI and in production.
 
 ## Two things that must not be broken

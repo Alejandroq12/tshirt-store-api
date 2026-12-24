@@ -65,6 +65,10 @@ only rows neither sent nor dropped, so the partial index count stays at nine.
 `uq_webhook_refund_intent`, which is unique: one recorded refund per Payment
 Intent.
 
+`20261224010000_stripe_event_review` adds only the
+`stripe_webhook_events.review_required_at` column, so the counts above are
+unchanged.
+
 ### Composite foreign keys in Prisma
 
 `sku_image_assignments` and `order_items` use composite foreign keys. Prisma
