@@ -299,6 +299,16 @@ export class StripeWebhookService {
       throw temporaryFailure('Payment Intent amount is not the order total');
     }
     if (cancelledBeforePayment) {
+      // Two events that both pass this check cannot both commit: the second
+      // breaks uq_webhook_refund_intent, and its retry is settled here.
+      if (await this.hasRecordedRefund(transaction, intent.id)) {
+        return {
+          orderId: order.id,
+          notificationIds: [],
+          reason:
+            'Payment Intent was already refunded; no second refund was recorded',
+        };
+      }
       return {
         orderId: order.id,
         notificationIds: [],

@@ -657,6 +657,33 @@ describe('StripeWebhookService', () => {
     expect(eventUpdateOutside).not.toHaveBeenCalled();
   });
 
+  it('settles a repeated event of an order that was cancelled and refunded without a second refund', async () => {
+    orderFindUnique.mockResolvedValue({
+      ...intentOrder,
+      status: OrderStatus.CANCELLED,
+    });
+    eventFindFirst.mockResolvedValue({ id: 'other-event' });
+
+    await expect(service.process(STORED_EVENT_ID)).resolves.toBeUndefined();
+
+    expect(eventFindFirst).toHaveBeenCalledWith({
+      where: { refundPaymentIntentId: 'pi_1' },
+      select: { id: true },
+    });
+    expect(executeRaw).not.toHaveBeenCalled();
+    expect(orderUpdateMany).not.toHaveBeenCalled();
+    expect(eventUpdate).toHaveBeenCalledWith({
+      where: { id: STORED_EVENT_ID },
+      data: {
+        orderId: ORDER_ID,
+        processedAt: expect.any(Date) as Date,
+        errorMessage:
+          'Payment Intent was already refunded; no second refund was recorded',
+      },
+    });
+    expect(enqueueRefunds).toHaveBeenCalledWith([]);
+  });
+
   it('rolls back when the order changed between read and update', async () => {
     orderUpdateMany.mockResolvedValue({ count: 0 });
     lockedCartItems = [{ id: 'cart-a', skuId: SKU_A_ID, quantity: 5 }];
