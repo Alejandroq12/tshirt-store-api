@@ -133,6 +133,7 @@ describe('StripeWebhookService', () => {
   const eventUpdateOutside = jest.fn();
   const eventFindUnique = jest.fn();
   const eventUpdate = jest.fn();
+  const eventFindFirst = jest.fn();
   const orderFindUnique = jest.fn();
   const orderUpdateMany = jest.fn();
   const orderCreate = jest.fn();
@@ -168,6 +169,7 @@ describe('StripeWebhookService', () => {
   const transactionClient = {
     stripeWebhookEvent: {
       findUnique: eventFindUnique,
+      findFirst: eventFindFirst,
       update: eventUpdate,
     },
     order: {
@@ -236,6 +238,7 @@ describe('StripeWebhookService', () => {
     eventFindUniqueOutside.mockResolvedValue(null);
     eventCreate.mockResolvedValue({ id: STORED_EVENT_ID });
     eventFindUnique.mockResolvedValue(storedEvent(paymentIntentEvent));
+    eventFindFirst.mockResolvedValue(null);
     eventUpdate.mockResolvedValue({ id: STORED_EVENT_ID });
     eventUpdateOutside.mockResolvedValue({ count: 1 });
     orderFindUnique.mockResolvedValue(intentOrder);
@@ -1112,6 +1115,68 @@ describe('StripeWebhookService', () => {
       expect(eventUpdateOutside).not.toHaveBeenCalled();
     },
   );
+
+  // The locks answer in the order the service takes them, so a check made
+  // before the product lock would read the state from before the other event.
+  const afterProductLock = (apply: () => void) => {
+    const answer = queryRaw.getMockImplementation()!;
+    queryRaw.mockImplementation((query: Prisma.Sql) => {
+      if (query.strings.join('').includes('FROM products')) apply();
+      return answer(query) as Promise<unknown>;
+    });
+  };
+
+  it('settles a link sale whose payment another event refunded while this one waited for the lock', async () => {
+    eventFindUnique.mockResolvedValue(
+      storedEvent(checkoutEventWith({ payment_intent: 'pi_link' })),
+    );
+    orderFindUnique.mockResolvedValue(null);
+    skuFindMany.mockResolvedValue([inventory[0]]);
+    afterProductLock(() =>
+      eventFindFirst.mockResolvedValue({ id: 'other-event' }),
+    );
+
+    await expect(service.process(STORED_EVENT_ID)).resolves.toBeUndefined();
+
+    expect(eventFindFirst).toHaveBeenCalledWith({
+      where: { refundPaymentIntentId: 'pi_link' },
+      select: { id: true },
+    });
+    expect(orderCreate).not.toHaveBeenCalled();
+    expect(executeRaw).not.toHaveBeenCalled();
+    expect(eventUpdate).toHaveBeenCalledWith({
+      where: { id: STORED_EVENT_ID },
+      data: {
+        orderId: null,
+        processedAt: expect.any(Date) as Date,
+        errorMessage:
+          'Checkout Session payment was already refunded; no order was created',
+      },
+    });
+    expect(enqueueRefunds).toHaveBeenCalledWith([]);
+  });
+
+  it('refunds nothing when another event created the order of the last units while this one waited for the lock', async () => {
+    eventFindUnique.mockResolvedValue(
+      storedEvent(checkoutEventWith({ payment_intent: 'pi_link' })),
+    );
+    orderFindUnique.mockResolvedValue(null);
+    skuFindMany.mockResolvedValue([{ ...inventory[0], stockQuantity: 0 }]);
+    afterProductLock(() => orderFindUnique.mockResolvedValue({ id: ORDER_ID }));
+
+    await expect(service.process(STORED_EVENT_ID)).resolves.toBeUndefined();
+
+    expect(orderCreate).not.toHaveBeenCalled();
+    expect(eventUpdate).toHaveBeenCalledWith({
+      where: { id: STORED_EVENT_ID },
+      data: {
+        orderId: ORDER_ID,
+        processedAt: expect.any(Date) as Date,
+        errorMessage: null,
+      },
+    });
+    expect(enqueueRefunds).toHaveBeenCalledWith([]);
+  });
 
   it('takes the Payment Intent id from an expanded session object', async () => {
     eventFindUnique.mockResolvedValue(
