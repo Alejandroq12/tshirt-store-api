@@ -102,8 +102,11 @@ paths:
     post:
       tags: [Authentication]
       summary: Authenticate a user
+      description: |
+        Every attempt from one address counts toward a rate limit, whether or
+        not it succeeds.
       operationId: login
-      x-requirement: Authentication - sign in
+      x-requirement: Authentication - sign in; rate limit sign-in attempts
       x-contract-status: ready-to-implement
       x-authorization: anonymous
       security: []
@@ -137,6 +140,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '422':
           $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
 
   /auth/logout:
     post:
@@ -1630,7 +1635,7 @@ components:
           schema:
             $ref: '#/components/schemas/ValidationProblem'
     TooManyRequests:
-      description: Password-reset rate limit exceeded
+      description: Rate limit of this operation exceeded
       headers:
         Retry-After:
           description: Seconds until the caller may retry.
