@@ -60,7 +60,10 @@ describe('Stock effects of a payment and a cancellation (e2e)', () => {
       id: 'pi_ledger',
       client_secret: 'pi_ledger_secret_test',
     });
-    refundPaymentIntent.mockResolvedValue({ id: 're_ledger' });
+    refundPaymentIntent.mockResolvedValue({
+      id: 're_ledger',
+      status: 'succeeded',
+    });
     sendMail.mockResolvedValue(undefined);
   });
 

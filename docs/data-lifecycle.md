@@ -83,14 +83,15 @@ operation; it does not expose a DELETE unlike operation.
   deductions are forbidden. Such a payment is refunded, as described below.
 - A 204 webhook response acknowledges durable event receipt, not completed
   business processing. A scan scheduled every 30 s claims stored events with
-  `processed_at IS NULL` using `FOR UPDATE SKIP LOCKED` and enqueues their ids;
-  the reconciliation worker reruns the same idempotent handler on each until
-  processing succeeds. A succeeded Payment Intent is looked up by its
-  `orderId` metadata when that is a UUID, otherwise by stored intent id. One
-  that matches no local order — in practice the one Stripe emits alongside a
-  Checkout Session — is marked processed with that reason recorded and no
-  business action, so it is not retried. A completed Checkout Session that did
-  not come from a Payment Link is settled the same way.
+  `processed_at IS NULL` and `review_required_at IS NULL` using `FOR UPDATE
+  SKIP LOCKED` and enqueues their ids; the reconciliation worker reruns the
+  same idempotent handler on each until processing succeeds or the event goes
+  to review. A succeeded Payment Intent is looked up by its `orderId` metadata
+  when that is a UUID, otherwise by stored intent id. One that matches no local
+  order — in practice the one Stripe emits alongside a Checkout Session — is
+  marked processed with that reason recorded and no business action, so it is
+  not retried. A completed Checkout Session that did not come from a Payment
+  Link is settled the same way.
 - For a Payment Intent, cart reconciliation subtracts the frozen order quantity
   from the current cart quantity for each SKU. A positive remainder is kept,
   a zero-or-negative remainder deletes the row, and a missing row is ignored.
@@ -126,10 +127,28 @@ operation; it does not expose a DELETE unlike operation.
   The event stores the Stripe refund id, when Stripe returned one, and the time
   the refund finished. The API never returns them: the contract says "refund
   data is not returned".
-- A webhook that arrives before its order stores the Payment Intent id is a
-  temporary failure and is retried, not refunded. Every other failure — an
-  amount or currency other than the order's, a Payment Link buyer with no
-  client account — is not refunded and stays pending for a person to review.
+- No other failure is refunded automatically. It is retried or it goes to a
+  person, as described below.
+
+## Payments that need a person
+
+- `stripe_webhook_events.review_required_at` marks a payment the system cannot
+  settle, and `error_message` holds the reason. Whether to refund it, fix the
+  data or retry it is that person's decision, so nothing is refunded here.
+- Goes to review at once, because no retry can change it: an amount or currency
+  other than the order's, a Payment Link total that does not divide by the
+  quantity, an event with incomplete payment data, and an order that can no
+  longer be paid with that intent.
+- Retried for 24 hours, counted from the date of the Stripe event, and then sent
+  to review: a Payment Link buyer with no client account, who may still sign
+  up, and an order that has not stored its Payment Intent id yet.
+- Retried without a limit: failures of PostgreSQL, Redis or Stripe, and
+  conflicts with a concurrent change.
+- A refund that Stripe returns as `failed` or `canceled` goes to review and is
+  not marked as done. Stripe asks for the money to be returned another way.
+- An event in review leaves the reconciliation scan and writes one error line to
+  the log, with ids only. Clearing `review_required_at` hands it back to the
+  scan. There is no endpoint for this, because the contract has none.
 
 ## Payment Links
 

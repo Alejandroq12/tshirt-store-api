@@ -132,6 +132,7 @@ dashboards, or tools such as Sentry or New Relic should cover:
 - Redis availability, queue depth, oldest job age, retries, and exhausted jobs.
 - Count and age of webhook events with `processed_at IS NULL` and notification
   rows neither sent nor dropped.
+- Webhook events with `review_required_at` set, which wait for a person.
 - Stripe signature/provider failures, Mailtrap delivery failures, and S3 upload
   failures.
 - Payment/order/stock mismatches and attempts to reduce stock below zero.

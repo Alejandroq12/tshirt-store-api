@@ -21,6 +21,7 @@ const PRODUCT_B_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const SKU_A_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const SKU_B_ID = '99999999-9999-4999-8999-999999999999';
 const EVENT_TIME = 1_788_523_200;
+const HOUR_MS = 60 * 60_000;
 
 const configValues: Partial<Record<keyof EnvironmentVariables, string>> = {
   STRIPE_WEBHOOK_SECRET: 'whsec_test',
@@ -118,6 +119,7 @@ const storedEvent = (event: Stripe.Event, processedAt: Date | null = null) => ({
   payload: event,
   processedAt,
   errorMessage: null,
+  reviewRequiredAt: null as Date | null,
   createdAt: new Date(EVENT_TIME * 1000),
 });
 
@@ -217,8 +219,43 @@ describe('StripeWebhookService', () => {
     } as unknown as ConfigService<EnvironmentVariables, true>,
   );
 
+  const setHoursSinceEvent = (hours: number) =>
+    jest
+      .spyOn(Date, 'now')
+      .mockReturnValue(EVENT_TIME * 1000 + hours * HOUR_MS);
+
+  const expectReview = (errorMessage: string) => {
+    expect(executeRaw).not.toHaveBeenCalled();
+    expect(orderCreate).not.toHaveBeenCalled();
+    expect(orderUpdateMany).not.toHaveBeenCalled();
+    expect(eventUpdate).not.toHaveBeenCalled();
+    expect(eventUpdateOutside).toHaveBeenCalledTimes(1);
+    expect(eventUpdateOutside).toHaveBeenCalledWith({
+      where: { id: STORED_EVENT_ID, processedAt: null, reviewRequiredAt: null },
+      data: { reviewRequiredAt: expect.any(Date) as Date, errorMessage },
+    });
+    expect(enqueueRefunds).not.toHaveBeenCalled();
+  };
+
+  const expectPending = (errorMessage: string) => {
+    expect(executeRaw).not.toHaveBeenCalled();
+    expect(orderCreate).not.toHaveBeenCalled();
+    expect(orderUpdateMany).not.toHaveBeenCalled();
+    expect(eventUpdate).not.toHaveBeenCalled();
+    expect(eventUpdateOutside).toHaveBeenCalledTimes(1);
+    expect(eventUpdateOutside).toHaveBeenCalledWith({
+      where: { id: STORED_EVENT_ID, processedAt: null },
+      data: { errorMessage },
+    });
+  };
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   beforeEach(() => {
     jest.clearAllMocks();
+    setHoursSinceEvent(1);
     lockedCartItems = [];
     productTotals = [];
     transaction.mockImplementation(
@@ -535,22 +572,6 @@ describe('StripeWebhookService', () => {
     },
   );
 
-  it('refuses a succeeded intent that is not the one stored on the order', async () => {
-    orderFindUnique.mockResolvedValue({
-      ...intentOrder,
-      stripePaymentIntentId: 'pi_other',
-    });
-
-    await expect(service.process(STORED_EVENT_ID)).rejects.toThrow(
-      'Payment Intent order cannot be paid',
-    );
-
-    expect(queryRaw).toHaveBeenCalledTimes(1);
-    expect(executeRaw).not.toHaveBeenCalled();
-    expect(orderUpdateMany).not.toHaveBeenCalled();
-    expect(eventUpdateOutside).toHaveBeenCalled();
-  });
-
   it.each<[string, Stripe.Event, unknown, string]>([
     [
       'an intent whose status is not succeeded',
@@ -564,6 +585,23 @@ describe('StripeWebhookService', () => {
       'Payment Intent event is missing payment data',
     ],
     [
+      'a pending order that holds a different intent',
+      paymentIntentEvent,
+      { ...intentOrder, stripePaymentIntentId: 'pi_other' },
+      'Payment Intent order cannot be paid',
+    ],
+    [
+      'an order that is paid by Payment Link',
+      paymentIntentEvent,
+      {
+        ...intentOrder,
+        status: OrderStatus.PAID,
+        paymentMethod: PaymentMethod.PAYMENT_LINK,
+        stripePaymentIntentId: null,
+      },
+      'Payment Intent order was not found',
+    ],
+    [
       'a paid order that holds a different intent',
       paymentIntentEvent,
       {
@@ -571,16 +609,6 @@ describe('StripeWebhookService', () => {
         status: OrderStatus.PAID,
         stripePaymentIntentId: 'pi_other',
         paidAt: new Date(EVENT_TIME * 1000),
-      },
-      'Payment Intent order cannot be paid',
-    ],
-    [
-      'a cancelled order that does not hold this intent',
-      paymentIntentEvent,
-      {
-        ...intentOrder,
-        status: OrderStatus.CANCELLED,
-        stripePaymentIntentId: null,
       },
       'Payment Intent order cannot be paid',
     ],
@@ -597,12 +625,6 @@ describe('StripeWebhookService', () => {
       'Payment Intent amount is not the order total',
     ],
     [
-      'a pending order whose intent id is not stored yet',
-      paymentIntentEvent,
-      { ...intentOrder, stripePaymentIntentId: null },
-      'Payment Intent order cannot be paid',
-    ],
-    [
       'an intent paid in another currency',
       paymentIntentEventWith({ currency: 'eur' }),
       intentOrder,
@@ -615,22 +637,115 @@ describe('StripeWebhookService', () => {
       'Payment Intent amount is not the order total',
     ],
   ])(
-    'leaves the event pending for %s',
+    'sends the event to review at once for %s',
     async (_name, event, order, message) => {
       eventFindUnique.mockResolvedValue(storedEvent(event));
       orderFindUnique.mockResolvedValue(order);
 
-      await expect(service.process(STORED_EVENT_ID)).rejects.toThrow(message);
+      await expect(service.process(STORED_EVENT_ID)).resolves.toBeUndefined();
 
-      expect(executeRaw).not.toHaveBeenCalled();
-      expect(orderUpdateMany).not.toHaveBeenCalled();
-      expect(eventUpdate).not.toHaveBeenCalled();
-      expect(eventUpdateOutside).toHaveBeenCalledWith({
-        where: { id: STORED_EVENT_ID, processedAt: null },
-        data: { errorMessage: message },
-      });
+      expectReview(message);
     },
   );
+
+  it.each<[string, () => void, string]>([
+    [
+      'a pending order whose intent id is not stored yet',
+      () =>
+        orderFindUnique.mockResolvedValue({
+          ...intentOrder,
+          stripePaymentIntentId: null,
+        }),
+      'Payment Intent order cannot be paid',
+    ],
+    [
+      'a cancelled order that never stored its intent id',
+      () =>
+        orderFindUnique.mockResolvedValue({
+          ...intentOrder,
+          status: OrderStatus.CANCELLED,
+          stripePaymentIntentId: null,
+        }),
+      'Payment Intent order cannot be paid',
+    ],
+    [
+      'a Payment Link buyer with no client account',
+      () => {
+        eventFindUnique.mockResolvedValue(storedEvent(checkoutEvent));
+        orderFindUnique.mockResolvedValue(null);
+        userFindFirst.mockResolvedValue(null);
+      },
+      'Checkout Session cannot be matched locally',
+    ],
+    [
+      'a Payment Link with no local row',
+      () => {
+        eventFindUnique.mockResolvedValue(storedEvent(checkoutEvent));
+        orderFindUnique.mockResolvedValue(null);
+        paymentLinkFindUnique.mockResolvedValue(null);
+      },
+      'Checkout Session cannot be matched locally',
+    ],
+  ])(
+    'retries %s until 24 hours after the event and then sends it to review',
+    async (_name, arrange, message) => {
+      arrange();
+
+      setHoursSinceEvent(23.99);
+      await expect(service.process(STORED_EVENT_ID)).rejects.toThrow(message);
+      expectPending(message);
+
+      eventUpdateOutside.mockClear();
+      setHoursSinceEvent(24);
+      await expect(service.process(STORED_EVENT_ID)).resolves.toBeUndefined();
+      expectReview(message);
+    },
+  );
+
+  it('keeps retrying a passing failure however old the event is', async () => {
+    setHoursSinceEvent(24 * 30);
+    transaction.mockRejectedValue(new Error('database unavailable'));
+
+    await expect(service.process(STORED_EVENT_ID)).rejects.toThrow(
+      'database unavailable',
+    );
+
+    expectPending('database unavailable');
+  });
+
+  it('logs one error line, with ids only, for an event sent to review', async () => {
+    const error = jest
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
+    eventFindUnique.mockResolvedValue(
+      storedEvent(checkoutEventWith({ currency: 'eur' })),
+    );
+
+    await service.process(STORED_EVENT_ID);
+    // Another worker marked it first.
+    eventUpdateOutside.mockResolvedValue({ count: 0 });
+    await service.process(STORED_EVENT_ID);
+
+    expect(error.mock.calls).toEqual([
+      [
+        { storedEventId: STORED_EVENT_ID, stripeEventId: 'evt_checkout' },
+        'Stripe payment needs review',
+      ],
+    ]);
+  });
+
+  it('does no business work on an event that is in review', async () => {
+    eventFindUnique.mockResolvedValue({
+      ...storedEvent(paymentIntentEvent),
+      reviewRequiredAt: new Date(),
+    });
+
+    await service.process(STORED_EVENT_ID);
+
+    expect(orderFindUnique).not.toHaveBeenCalled();
+    expect(eventUpdate).not.toHaveBeenCalled();
+    expect(eventUpdateOutside).not.toHaveBeenCalled();
+  });
 
   it('records a refund, moving no stock, for an intent paid after its order was cancelled', async () => {
     orderFindUnique.mockResolvedValue({
@@ -928,20 +1043,7 @@ describe('StripeWebhookService', () => {
     });
   });
 
-  it('leaves an unmatched Payment Link event pending', async () => {
-    eventFindUnique.mockResolvedValue(storedEvent(checkoutEvent));
-    orderFindUnique.mockResolvedValue(null);
-    userFindFirst.mockResolvedValue(null);
-
-    await expect(service.process(STORED_EVENT_ID)).rejects.toThrow(
-      'Checkout Session cannot be matched locally',
-    );
-    expect(orderCreate).not.toHaveBeenCalled();
-    expect(executeRaw).not.toHaveBeenCalled();
-    expect(eventUpdateOutside).toHaveBeenCalled();
-  });
-
-  it('leaves a Checkout Session without a buyer email pending', async () => {
+  it('sends a Checkout Session without a buyer email to review', async () => {
     const anonymousCheckoutEvent = {
       ...checkoutEvent,
       data: {
@@ -954,48 +1056,23 @@ describe('StripeWebhookService', () => {
     } as unknown as Stripe.CheckoutSessionCompletedEvent;
     eventFindUnique.mockResolvedValue(storedEvent(anonymousCheckoutEvent));
 
-    await expect(service.process(STORED_EVENT_ID)).rejects.toThrow(
-      'Checkout Session is missing payment data',
-    );
-    expect(userFindFirst).not.toHaveBeenCalled();
-    expect(orderCreate).not.toHaveBeenCalled();
-    expect(eventUpdateOutside).toHaveBeenCalledWith({
-      where: { id: STORED_EVENT_ID, processedAt: null },
-      data: { errorMessage: 'Checkout Session is missing payment data' },
-    });
-  });
+    await expect(service.process(STORED_EVENT_ID)).resolves.toBeUndefined();
 
-  it('still leaves a Payment Link event pending when the link itself is unknown', async () => {
-    eventFindUnique.mockResolvedValue(storedEvent(checkoutEvent));
-    orderFindUnique.mockResolvedValue(null);
-    paymentLinkFindUnique.mockResolvedValue(null);
-
-    await expect(service.process(STORED_EVENT_ID)).rejects.toThrow(
-      'Checkout Session cannot be matched locally',
-    );
-    expect(orderCreate).not.toHaveBeenCalled();
-    expect(eventUpdateOutside).toHaveBeenCalled();
+    expectReview('Checkout Session is missing payment data');
   });
 
   it.each<[string, Record<string, unknown>]>([
     ['an unpaid session', { payment_status: 'unpaid' }],
     ['a session without a total', { amount_total: null }],
     ['a zero total', { amount_total: 0 }],
-  ])('creates no order for %s', async (_name, session) => {
+  ])('sends %s to review', async (_name, session) => {
     eventFindUnique.mockResolvedValue(storedEvent(checkoutEventWith(session)));
     orderFindUnique.mockResolvedValue(null);
     skuFindMany.mockResolvedValue([inventory[0]]);
 
-    await expect(service.process(STORED_EVENT_ID)).rejects.toThrow(
-      'Checkout Session is missing payment data',
-    );
+    await expect(service.process(STORED_EVENT_ID)).resolves.toBeUndefined();
 
-    expect(orderCreate).not.toHaveBeenCalled();
-    expect(executeRaw).not.toHaveBeenCalled();
-    expect(eventUpdateOutside).toHaveBeenCalledWith({
-      where: { id: STORED_EVENT_ID, processedAt: null },
-      data: { errorMessage: 'Checkout Session is missing payment data' },
-    });
+    expectReview('Checkout Session is missing payment data');
   });
 
   it('settles a session that did not come from a Payment Link', async () => {
@@ -1020,24 +1097,14 @@ describe('StripeWebhookService', () => {
     expect(eventUpdateOutside).not.toHaveBeenCalled();
   });
 
-  it('creates no order for a session paid in another currency', async () => {
+  it('sends a session paid in another currency to review', async () => {
     eventFindUnique.mockResolvedValue(
       storedEvent(checkoutEventWith({ currency: 'eur' })),
     );
 
-    await expect(service.process(STORED_EVENT_ID)).rejects.toThrow(
-      'Checkout Session currency is not the store currency',
-    );
+    await expect(service.process(STORED_EVENT_ID)).resolves.toBeUndefined();
 
-    expect(paymentLinkFindUnique).not.toHaveBeenCalled();
-    expect(orderCreate).not.toHaveBeenCalled();
-    expect(executeRaw).not.toHaveBeenCalled();
-    expect(eventUpdateOutside).toHaveBeenCalledWith({
-      where: { id: STORED_EVENT_ID, processedAt: null },
-      data: {
-        errorMessage: 'Checkout Session currency is not the store currency',
-      },
-    });
+    expectReview('Checkout Session currency is not the store currency');
   });
 
   it('matches the buyer by the session email when Stripe sends no customer details', async () => {
@@ -1223,16 +1290,14 @@ describe('StripeWebhookService', () => {
     );
   });
 
-  it('leaves an unservable link sale pending when the session names no Payment Intent', async () => {
+  it('sends an unservable link sale to review when the session names no Payment Intent', async () => {
     eventFindUnique.mockResolvedValue(storedEvent(checkoutEvent));
     orderFindUnique.mockResolvedValue(null);
     skuFindMany.mockResolvedValue([{ ...inventory[0], stockQuantity: 0 }]);
 
-    await expect(service.process(STORED_EVENT_ID)).rejects.toThrow(
-      'Checkout Session has no Payment Intent to refund',
-    );
+    await expect(service.process(STORED_EVENT_ID)).resolves.toBeUndefined();
 
-    expect(eventUpdate).not.toHaveBeenCalled();
+    expectReview('Checkout Session has no Payment Intent to refund');
   });
 
   it.each<[string, () => void, string]>([
@@ -1264,31 +1329,24 @@ describe('StripeWebhookService', () => {
       skuFindMany.mockResolvedValue([{ ...inventory[0], stockQuantity: 0 }]);
       arrange();
 
-      await expect(service.process(STORED_EVENT_ID)).rejects.toThrow(message);
+      setHoursSinceEvent(24);
 
-      expect(eventUpdate).not.toHaveBeenCalled();
+      await expect(service.process(STORED_EVENT_ID)).resolves.toBeUndefined();
+
+      expectReview(message);
     },
   );
 
-  it('refuses a total that does not divide into a whole unit price', async () => {
+  it('sends a total that does not divide into a whole unit price to review', async () => {
     eventFindUnique.mockResolvedValue(
       storedEvent(checkoutEventWith({ amount_total: 3999 })),
     );
     orderFindUnique.mockResolvedValue(null);
     skuFindMany.mockResolvedValue([inventory[0]]);
 
-    await expect(service.process(STORED_EVENT_ID)).rejects.toThrow(
-      'Checkout Session total is not a whole unit price',
-    );
+    await expect(service.process(STORED_EVENT_ID)).resolves.toBeUndefined();
 
-    expect(orderCreate).not.toHaveBeenCalled();
-    expect(eventUpdate).not.toHaveBeenCalled();
-    expect(eventUpdateOutside).toHaveBeenCalledWith({
-      where: { id: STORED_EVENT_ID, processedAt: null },
-      data: {
-        errorMessage: 'Checkout Session total is not a whole unit price',
-      },
-    });
+    expectReview('Checkout Session total is not a whole unit price');
   });
 
   it('settles a succeeded Payment Intent that matches no local order by id or by stored intent', async () => {
@@ -1373,26 +1431,6 @@ describe('StripeWebhookService', () => {
         errorMessage:
           'Payment Intent is not associated with a local order; no business action was applied',
       },
-    });
-  });
-
-  it('still refuses an intent whose order was paid by Payment Link', async () => {
-    orderFindUnique.mockResolvedValue({
-      ...intentOrder,
-      status: OrderStatus.PAID,
-      paymentMethod: PaymentMethod.PAYMENT_LINK,
-      stripePaymentIntentId: null,
-    });
-
-    await expect(service.process(STORED_EVENT_ID)).rejects.toThrow(
-      'Payment Intent order was not found',
-    );
-    expect(executeRaw).not.toHaveBeenCalled();
-    expect(orderUpdateMany).not.toHaveBeenCalled();
-    expect(eventUpdate).not.toHaveBeenCalled();
-    expect(eventUpdateOutside).toHaveBeenCalledWith({
-      where: { id: STORED_EVENT_ID, processedAt: null },
-      data: { errorMessage: 'Payment Intent order was not found' },
     });
   });
 

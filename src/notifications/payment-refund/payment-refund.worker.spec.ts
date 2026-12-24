@@ -18,10 +18,18 @@ const job = (name = REFUND_PAYMENT_JOB) =>
 const storedEvent = ({
   refundPaymentIntentId = 'pi_1',
   refundedAt = null,
+  reviewRequiredAt = null,
 }: {
   refundPaymentIntentId?: string | null;
   refundedAt?: Date | null;
-} = {}) => ({ id: EVENT_ID, refundPaymentIntentId, refundedAt });
+  reviewRequiredAt?: Date | null;
+} = {}) => ({
+  id: EVENT_ID,
+  refundPaymentIntentId,
+  refundedAt,
+  reviewRequiredAt,
+  errorMessage: 'Insufficient stock',
+});
 
 describe('PaymentRefundWorker', () => {
   const findUnique = jest.fn();
@@ -37,7 +45,7 @@ describe('PaymentRefundWorker', () => {
     jest.clearAllMocks();
     findUnique.mockResolvedValue(storedEvent());
     updateMany.mockResolvedValue({ count: 1 });
-    refundPaymentIntent.mockResolvedValue({ id: 're_1' });
+    refundPaymentIntent.mockResolvedValue({ id: 're_1', status: 'succeeded' });
   });
 
   afterEach(() => {
@@ -75,6 +83,41 @@ describe('PaymentRefundWorker', () => {
     });
   });
 
+  it.each(['failed', 'canceled'])(
+    'sends a refund Stripe returns as %s to review instead of finishing it',
+    async (status) => {
+      const error = jest
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      refundPaymentIntent.mockResolvedValue({ id: 're_1', status });
+
+      await expect(worker.process(job())).resolves.toBeUndefined();
+
+      expect(updateMany).toHaveBeenCalledTimes(1);
+      expect(updateMany).toHaveBeenCalledWith({
+        where: { id: EVENT_ID, refundedAt: null, reviewRequiredAt: null },
+        data: {
+          reviewRequiredAt: expect.any(Date) as Date,
+          errorMessage: `Insufficient stock; Stripe refund re_1 ended as ${status}`,
+        },
+      });
+      expect(error.mock.calls).toEqual([
+        [{ eventId: EVENT_ID }, 'Payment refund needs review'],
+      ]);
+    },
+  );
+
+  it('finishes a refund Stripe reports as pending', async () => {
+    refundPaymentIntent.mockResolvedValue({ id: 're_1', status: 'pending' });
+
+    await worker.process(job());
+
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { id: EVENT_ID, refundedAt: null },
+      data: { stripeRefundId: 're_1', refundedAt: expect.any(Date) as Date },
+    });
+  });
+
   it('leaves the refund unfinished and fails the job when Stripe fails', async () => {
     const warn = jest
       .spyOn(Logger.prototype, 'warn')
@@ -99,6 +142,7 @@ describe('PaymentRefundWorker', () => {
     ['an event that no longer exists', null],
     ['an event with no refund', storedEvent({ refundPaymentIntentId: null })],
     ['a refund already finished', storedEvent({ refundedAt: new Date() })],
+    ['a refund in review', storedEvent({ reviewRequiredAt: new Date() })],
   ])('calls Stripe for nothing on %s', async (_case, stored) => {
     findUnique.mockResolvedValue(stored);
 

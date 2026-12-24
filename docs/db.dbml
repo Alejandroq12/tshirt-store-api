@@ -442,6 +442,7 @@ Table stripe_webhook_events {
   refund_payment_intent_id varchar(255)
   stripe_refund_id varchar(255)
   refunded_at timestamptz
+  review_required_at timestamptz
 
   Indexes {
     event_type [name: 'idx_webhook_type']
@@ -461,7 +462,8 @@ Table stripe_webhook_events {
     processed with that reason and no order.
 
     The reconciliation queue runs a scan every 30 s that claims rows with
-    processed_at IS NULL using FOR UPDATE SKIP LOCKED and enqueues their IDs.
+    processed_at IS NULL and review_required_at IS NULL using FOR UPDATE SKIP
+    LOCKED and enqueues their IDs.
     Each event job then locks its row and reruns the same idempotent handler.
     Partial index idx_webhook_pending in constraints.sql supports that scan
     without indexing completed events.
@@ -479,6 +481,10 @@ Table stripe_webhook_events {
     unfinished refunds. Neither column is returned by the API.
     Partial unique index uq_webhook_refund_intent allows one recorded refund
     per Payment Intent, because Stripe may report one payment with two events.
+
+    review_required_at is set when no retry can settle the event, or when Stripe
+    could not make its refund, and error_message holds the reason. Clearing it
+    hands the event back to the reconciliation scan.
   '''
 }
 

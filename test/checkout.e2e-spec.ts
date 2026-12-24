@@ -15,6 +15,8 @@ import {
   SCAN_PENDING_JOB,
   STOCK_NOTIFICATION_QUEUE,
 } from '../src/notifications/stock-notification.queue';
+import { PaymentRefundProducer } from '../src/notifications/payment-refund/payment-refund.producer';
+import { ReconciliationProducer } from '../src/notifications/reconciliation/reconciliation.producer';
 import { SCAN_PAGE_SIZE } from '../src/notifications/reconciliation/reconciliation.worker';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { createTestApp } from './support/create-test-app';
@@ -92,7 +94,10 @@ describe('Checkout and Stripe payments (e2e)', () => {
       id: 'plink_checkout',
       active: false,
     });
-    refundPaymentIntent.mockResolvedValue({ id: 're_checkout' });
+    refundPaymentIntent.mockResolvedValue({
+      id: 're_checkout',
+      status: 'succeeded',
+    });
     sendMail.mockResolvedValue(undefined);
   });
 
@@ -266,8 +271,9 @@ describe('Checkout and Stripe payments (e2e)', () => {
       .send({ orderId })
       .expect(201);
 
-    // An unpaid Checkout Session never processes, so these stay pending and
-    // fill the first scan page ahead of the newer payment.
+    // A buyer with no account is retried for 24 hours, so these stay pending
+    // and fill the first scan page ahead of the newer payment.
+    await createPaymentLinkFor(sku.id);
     const stuckSince = Date.now() - 60_000;
     await prisma.stripeWebhookEvent.createMany({
       data: Array.from({ length: SCAN_PAGE_SIZE }, (_, index) => {
@@ -278,13 +284,16 @@ describe('Checkout and Stripe payments (e2e)', () => {
           payload: {
             id: stripeEventId,
             type: 'checkout.session.completed',
+            created: Math.floor(stuckSince / 1000),
             data: {
               object: {
                 id: `cs_stuck_${index}`,
-                payment_status: 'unpaid',
-                payment_link: `plink_stuck_${index}`,
-                amount_total: null,
+                payment_status: 'paid',
+                payment_link: 'plink_checkout',
+                payment_intent: `pi_stuck_${index}`,
+                amount_total: 5000,
                 currency: 'usd',
+                customer_details: { email: `nobody-${index}@example.com` },
               },
             },
           },
@@ -1309,6 +1318,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
       where: { stripeEventId: sessionEvent.id },
     });
     expect(stored.processedAt).toBeNull();
+    expect(stored.reviewRequiredAt).toBeInstanceOf(Date);
     expect(stored.errorMessage).toBe(
       'Checkout Session currency is not the store currency',
     );
@@ -1574,6 +1584,81 @@ describe('Checkout and Stripe payments (e2e)', () => {
     expect(refunded.stripeRefundId).toBe('re_checkout');
   });
 
+  it('leaves events in review out of the scan until a person clears the mark', async () => {
+    const { sku, event } = await setUpLinkSale(2);
+    const enqueued = jest.spyOn(
+      app.get(ReconciliationProducer),
+      'enqueueStripeEvents',
+    );
+    const enqueuedRefunds = jest.spyOn(
+      app.get(PaymentRefundProducer),
+      'enqueue',
+    );
+    const review = { reviewRequiredAt: new Date() };
+    const sale = await prisma.stripeWebhookEvent.create({
+      data: {
+        stripeEventId: event.id,
+        eventType: event.type,
+        payload: event,
+        ...review,
+      },
+    });
+    const refund = await prisma.stripeWebhookEvent.create({
+      data: {
+        stripeEventId: `evt_${randomUUID()}`,
+        eventType: 'payment_intent.succeeded',
+        payload: {},
+        processedAt: new Date(),
+        refundPaymentIntentId: 'pi_failed',
+        ...review,
+      },
+    });
+
+    await runScanAndSettle();
+    await settleRefunds();
+    expect(enqueued.mock.calls.flat(2)).not.toContain(sale.id);
+    expect(enqueuedRefunds.mock.calls.flat(2)).not.toContain(refund.id);
+    expect(refundPaymentIntent).not.toHaveBeenCalled();
+    await expect(prisma.order.count()).resolves.toBe(0);
+
+    await prisma.stripeWebhookEvent.updateMany({
+      data: { reviewRequiredAt: null },
+    });
+    await runScan();
+    await waitForProcessedEvent(event.id);
+    await settleRefunds();
+
+    await expect(prisma.order.count()).resolves.toBe(1);
+    await expect(stockOf(sku.id)).resolves.toBe(0);
+    expect(refundPaymentIntent.mock.calls).toEqual([['pi_failed']]);
+    enqueued.mockRestore();
+    enqueuedRefunds.mockRestore();
+  });
+
+  it('sends a refund Stripe could not pay out to review, unfinished', async () => {
+    const { orderId } = await payOrderThatRanOutOfStock();
+    refundPaymentIntent.mockResolvedValue({
+      id: 're_failed',
+      status: 'failed',
+    });
+    const event = paymentIntentEvent(orderId, 'pi_checkout', 3998);
+
+    await postWebhook(event).expect(204);
+    await settleRefunds();
+
+    const stored = await prisma.stripeWebhookEvent.findUniqueOrThrow({
+      where: { stripeEventId: event.id },
+    });
+    expect(stored).toMatchObject({
+      refundPaymentIntentId: 'pi_checkout',
+      stripeRefundId: null,
+      refundedAt: null,
+    });
+    expect(stored.reviewRequiredAt).toBeInstanceOf(Date);
+    expect(stored.errorMessage).toContain('Insufficient stock');
+    expect(stored.errorMessage).toContain('Stripe refund re_failed');
+  });
+
   it('takes a payment Stripe reports as already refunded as refunded', async () => {
     const { orderId } = await payOrderThatRanOutOfStock();
     refundPaymentIntent.mockRejectedValueOnce(
@@ -1810,34 +1895,43 @@ describe('Checkout and Stripe payments (e2e)', () => {
     expect(refundPaymentIntent).toHaveBeenCalledTimes(1);
   });
 
-  it('refunds nothing for a Payment Link buyer with no client account', async () => {
-    const { sku } = await createProductWithSku(prisma, {
-      isActive: true,
-      price: '25.00',
-      stockQuantity: 5,
-    });
-    await createPaymentLinkFor(sku.id);
-    await prisma.productSku.update({
-      where: { id: sku.id },
-      data: { stockQuantity: 0 },
-    });
-    const event = checkoutSessionEvent(
-      'nobody@example.com',
-      `pi_${randomUUID()}`,
-    );
+  it.each([
+    ['keeps a recent payment pending', 0, null],
+    [
+      'sends a payment older than 24 hours to review',
+      25 * 60 * 60,
+      expect.any(Date) as Date,
+    ],
+  ])(
+    'refunds nothing for a Payment Link buyer with no client account and %s',
+    async (_name, ageInSeconds, reviewRequiredAt) => {
+      const { sku } = await createProductWithSku(prisma, {
+        isActive: true,
+        price: '25.00',
+        stockQuantity: 5,
+      });
+      await createPaymentLinkFor(sku.id);
+      await setStock(sku.id, 0);
+      const event = checkoutSessionEvent(
+        'nobody@example.com',
+        `pi_${randomUUID()}`,
+      );
+      event.created -= ageInSeconds;
 
-    await postWebhook(event).expect(204);
+      await postWebhook(event).expect(204);
 
-    const stored = await prisma.stripeWebhookEvent.findUniqueOrThrow({
-      where: { stripeEventId: event.id },
-    });
-    expect(stored).toMatchObject({
-      processedAt: null,
-      refundPaymentIntentId: null,
-      errorMessage: 'Checkout Session cannot be matched locally',
-    });
-    expect(refundPaymentIntent).not.toHaveBeenCalled();
-  });
+      const stored = await prisma.stripeWebhookEvent.findUniqueOrThrow({
+        where: { stripeEventId: event.id },
+      });
+      expect(stored).toMatchObject({
+        processedAt: null,
+        refundPaymentIntentId: null,
+        reviewRequiredAt,
+        errorMessage: 'Checkout Session cannot be matched locally',
+      });
+      expect(refundPaymentIntent).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
     [
@@ -1851,7 +1945,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
       'Payment Intent currency is not the store currency',
     ],
   ])(
-    'pays nothing and keeps the event pending for %s',
+    'pays nothing and sends the event to review for %s',
     async (_name, charged, message) => {
       const client = await createClient(prisma);
       const token = await login(client);
@@ -1896,6 +1990,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
         where: { stripeEventId: event.id },
       });
       expect(stored.processedAt).toBeNull();
+      expect(stored.reviewRequiredAt).toBeInstanceOf(Date);
       expect(stored.errorMessage).toBe(message);
     },
   );
