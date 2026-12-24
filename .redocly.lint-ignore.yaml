@@ -1,0 +1,4 @@
+# GET /health takes no input and no token, so it has no 4xx response to declare.
+api/openapi.yaml:
+  operation-4xx-response:
+    - '#/paths/~1health/get/responses'

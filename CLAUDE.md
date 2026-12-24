@@ -63,7 +63,7 @@ pending for a person to review.
 
 Not done on purpose: category management, manager sign-up, `GET /skus`,
 refunds for cancelling a paid order (stock is restored; money goes back through
-Stripe by hand), image deletion or reassignment, `/health`, `/docs`, admin pages.
+Stripe by hand), image deletion or reassignment, `/docs`, admin pages.
 
 When in doubt, in this order:
 
@@ -152,6 +152,7 @@ src/
   images/          S3 upload, fallback vs. per-SKU assignment
   cart/            client cart and current-price totals
   orders/          order snapshots, history and status lifecycle
+  health/          GET /health, whether PostgreSQL answers
   payments/        Stripe: Payment Links and Intents, the signed webhook, the SDK façade
   notifications/   stock-cycle/ · delivery/ · reconciliation/, queue names at the root
   common/          Problem Details filter, problem types, validation helpers
@@ -164,15 +165,15 @@ src/
   bootstrap.ts     configureApp() — shared by main.ts and the e2e harness
   main.ts          NestFactory, listen, and a startup-failure handler
 test/              *.e2e-spec.ts plus support/ helpers
-api/openapi.yaml   the contract — 28 operations
+api/openapi.yaml   the contract — 29 operations
 docs/              architecture, data lifecycle, implementation notes, DBML
 mcp/               the contract MCP server used by this repository's tooling
 ```
 
 Every slice that serves contract operations — `auth`, `products`, `skus`,
-`images`, `cart`, `orders`, `payments` — has one shape: the module with its
-private CASL registrar (`auth` has none), the controllers and the DTO at the
-root, every other `@Injectable()` provider in `services/`, the response
+`images`, `cart`, `orders`, `payments`, `health` — has one shape: the module
+with its private CASL registrar (`auth` and `health` have none), the
+controllers and the DTO at the root, every other `@Injectable()` provider in `services/`, the response
 interfaces in `types/`. `auth` also keeps `guards/` (`JwtAuthGuard`),
 `decorators/` and an `index.ts` barrel. `notifications` and the
 adapters are not slices and keep their own layout. `SessionPrincipal`

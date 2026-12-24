@@ -4,6 +4,7 @@ import { AuthModule } from './auth/auth.module';
 import { AuthorizationModule } from './authorization/authorization.module';
 import { CartModule } from './cart/cart.module';
 import { AppConfigModule } from './config/config.module';
+import { HealthModule } from './health/health.module';
 import { ImagesModule } from './images/images.module';
 import { LoggingModule } from './logging/logging.module';
 import { MailModule } from './mail/mail.module';
@@ -20,6 +21,7 @@ import { SkusModule } from './skus/skus.module';
     AppConfigModule,
     LoggingModule,
     PrismaModule,
+    HealthModule,
     AuthModule,
     AuthorizationModule,
     ProductsModule,

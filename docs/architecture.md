@@ -127,6 +127,7 @@ Monitoring is an infrastructure concern and is deliberately not drawn as an
 implemented application component. Heroku metrics and logs, provider
 dashboards, or tools such as Sentry or New Relic should cover:
 
+- `GET /v1/health`, polled by an uptime monitor.
 - HTTP latency, error rate, dyno restarts, memory, and event-loop pressure.
 - PostgreSQL pool saturation, slow queries, lock waits, and deadlocks.
 - Redis availability, queue depth, oldest job age, retries, and exhausted jobs.

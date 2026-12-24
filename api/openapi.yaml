@@ -50,6 +50,9 @@ tags:
   - name: Webhooks
     description: >-
       Inbound Stripe events that mark orders paid and adjust stock.
+  - name: Health
+    description: >-
+      Whether this deployment can serve requests, for an uptime monitor.
 
 paths:
   /auth/sign-up:
@@ -1475,6 +1478,34 @@ paths:
               schema:
                 $ref: '#/components/schemas/BadRequestProblem'
 
+  /health:
+    get:
+      tags: [Health]
+      summary: Report whether the API can serve requests
+      description: |
+        Checks that PostgreSQL answers, which every other operation needs. It
+        does not check Redis, Stripe, S3 or SMTP.
+      operationId: getHealth
+      x-requirement: Owner request - health endpoint
+      x-contract-status: ready-to-implement
+      x-authorization: anonymous
+      security: []
+      responses:
+        '200':
+          description: The API is up and PostgreSQL answers
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+              example:
+                status: ok
+        '503':
+          description: PostgreSQL failed or did not answer in time
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ServiceUnavailableProblem'
+
 components:
   securitySchemes:
     bearerAuth:
@@ -1794,6 +1825,18 @@ components:
           properties:
             status:
               const: 502
+
+    ServiceUnavailableProblem:
+      examples:
+        - type: about:blank
+          title: Service Unavailable
+          status: 503
+      allOf:
+        - $ref: '#/components/schemas/Problem'
+        - type: object
+          properties:
+            status:
+              const: 503
 
     ValidationProblem:
       examples:
@@ -2820,3 +2863,12 @@ components:
         data:
           type: object
           additionalProperties: true
+
+    Health:
+      type: object
+      required: [status]
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          const: ok
