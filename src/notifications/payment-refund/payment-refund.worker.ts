@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import type { Job } from 'bullmq';
+import type Stripe from 'stripe';
 
 import { providerErrorLog } from '../../logging/provider-error';
 import {
@@ -14,6 +15,12 @@ import {
   type PaymentRefundJob,
   REFUND_PAYMENT_JOB,
 } from '../stock-notification.queue';
+
+// Stripe took the request but returned no money. Its documentation asks for
+// another way to pay the buyer back, which a person has to choose:
+// https://docs.stripe.com/refunds#failed-refunds
+const returnedNoMoney = ({ status }: Stripe.Refund): boolean =>
+  status === 'failed' || status === 'canceled';
 
 @Injectable()
 @Processor(PAYMENT_REFUND_QUEUE, { concurrency: 5 })
@@ -34,17 +41,29 @@ export class PaymentRefundWorker extends WorkerHost {
 
     const event = await this.prisma.stripeWebhookEvent.findUnique({
       where: { id: job.data.eventId },
-      select: { id: true, refundPaymentIntentId: true, refundedAt: true },
+      select: {
+        id: true,
+        refundPaymentIntentId: true,
+        refundedAt: true,
+        reviewRequiredAt: true,
+        errorMessage: true,
+      },
     });
-    if (!event?.refundPaymentIntentId || event.refundedAt) return;
+    if (
+      !event?.refundPaymentIntentId ||
+      event.refundedAt ||
+      event.reviewRequiredAt
+    ) {
+      return;
+    }
 
     // Stripe first, then the row: a failure leaves the refund unfinished, so
     // the job's retries and the next scan send it again under the same key.
-    let stripeRefundId: string | null;
+    let refund: Stripe.Refund | null;
     try {
-      stripeRefundId = (
-        await this.stripe.refundPaymentIntent(event.refundPaymentIntentId)
-      ).id;
+      refund = await this.stripe.refundPaymentIntent(
+        event.refundPaymentIntentId,
+      );
     } catch (error) {
       // The key may be gone after 24 hours; Stripe then refuses a second
       // refund of the same payment, which means the first one went through.
@@ -55,13 +74,39 @@ export class PaymentRefundWorker extends WorkerHost {
         );
         throw error;
       }
-      stripeRefundId = null;
+      refund = null;
+    }
+
+    if (refund && returnedNoMoney(refund)) {
+      await this.sendToReview(event, refund);
+      return;
     }
 
     await this.prisma.stripeWebhookEvent.updateMany({
       where: { id: event.id, refundedAt: null },
-      data: { stripeRefundId, refundedAt: new Date() },
+      data: { stripeRefundId: refund?.id ?? null, refundedAt: new Date() },
     });
+  }
+
+  // chk_webhook_refund keeps stripe_refund_id for finished refunds, so the
+  // failed one is named in the reason.
+  private async sendToReview(
+    event: { id: string; errorMessage: string | null },
+    refund: Stripe.Refund,
+  ): Promise<void> {
+    const outcome = `Stripe refund ${refund.id} ended as ${refund.status}`;
+    const { count } = await this.prisma.stripeWebhookEvent.updateMany({
+      where: { id: event.id, refundedAt: null, reviewRequiredAt: null },
+      data: {
+        reviewRequiredAt: new Date(),
+        errorMessage: event.errorMessage
+          ? `${event.errorMessage}; ${outcome}`
+          : outcome,
+      },
+    });
+    if (count === 1) {
+      this.logger.error({ eventId: event.id }, 'Payment refund needs review');
+    }
   }
 
   @OnWorkerEvent('failed')

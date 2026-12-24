@@ -92,7 +92,10 @@ describe('Checkout and Stripe payments (e2e)', () => {
       id: 'plink_checkout',
       active: false,
     });
-    refundPaymentIntent.mockResolvedValue({ id: 're_checkout' });
+    refundPaymentIntent.mockResolvedValue({
+      id: 're_checkout',
+      status: 'succeeded',
+    });
     sendMail.mockResolvedValue(undefined);
   });
 
@@ -1577,6 +1580,30 @@ describe('Checkout and Stripe payments (e2e)', () => {
       ['pi_checkout'],
     ]);
     expect(refunded.stripeRefundId).toBe('re_checkout');
+  });
+
+  it('sends a refund Stripe could not pay out to review, unfinished', async () => {
+    const { orderId } = await payOrderThatRanOutOfStock();
+    refundPaymentIntent.mockResolvedValue({
+      id: 're_failed',
+      status: 'failed',
+    });
+    const event = paymentIntentEvent(orderId, 'pi_checkout', 3998);
+
+    await postWebhook(event).expect(204);
+    await settleRefunds();
+
+    const stored = await prisma.stripeWebhookEvent.findUniqueOrThrow({
+      where: { stripeEventId: event.id },
+    });
+    expect(stored).toMatchObject({
+      refundPaymentIntentId: 'pi_checkout',
+      stripeRefundId: null,
+      refundedAt: null,
+    });
+    expect(stored.reviewRequiredAt).toBeInstanceOf(Date);
+    expect(stored.errorMessage).toContain('Insufficient stock');
+    expect(stored.errorMessage).toContain('Stripe refund re_failed');
   });
 
   it('takes a payment Stripe reports as already refunded as refunded', async () => {
