@@ -22,11 +22,12 @@ describe('a reset email requested right before shutdown (e2e)', () => {
   it('is delivered before the app finishes closing', async () => {
     const delivered: string[] = [];
     // A slow SMTP server: the API answers 202 long before it accepts the email.
-    const transporter = (
-      app.get(MailService) as unknown as {
+    const { transporter } = app.get<
+      MailService,
+      {
         transporter: { sendMail: (message: { to: string }) => Promise<void> };
       }
-    ).transporter;
+    >(MailService);
     jest
       .spyOn(transporter, 'sendMail')
       .mockImplementation(async (message: { to: string }) => {
