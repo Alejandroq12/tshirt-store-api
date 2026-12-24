@@ -61,6 +61,10 @@ to `stock_notifications`, the twentieth CHECK constraint,
 `chk_stock_notice_outcome`, and recreates `idx_stock_notice_pending` to cover
 only rows neither sent nor dropped, so the partial index count stays at nine.
 
+`20261224000000_stripe_event_single_refund` adds the tenth partial index,
+`uq_webhook_refund_intent`, which is unique: one recorded refund per Payment
+Intent.
+
 ### Composite foreign keys in Prisma
 
 `sku_image_assignments` and `order_items` use composite foreign keys. Prisma
