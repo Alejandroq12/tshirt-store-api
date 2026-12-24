@@ -108,6 +108,15 @@ class PaymentReviewFailure extends Error {
   }
 }
 
+// Measured from the date Stripe gave the event, not from the first attempt. A
+// failure with no wait is due at once, even if the local clock runs behind.
+const isDueForReview = (
+  failure: PaymentReviewFailure,
+  event: Stripe.Event,
+): boolean =>
+  failure.retryForMs === 0 ||
+  Date.now() - event.created * 1000 >= failure.retryForMs;
+
 // What Stripe charged does not fit the order or the link, and never will.
 const mismatchFailure = (message: string): PaymentReviewFailure =>
   new PaymentReviewFailure(message, 0);
@@ -211,6 +220,7 @@ export class StripeWebhookService {
 
   async process(storedEventId: string): Promise<void> {
     let committed: { notificationIds: string[]; refundEventIds: string[] };
+    let received: SupportedStripeEvent | undefined;
 
     try {
       committed = await this.prisma.$transaction(async (transaction) => {
@@ -221,11 +231,12 @@ export class StripeWebhookService {
         const stored = await transaction.stripeWebhookEvent.findUnique({
           where: { id: storedEventId },
         });
-        if (!stored || stored.processedAt) {
+        if (!stored || stored.processedAt || stored.reviewRequiredAt) {
           return { notificationIds: [], refundEventIds: [] };
         }
 
         const event = stored.payload as unknown as SupportedStripeEvent;
+        received = event;
         const processed =
           event.type === 'payment_intent.succeeded'
             ? await this.processPaymentIntent(transaction, event)
@@ -249,6 +260,14 @@ export class StripeWebhookService {
         };
       });
     } catch (error) {
+      if (
+        error instanceof PaymentReviewFailure &&
+        received &&
+        isDueForReview(error, received)
+      ) {
+        await this.sendToReview(storedEventId, received.id, error.message);
+        return;
+      }
       await this.prisma.stripeWebhookEvent
         .updateMany({
           where: { id: storedEventId, processedAt: null },
@@ -264,6 +283,25 @@ export class StripeWebhookService {
     await this.notifications.enqueue(committed.notificationIds);
     // After the commit, so Stripe is never called while row locks are held.
     await this.refunds.enqueue(committed.refundEventIds);
+  }
+
+  // Ends the attempt without an error, so neither the webhook nor the queue
+  // reports or retries it. The log line is written once, by whoever marks it.
+  private async sendToReview(
+    storedEventId: string,
+    stripeEventId: string,
+    reason: string,
+  ): Promise<void> {
+    const { count } = await this.prisma.stripeWebhookEvent.updateMany({
+      where: { id: storedEventId, processedAt: null, reviewRequiredAt: null },
+      data: { reviewRequiredAt: new Date(), errorMessage: reason },
+    });
+    if (count === 1) {
+      this.logger.error(
+        { storedEventId, stripeEventId },
+        'Stripe payment needs review',
+      );
+    }
   }
 
   private async processPaymentIntent(
