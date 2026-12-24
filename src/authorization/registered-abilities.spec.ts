@@ -6,8 +6,10 @@ import type { SessionPrincipal } from '../auth/types/session-principal';
 import { CartModule } from '../cart/cart.module';
 import { ImagesModule } from '../images/images.module';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { PaymentLinkSyncProducer } from '../notifications/payment-link-sync/payment-link-sync.producer';
+import { PaymentRefundProducer } from '../notifications/payment-refund/payment-refund.producer';
 import { ReconciliationProducer } from '../notifications/reconciliation/reconciliation.producer';
-import { StockCycleService } from '../notifications/stock-cycle/stock-cycle.service';
+import { StockLedgerService } from '../notifications/stock-cycle/stock-ledger.service';
 import { StockNotificationProducer } from '../notifications/delivery/stock-notification.producer';
 import { OrdersModule } from '../orders/orders.module';
 import { PaymentsModule } from '../payments/payments.module';
@@ -36,14 +38,18 @@ class StubConfigModule {}
 
 @Module({
   providers: [
-    { provide: StockCycleService, useValue: {} },
+    { provide: StockLedgerService, useValue: {} },
     { provide: StockNotificationProducer, useValue: {} },
     { provide: ReconciliationProducer, useValue: {} },
+    { provide: PaymentLinkSyncProducer, useValue: {} },
+    { provide: PaymentRefundProducer, useValue: {} },
   ],
   exports: [
-    StockCycleService,
+    StockLedgerService,
     StockNotificationProducer,
     ReconciliationProducer,
+    PaymentLinkSyncProducer,
+    PaymentRefundProducer,
   ],
 })
 class StubNotificationsModule {}
