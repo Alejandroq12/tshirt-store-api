@@ -8,6 +8,7 @@ import {
   type PaymentRefundJob,
   REFUND_PAYMENT_JOB,
 } from '../stock-notification.queue';
+import type { RefundEmailProducer } from '../refund-email/refund-email.producer';
 import { PaymentRefundWorker } from './payment-refund.worker';
 
 const EVENT_ID = '11111111-1111-4111-8111-111111111111';
@@ -39,10 +40,15 @@ describe('PaymentRefundWorker', () => {
     stripeWebhookEvent: { findUnique, updateMany },
   } as unknown as PrismaService;
   const stripe = { refundPaymentIntent } as unknown as StripeClient;
-  const worker = new PaymentRefundWorker(prisma, stripe);
+  const enqueueEmails = jest.fn();
+  const emails = {
+    enqueue: enqueueEmails,
+  } as unknown as RefundEmailProducer;
+  const worker = new PaymentRefundWorker(prisma, stripe, emails);
 
   beforeEach(() => {
     jest.clearAllMocks();
+    enqueueEmails.mockResolvedValue(undefined);
     findUnique.mockResolvedValue(storedEvent());
     updateMany.mockResolvedValue({ count: 1 });
     refundPaymentIntent.mockResolvedValue({ id: 're_1', status: 'succeeded' });
@@ -64,6 +70,10 @@ describe('PaymentRefundWorker', () => {
     expect(refundPaymentIntent.mock.invocationCallOrder[0]).toBeLessThan(
       updateMany.mock.invocationCallOrder[0],
     );
+    expect(enqueueEmails.mock.calls).toEqual([[[EVENT_ID]]]);
+    expect(updateMany.mock.invocationCallOrder[0]).toBeLessThan(
+      enqueueEmails.mock.invocationCallOrder[0],
+    );
   });
 
   it('finishes the refund without an id when Stripe reports it already refunded', async () => {
@@ -81,6 +91,7 @@ describe('PaymentRefundWorker', () => {
       where: { id: EVENT_ID, refundedAt: null },
       data: { stripeRefundId: null, refundedAt: expect.any(Date) as Date },
     });
+    expect(enqueueEmails).toHaveBeenCalledWith([EVENT_ID]);
   });
 
   it.each(['failed', 'canceled'])(
@@ -104,6 +115,7 @@ describe('PaymentRefundWorker', () => {
       expect(error.mock.calls).toEqual([
         [{ eventId: EVENT_ID }, 'Payment refund needs review'],
       ]);
+      expect(enqueueEmails).not.toHaveBeenCalled();
     },
   );
 
@@ -131,6 +143,7 @@ describe('PaymentRefundWorker', () => {
     await expect(worker.process(job())).rejects.toBe(failure);
 
     expect(updateMany).not.toHaveBeenCalled();
+    expect(enqueueEmails).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledWith(
       expect.not.objectContaining({ message: expect.anything() as unknown }),
       'Stripe did not refund the payment',

@@ -8,6 +8,7 @@ import { ImagesModule } from '../images/images.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { PaymentLinkSyncProducer } from '../notifications/payment-link-sync/payment-link-sync.producer';
 import { PaymentRefundProducer } from '../notifications/payment-refund/payment-refund.producer';
+import { RefundEmailProducer } from '../notifications/refund-email/refund-email.producer';
 import { ReconciliationProducer } from '../notifications/reconciliation/reconciliation.producer';
 import { StockLedgerService } from '../notifications/stock-cycle/stock-ledger.service';
 import { StockNotificationProducer } from '../notifications/delivery/stock-notification.producer';
@@ -43,6 +44,7 @@ class StubConfigModule {}
     { provide: ReconciliationProducer, useValue: {} },
     { provide: PaymentLinkSyncProducer, useValue: {} },
     { provide: PaymentRefundProducer, useValue: {} },
+    { provide: RefundEmailProducer, useValue: {} },
   ],
   exports: [
     StockLedgerService,
@@ -50,6 +52,7 @@ class StubConfigModule {}
     ReconciliationProducer,
     PaymentLinkSyncProducer,
     PaymentRefundProducer,
+    RefundEmailProducer,
   ],
 })
 class StubNotificationsModule {}
