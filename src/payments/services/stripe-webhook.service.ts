@@ -299,6 +299,16 @@ export class StripeWebhookService {
       throw temporaryFailure('Payment Intent amount is not the order total');
     }
     if (cancelledBeforePayment) {
+      // Two events that both pass this check cannot both commit: the second
+      // breaks uq_webhook_refund_intent, and its retry is settled here.
+      if (await this.hasRecordedRefund(transaction, intent.id)) {
+        return {
+          orderId: order.id,
+          notificationIds: [],
+          reason:
+            'Payment Intent was already refunded; no second refund was recorded',
+        };
+      }
       return {
         orderId: order.id,
         notificationIds: [],
@@ -308,6 +318,7 @@ export class StripeWebhookService {
       };
     }
 
+    await this.lockStock(transaction, order.items);
     let stock: StockMutation;
     try {
       stock = await this.decrementStock(transaction, order.items);
@@ -405,11 +416,8 @@ export class StripeWebhookService {
       );
     }
 
-    const existing = await transaction.order.findUnique({
-      where: { stripeCheckoutSessionId: session.id },
-      select: { id: true },
-    });
-    if (existing) return { orderId: existing.id, notificationIds: [] };
+    const ordered = await this.sessionOrder(transaction, session.id);
+    if (ordered) return ordered;
 
     const [link, client] = await Promise.all([
       transaction.paymentLink.findUnique({
@@ -432,15 +440,25 @@ export class StripeWebhookService {
       );
     }
 
+    const lines = [
+      {
+        skuId: link.skuId,
+        productId: link.sku.productId,
+        quantity: link.quantity,
+      },
+    ];
+    await this.lockStock(transaction, lines);
+    // Another event of this payment may have settled it while this one waited
+    // for the lock, so both outcomes are read again under it. Without that, a
+    // sale of the last units would be refunded by the second event.
+    const settled =
+      (await this.sessionOrder(transaction, session.id)) ??
+      (await this.refundedSession(transaction, session));
+    if (settled) return settled;
+
     let stock: StockMutation;
     try {
-      stock = await this.decrementStock(transaction, [
-        {
-          skuId: link.skuId,
-          productId: link.sku.productId,
-          quantity: link.quantity,
-        },
-      ]);
+      stock = await this.decrementStock(transaction, lines);
     } catch (error) {
       if (!(error instanceof FinalPaymentFailure)) throw error;
       return this.settleLinkSaleForRefund(session, error);
@@ -486,6 +504,47 @@ export class StripeWebhookService {
     };
   }
 
+  private async sessionOrder(
+    transaction: Prisma.TransactionClient,
+    sessionId: string,
+  ): Promise<ProcessedPayment | null> {
+    const order = await transaction.order.findUnique({
+      where: { stripeCheckoutSessionId: sessionId },
+      select: { id: true },
+    });
+
+    return order ? { orderId: order.id, notificationIds: [] } : null;
+  }
+
+  private async refundedSession(
+    transaction: Prisma.TransactionClient,
+    session: Stripe.Checkout.Session,
+  ): Promise<ProcessedPayment | null> {
+    const paymentIntentId = referencedId(session.payment_intent);
+    if (
+      !paymentIntentId ||
+      !(await this.hasRecordedRefund(transaction, paymentIntentId))
+    ) {
+      return null;
+    }
+
+    return settledWithoutOrder(
+      'Checkout Session payment was already refunded; no order was created',
+    );
+  }
+
+  private async hasRecordedRefund(
+    transaction: Prisma.TransactionClient,
+    paymentIntentId: string,
+  ): Promise<boolean> {
+    const refund = await transaction.stripeWebhookEvent.findFirst({
+      where: { refundPaymentIntentId: paymentIntentId },
+      select: { id: true },
+    });
+
+    return refund !== null;
+  }
+
   // A Payment Link sale creates its order only when it is served, so there is
   // no order to cancel; the money to return is the session's Payment Intent.
   private settleLinkSaleForRefund(
@@ -507,21 +566,27 @@ export class StripeWebhookService {
     };
   }
 
-  private async decrementStock(
+  private async lockStock(
     transaction: Prisma.TransactionClient,
     lines: StockLine[],
-  ): Promise<StockMutation> {
+  ): Promise<void> {
     if (lines.length === 0) {
       throw temporaryFailure('Payment has no order lines');
     }
 
-    const productIds = lines.map(({ productId }) => productId);
     await this.ledger.lock(
       transaction,
-      productIds,
+      lines.map(({ productId }) => productId),
       lines.map(({ skuId }) => skuId),
     );
+  }
 
+  // Expects the lines to be locked by lockStock.
+  private async decrementStock(
+    transaction: Prisma.TransactionClient,
+    lines: StockLine[],
+  ): Promise<StockMutation> {
+    const productIds = lines.map(({ productId }) => productId);
     const inventory = await transaction.productSku.findMany({
       where: { id: { in: lines.map(({ skuId }) => skuId) } },
       select: INVENTORY_SELECT,

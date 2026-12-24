@@ -477,6 +477,8 @@ Table stripe_webhook_events {
     refunded. CHECK chk_webhook_refund keeps that order of events, and partial
     index idx_webhook_refund_pending supports the scan that re-enqueues
     unfinished refunds. Neither column is returned by the API.
+    Partial unique index uq_webhook_refund_intent allows one recorded refund
+    per Payment Intent, because Stripe may report one payment with two events.
   '''
 }
 

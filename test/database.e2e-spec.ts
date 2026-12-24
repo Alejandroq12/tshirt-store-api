@@ -162,5 +162,30 @@ describe('Database (e2e)', () => {
         /uq_one_pending_order|Unique constraint/i,
       );
     });
+
+    it('allows only one recorded refund per Payment Intent', async () => {
+      const refunded = (stripeEventId: string, intentId: string | null) => ({
+        stripeEventId,
+        eventType: 'payment_intent.succeeded',
+        payload: {},
+        processedAt: new Date(),
+        refundPaymentIntentId: intentId,
+      });
+
+      await prisma.stripeWebhookEvent.createMany({
+        data: [
+          refunded('evt_first', 'pi_twice'),
+          refunded('evt_other', 'pi_other'),
+          refunded('evt_none_1', null),
+          refunded('evt_none_2', null),
+        ],
+      });
+
+      await expect(
+        prisma.stripeWebhookEvent.create({
+          data: refunded('evt_second', 'pi_twice'),
+        }),
+      ).rejects.toThrow(/uq_webhook_refund_intent|Unique constraint/i);
+    });
   });
 });
