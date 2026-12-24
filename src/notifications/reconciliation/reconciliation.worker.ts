@@ -62,6 +62,7 @@ export class ReconciliationWorker extends WorkerHost {
             SELECT id
             FROM stripe_webhook_events
             WHERE processed_at IS NULL
+              AND review_required_at IS NULL
             ${
               after === null
                 ? Prisma.empty
@@ -108,6 +109,7 @@ export class ReconciliationWorker extends WorkerHost {
             FROM stripe_webhook_events
             WHERE refund_payment_intent_id IS NOT NULL
               AND refunded_at IS NULL
+              AND review_required_at IS NULL
             ${
               after === null
                 ? Prisma.empty

@@ -15,6 +15,8 @@ import {
   SCAN_PENDING_JOB,
   STOCK_NOTIFICATION_QUEUE,
 } from '../src/notifications/stock-notification.queue';
+import { PaymentRefundProducer } from '../src/notifications/payment-refund/payment-refund.producer';
+import { ReconciliationProducer } from '../src/notifications/reconciliation/reconciliation.producer';
 import { SCAN_PAGE_SIZE } from '../src/notifications/reconciliation/reconciliation.worker';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { createTestApp } from './support/create-test-app';
@@ -1580,6 +1582,57 @@ describe('Checkout and Stripe payments (e2e)', () => {
       ['pi_checkout'],
     ]);
     expect(refunded.stripeRefundId).toBe('re_checkout');
+  });
+
+  it('leaves events in review out of the scan until a person clears the mark', async () => {
+    const { sku, event } = await setUpLinkSale(2);
+    const enqueued = jest.spyOn(
+      app.get(ReconciliationProducer),
+      'enqueueStripeEvents',
+    );
+    const enqueuedRefunds = jest.spyOn(
+      app.get(PaymentRefundProducer),
+      'enqueue',
+    );
+    const review = { reviewRequiredAt: new Date() };
+    const sale = await prisma.stripeWebhookEvent.create({
+      data: {
+        stripeEventId: event.id,
+        eventType: event.type,
+        payload: event,
+        ...review,
+      },
+    });
+    const refund = await prisma.stripeWebhookEvent.create({
+      data: {
+        stripeEventId: `evt_${randomUUID()}`,
+        eventType: 'payment_intent.succeeded',
+        payload: {},
+        processedAt: new Date(),
+        refundPaymentIntentId: 'pi_failed',
+        ...review,
+      },
+    });
+
+    await runScanAndSettle();
+    await settleRefunds();
+    expect(enqueued.mock.calls.flat(2)).not.toContain(sale.id);
+    expect(enqueuedRefunds.mock.calls.flat(2)).not.toContain(refund.id);
+    expect(refundPaymentIntent).not.toHaveBeenCalled();
+    await expect(prisma.order.count()).resolves.toBe(0);
+
+    await prisma.stripeWebhookEvent.updateMany({
+      data: { reviewRequiredAt: null },
+    });
+    await runScan();
+    await waitForProcessedEvent(event.id);
+    await settleRefunds();
+
+    await expect(prisma.order.count()).resolves.toBe(1);
+    await expect(stockOf(sku.id)).resolves.toBe(0);
+    expect(refundPaymentIntent.mock.calls).toEqual([['pi_failed']]);
+    enqueued.mockRestore();
+    enqueuedRefunds.mockRestore();
   });
 
   it('sends a refund Stripe could not pay out to review, unfinished', async () => {

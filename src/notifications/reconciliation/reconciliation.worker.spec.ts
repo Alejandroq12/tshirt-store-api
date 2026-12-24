@@ -92,6 +92,7 @@ describe('ReconciliationWorker', () => {
     expect(queryRaw).toHaveBeenCalledTimes(3);
     expect(events).toContain('FROM stripe_webhook_events');
     expect(events).toContain('processed_at IS NULL');
+    expect(events).toContain('AND review_required_at IS NULL');
     expect(events).toContain('ORDER BY created_at, id');
     expect(events).toContain('FOR UPDATE SKIP LOCKED');
     expect(events).not.toContain('(created_at, id) >');
@@ -104,6 +105,7 @@ describe('ReconciliationWorker', () => {
     expect(refundRows).toContain('FROM stripe_webhook_events');
     expect(refundRows).toContain('refund_payment_intent_id IS NOT NULL');
     expect(refundRows).toContain('refunded_at IS NULL');
+    expect(refundRows).toContain('AND review_required_at IS NULL');
     expect(refundRows).toContain('FOR UPDATE SKIP LOCKED');
     expect(enqueueStripeEvents).toHaveBeenCalledWith([EVENT_ID]);
     expect(enqueueNotifications).toHaveBeenCalledWith([NOTIFICATION_ID]);

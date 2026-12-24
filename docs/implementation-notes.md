@@ -114,7 +114,7 @@ likely, so the list also serves as the unit-test checklist.
 | 3 | Acquire locks in a stable order: product first, then its SKUs by ascending ID | Deadlocks under concurrency (SQLSTATE 40P01) |
 | 4 | Decrement stock atomically | A partial decrement leaves inventory and the order inconsistent |
 | 5 | Reconcile the cart by subtracting the purchased quantity rather than deleting the row | A cart that grew from 2 to 5 loses the 3 units the client still wanted |
-| 6 | Reprocess `stripe_webhook_events WHERE processed_at IS NULL` with `FOR UPDATE SKIP LOCKED` | A payment with insufficient stock leaves the order `pending` forever; Stripe already received the 204 and does not retry |
+| 6 | Reprocess `stripe_webhook_events WHERE processed_at IS NULL AND review_required_at IS NULL` with `FOR UPDATE SKIP LOCKED` | A payment with insufficient stock leaves the order `pending` forever; Stripe already received the 204 and does not retry |
 | 7 | Revoke every session when a password is changed or reset | Old sessions remain active after a security event |
 | 8 | Reject activation of a product without a usable primary image | The low-stock email has no image to include |
 | 9 | Match a Payment Link buyer through the email on the Stripe session | Without a client there can be no order: `orders.client_id` is NOT NULL |

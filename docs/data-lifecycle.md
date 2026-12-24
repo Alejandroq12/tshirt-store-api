@@ -83,14 +83,15 @@ operation; it does not expose a DELETE unlike operation.
   deductions are forbidden. Such a payment is refunded, as described below.
 - A 204 webhook response acknowledges durable event receipt, not completed
   business processing. A scan scheduled every 30 s claims stored events with
-  `processed_at IS NULL` using `FOR UPDATE SKIP LOCKED` and enqueues their ids;
-  the reconciliation worker reruns the same idempotent handler on each until
-  processing succeeds or the event goes to review. A succeeded Payment Intent is looked up by its
-  `orderId` metadata when that is a UUID, otherwise by stored intent id. One
-  that matches no local order — in practice the one Stripe emits alongside a
-  Checkout Session — is marked processed with that reason recorded and no
-  business action, so it is not retried. A completed Checkout Session that did
-  not come from a Payment Link is settled the same way.
+  `processed_at IS NULL` and `review_required_at IS NULL` using `FOR UPDATE
+  SKIP LOCKED` and enqueues their ids; the reconciliation worker reruns the
+  same idempotent handler on each until processing succeeds or the event goes
+  to review. A succeeded Payment Intent is looked up by its `orderId` metadata
+  when that is a UUID, otherwise by stored intent id. One that matches no local
+  order — in practice the one Stripe emits alongside a Checkout Session — is
+  marked processed with that reason recorded and no business action, so it is
+  not retried. A completed Checkout Session that did not come from a Payment
+  Link is settled the same way.
 - For a Payment Intent, cart reconciliation subtracts the frozen order quantity
   from the current cart quantity for each SKU. A positive remainder is kept,
   a zero-or-negative remainder deletes the row, and a missing row is ignored.
