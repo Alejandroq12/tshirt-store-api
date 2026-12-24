@@ -172,6 +172,38 @@ Production is at <https://t-shirt-api-2e742ec1e3f1.herokuapp.com/v1>. There is
 no `/` route. Use `/products?limit=20&offset=0` to check it. Production email
 uses Mailtrap with the verified `quezadajulio.com` domain.
 
+### Payments in review
+
+Some paid events cannot be settled without a person: the reasons are listed in
+[`docs/data-lifecycle.md`](docs/data-lifecycle.md#payments-that-need-a-person).
+Each one writes a single error line, `Stripe payment needs review` or `Payment
+refund needs review`, and is not retried again. There is no endpoint for them.
+List them in PostgreSQL:
+
+```sql
+SELECT id, stripe_event_id, event_type, order_id, refund_payment_intent_id,
+       error_message, review_required_at
+FROM stripe_webhook_events
+WHERE review_required_at IS NOT NULL
+ORDER BY review_required_at;
+```
+
+To try one again, first fix the cause, for example by having the buyer sign up
+with the checkout email. Then clear the mark, and the next 30 s scan takes it:
+
+```sql
+UPDATE stripe_webhook_events
+SET review_required_at = NULL
+WHERE id = '<id from the list>';
+```
+
+- If the cause is still there, the event goes back to review.
+- Do not retry a payment that was already refunded by hand in Stripe: the retry
+  could create a paid order for it.
+- Repeating a failed refund within 24 hours returns the same failed refund,
+  because Stripe keeps the idempotency key that long. Stripe asks for that money
+  to be returned another way.
+
 ## Local setup
 
 Requirements: Node.js 22 or newer and Docker with Compose.
@@ -306,15 +338,17 @@ Editor.
 - When Stripe answers `charge_already_refunded`, for example after its
   idempotency key expired, the refund is stored as finished without a Stripe
   refund id.
-- Other permanent webhook errors have no dead-letter state and refund nothing:
-  an amount or currency other than the Order's, a Payment Link buyer with no
-  client account, or a payment for a cancelled Order that never stored its
-  Payment Intent id. Such events stay pending, are retried on every
-  reconciliation scan, and need a person to review them in Stripe. Only a
-  succeeded Payment Intent that matches no local order — in practice the one
+- A payment the system cannot settle, such as one with another amount or a
+  Payment Link buyer with no account after 24 hours, is not refunded
+  automatically. It waits in review for a person, and only an error line in the
+  log announces it. See [Payments in review](#payments-in-review).
+- A refund can fail at Stripe days after it was accepted. The contract accepts
+  two event types and `refund.failed` is not one of them, so only a refund that
+  Stripe returns as failed at once goes to review.
+- A succeeded Payment Intent that matches no local order — in practice the one
   Stripe emits alongside a Checkout Session — is marked processed, with the
-  reason recorded. The scan pages through all pending rows, so stuck events do
-  not hold back newer ones.
+  reason recorded. The scan pages through all pending rows, so events that keep
+  failing do not hold back newer ones.
 - A Stripe Payment Link whose local insert fails is deactivated before the
   error is returned. If the deactivation also fails, it is logged and the link
   stays active at Stripe with no local row.
