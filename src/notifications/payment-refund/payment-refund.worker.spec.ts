@@ -16,8 +16,11 @@ const job = (name = REFUND_PAYMENT_JOB) =>
   ({ name, data: { eventId: EVENT_ID } }) as Job<PaymentRefundJob>;
 
 const storedEvent = ({
-  refundPaymentIntentId = 'pi_1' as string | null,
-  refundedAt = null as Date | null,
+  refundPaymentIntentId = 'pi_1',
+  refundedAt = null,
+}: {
+  refundPaymentIntentId?: string | null;
+  refundedAt?: Date | null;
 } = {}) => ({ id: EVENT_ID, refundPaymentIntentId, refundedAt });
 
 describe('PaymentRefundWorker', () => {

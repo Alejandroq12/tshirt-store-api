@@ -1,9 +1,10 @@
-import { Prisma, type PrismaClient } from '@prisma/client';
+import type { PrismaClient } from '@prisma/client';
 
 import { StockCycleService } from '../src/notifications/stock-cycle/stock-cycle.service';
+import { StockLedgerService } from '../src/notifications/stock-cycle/stock-ledger.service';
 import type { SeedSku } from './catalog';
 
-const stockCycle = new StockCycleService();
+const ledger = new StockLedgerService(new StockCycleService());
 
 // A SKU added to a product that already exists raises its total stock, so it
 // takes the product lock and evaluates the low-stock cycle as POST /skus does.
@@ -15,9 +16,7 @@ export async function seedSku(
   sku: SeedSku,
 ): Promise<'created' | 'kept'> {
   return prisma.$transaction(async (transaction) => {
-    await transaction.$queryRaw(
-      Prisma.sql`SELECT id FROM products WHERE id = ${productId}::uuid FOR UPDATE`,
-    );
+    await ledger.lock(transaction, [productId]);
 
     // An existing SKU keeps its live price and stock: overwriting them would
     // undo sales and price changes.
@@ -27,15 +26,15 @@ export async function seedSku(
     });
     if (existing) return 'kept';
 
-    const totalBefore = await stockCycle.totalStock(transaction, productId);
-    await transaction.productSku.create({
-      data: { productId, ...sku },
-      select: { id: true },
-    });
-    const totalAfter = await stockCycle.totalStock(transaction, productId);
+    const { transitions } = await ledger.measure(transaction, [productId], () =>
+      transaction.productSku.create({
+        data: { productId, ...sku },
+        select: { id: true },
+      }),
+    );
     // Stock only rises here, so the evaluation can raise the cycle but never
     // creates a notification.
-    await stockCycle.evaluate(transaction, productId, totalBefore, totalAfter);
+    await ledger.evaluate(transaction, transitions);
 
     return 'created';
   });

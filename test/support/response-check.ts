@@ -177,13 +177,13 @@ export function recordContractViolations(
     }
   };
 
-  const write = response.write;
+  const write = response.write.bind(response);
   response.write = function (this: Response, ...args: unknown[]) {
     collect(args);
     return Reflect.apply(write, this, args) as boolean;
   } as Response['write'];
 
-  const end = response.end;
+  const end = response.end.bind(response);
   response.end = function (this: Response, ...args: unknown[]) {
     if (typeof args[0] !== 'function') {
       collect(args);
