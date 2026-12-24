@@ -1685,6 +1685,131 @@ describe('Checkout and Stripe payments (e2e)', () => {
     ).resolves.toMatchObject({ stockQuantity: 1 });
   });
 
+  // Stripe may report one payment with two events, each with its own id.
+  const repeatOf = <Event extends { id: string }>(event: Event): Event => ({
+    ...event,
+    id: `evt_${randomUUID()}`,
+  });
+
+  const setStock = (skuId: string, stockQuantity: number) =>
+    prisma.productSku.update({
+      where: { id: skuId },
+      data: { stockQuantity },
+    });
+
+  const stockOf = async (skuId: string) =>
+    (await prisma.productSku.findUniqueOrThrow({ where: { id: skuId } }))
+      .stockQuantity;
+
+  const recordedRefunds = () =>
+    prisma.stripeWebhookEvent.count({
+      where: { refundPaymentIntentId: { not: null } },
+    });
+
+  const setUpLinkSale = async (stockQuantity: number) => {
+    const client = await createClient(prisma, {
+      email: 'link-repeat@example.com',
+    });
+    const { sku } = await createProductWithSku(prisma, {
+      isActive: true,
+      price: '25.00',
+      stockQuantity: 5,
+    });
+    await createPaymentLinkFor(sku.id);
+    await setStock(sku.id, stockQuantity);
+    const intentId = `pi_${randomUUID()}`;
+
+    return { sku, event: checkoutSessionEvent(client.email, intentId) };
+  };
+
+  it('creates no order when a refunded Payment Link sale is reported again after a restock', async () => {
+    const { sku, event } = await setUpLinkSale(1);
+    await postWebhook(event).expect(204);
+    await waitForRefund(event.id);
+    await setStock(sku.id, 10);
+
+    const repeated = repeatOf(event);
+    await postWebhook(repeated).expect(204);
+    const settled = await waitForProcessedEvent(repeated.id);
+    await runScan();
+    await settleRefunds();
+
+    expect(settled).toMatchObject({
+      orderId: null,
+      refundPaymentIntentId: null,
+      errorMessage:
+        'Checkout Session payment was already refunded; no order was created',
+    });
+    await expect(prisma.order.count()).resolves.toBe(0);
+    await expect(stockOf(sku.id)).resolves.toBe(10);
+    expect(refundPaymentIntent).toHaveBeenCalledTimes(1);
+  });
+
+  it('refunds a Payment Link sale once when two events report it at the same time', async () => {
+    const { sku, event } = await setUpLinkSale(1);
+    const repeated = repeatOf(event);
+
+    await Promise.all([
+      postWebhook(event).expect(204),
+      postWebhook(repeated).expect(204),
+    ]);
+    await runScan();
+    await waitForProcessedEvent(event.id);
+    await waitForProcessedEvent(repeated.id);
+    await settleRefunds();
+
+    await expect(prisma.order.count()).resolves.toBe(0);
+    await expect(stockOf(sku.id)).resolves.toBe(1);
+    await expect(recordedRefunds()).resolves.toBe(1);
+    expect(refundPaymentIntent).toHaveBeenCalledTimes(1);
+  });
+
+  it('refunds nothing when two events at the same time report the sale of the last units', async () => {
+    const { sku, event } = await setUpLinkSale(2);
+    const repeated = repeatOf(event);
+
+    await Promise.all([
+      postWebhook(event).expect(204),
+      postWebhook(repeated).expect(204),
+    ]);
+    await runScan();
+    await waitForProcessedEvent(event.id);
+    await waitForProcessedEvent(repeated.id);
+    await settleRefunds();
+
+    await expect(prisma.order.count()).resolves.toBe(1);
+    await expect(stockOf(sku.id)).resolves.toBe(0);
+    await expect(recordedRefunds()).resolves.toBe(0);
+    expect(refundPaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it('settles a repeated event of a cancelled and refunded order without a second refund', async () => {
+    const { sku, orderId } = await payOrderThatRanOutOfStock();
+    const event = paymentIntentEvent(orderId, 'pi_checkout', 3998);
+    await postWebhook(event).expect(204);
+    await waitForRefund(event.id);
+    await setStock(sku.id, 10);
+
+    const repeated = repeatOf(event);
+    await postWebhook(repeated).expect(204);
+    const settled = await waitForProcessedEvent(repeated.id);
+    await runScan();
+    await settleRefunds();
+
+    expect(settled).toMatchObject({
+      orderId,
+      refundPaymentIntentId: null,
+      errorMessage:
+        'Payment Intent was already refunded; no second refund was recorded',
+    });
+    await expect(
+      prisma.order.findUniqueOrThrow({ where: { id: orderId } }),
+    ).resolves.toMatchObject({ status: OrderStatus.CANCELLED, paidAt: null });
+    await expect(stockOf(sku.id)).resolves.toBe(10);
+    await expect(recordedRefunds()).resolves.toBe(1);
+    expect(refundPaymentIntent).toHaveBeenCalledTimes(1);
+  });
+
   it('refunds nothing for a Payment Link buyer with no client account', async () => {
     const { sku } = await createProductWithSku(prisma, {
       isActive: true,
