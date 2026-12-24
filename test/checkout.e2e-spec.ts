@@ -12,6 +12,7 @@ import {
   PAYMENT_LINK_SYNC_QUEUE,
   PAYMENT_REFUND_QUEUE,
   RECONCILIATION_QUEUE,
+  REFUND_EMAIL_QUEUE,
   SCAN_PENDING_JOB,
   STOCK_NOTIFICATION_QUEUE,
 } from '../src/notifications/stock-notification.queue';
@@ -1657,6 +1658,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
     expect(stored.reviewRequiredAt).toBeInstanceOf(Date);
     expect(stored.errorMessage).toContain('Insufficient stock');
     expect(stored.errorMessage).toContain('Stripe refund re_failed');
+    expect(sendMail).not.toHaveBeenCalled();
   });
 
   it('takes a payment Stripe reports as already refunded as refunded', async () => {
@@ -1994,6 +1996,143 @@ describe('Checkout and Stripe payments (e2e)', () => {
       expect(stored.errorMessage).toBe(message);
     },
   );
+
+  describe('the refund email', () => {
+    const waitForSettledEmail = async (stripeEventId: string) => {
+      for (let attempt = 0; attempt < 400; attempt += 1) {
+        const event = await prisma.stripeWebhookEvent.findUniqueOrThrow({
+          where: { stripeEventId },
+        });
+        if (event.refundEmailSettledAt) return event;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+
+      throw new Error(`Expected the refund email of ${stripeEventId}`);
+    };
+
+    // Waits for a scan and every email it enqueued, so a later assertion sees
+    // a second email if one was sent.
+    const scanAndSettleEmails = async () => {
+      await runScanAndSettle();
+      const emails = app.get<Queue>(getQueueToken(REFUND_EMAIL_QUEUE));
+      for (let attempt = 0; attempt < 400; attempt += 1) {
+        const counts = await emails.getJobCounts('waiting', 'active');
+        if (Object.values(counts).every((count) => count === 0)) return;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+
+      throw new Error('Expected the refund email queue to finish');
+    };
+
+    const refusal = (command: string) =>
+      Object.assign(new Error('550 address rejected'), {
+        code: 'EENVELOPE',
+        command,
+        responseCode: 550,
+      });
+
+    it('reaches the client of the order once, across a replay and a scan', async () => {
+      const { client, orderId } = await payOrderThatRanOutOfStock();
+      const event = paymentIntentEvent(orderId, 'pi_checkout', 3998);
+
+      await postWebhook(event).expect(204);
+      const settled = await waitForSettledEmail(event.id);
+      await postWebhook(event).expect(204);
+      await postWebhook(repeatOf(event)).expect(204);
+      await scanAndSettleEmails();
+
+      expect(settled.refundedAt).toBeInstanceOf(Date);
+      expect(sendMail).toHaveBeenCalledTimes(1);
+      expect(sendMail).toHaveBeenCalledWith({
+        to: client.email,
+        subject: 'Your payment was refunded',
+        text: expect.stringMatching(
+          new RegExp(`${orderId}.*39\\.98 USD.*5 to 10 business days`),
+        ) as string,
+      });
+    });
+
+    it('reaches the checkout email for a Payment Link sale', async () => {
+      const { event } = await setUpLinkSale(1);
+
+      await postWebhook(event).expect(204);
+      await waitForSettledEmail(event.id);
+
+      expect(sendMail).toHaveBeenCalledTimes(1);
+      expect(sendMail).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: 'link-repeat@example.com',
+          text: expect.stringContaining('50.00 USD') as string,
+        }),
+      );
+    });
+
+    it.each([
+      ['SMTP is down', new Error('smtp is down')],
+      ['SMTP refuses the sender', refusal('MAIL FROM')],
+    ])('is retried without a second refund when %s', async (_name, failure) => {
+      const { orderId } = await payOrderThatRanOutOfStock();
+      sendMail.mockRejectedValueOnce(failure);
+      const event = paymentIntentEvent(orderId, 'pi_checkout', 3998);
+
+      await postWebhook(event).expect(204);
+      // The job's own backoff retries it 2 s later.
+      await waitForSettledEmail(event.id);
+      await scanAndSettleEmails();
+
+      expect(sendMail).toHaveBeenCalledTimes(2);
+      expect(refundPaymentIntent).toHaveBeenCalledTimes(1);
+    });
+
+    it('is settled without a retry when SMTP refuses the recipient for good', async () => {
+      const { orderId } = await payOrderThatRanOutOfStock();
+      sendMail.mockRejectedValue(refusal('RCPT TO'));
+      const event = paymentIntentEvent(orderId, 'pi_checkout', 3998);
+
+      await postWebhook(event).expect(204);
+      await waitForSettledEmail(event.id);
+      await scanAndSettleEmails();
+
+      expect(sendMail).toHaveBeenCalledTimes(1);
+      expect(refundPaymentIntent).toHaveBeenCalledTimes(1);
+    });
+
+    it('is sent by the scan only for confirmed refunds that are unsettled and not in review', async () => {
+      const now = new Date();
+      const refunded = (name: string, state: object) => {
+        const intentId = `pi_${name}`;
+        const event = checkoutSessionEvent(`${name}@example.com`, intentId);
+
+        return {
+          stripeEventId: event.id,
+          eventType: event.type,
+          payload: event,
+          processedAt: now,
+          refundPaymentIntentId: intentId,
+          refundedAt: now,
+          ...state,
+        };
+      };
+      const missed = refunded('missed', {});
+      await prisma.stripeWebhookEvent.createMany({
+        data: [
+          refunded('earlier', { refundEmailSettledAt: now }),
+          refunded('reviewed', { reviewRequiredAt: now }),
+          missed,
+        ],
+      });
+
+      await runScan();
+      await waitForSettledEmail(missed.stripeEventId);
+      await scanAndSettleEmails();
+
+      expect(sendMail).toHaveBeenCalledTimes(1);
+      expect(sendMail).toHaveBeenCalledWith(
+        expect.objectContaining({ to: 'missed@example.com' }),
+      );
+      expect(refundPaymentIntent).not.toHaveBeenCalled();
+    });
+  });
 
   it('enforces payment authorization, validation, conflicts and safe provider failures', async () => {
     const manager = await createManager(prisma);
