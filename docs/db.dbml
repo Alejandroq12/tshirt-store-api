@@ -443,6 +443,7 @@ Table stripe_webhook_events {
   stripe_refund_id varchar(255)
   refunded_at timestamptz
   review_required_at timestamptz
+  refund_email_settled_at timestamptz
 
   Indexes {
     event_type [name: 'idx_webhook_type']
@@ -485,6 +486,10 @@ Table stripe_webhook_events {
     review_required_at is set when no retry can settle the event, or when Stripe
     could not make its refund, and error_message holds the reason. Clearing it
     hands the event back to the reconciliation scan.
+
+    refund_email_settled_at is set once the buyer's refund email is sent, or once
+    the SMTP server refuses the recipient for good. Partial index
+    idx_webhook_refund_email_pending supports the scan that re-enqueues the rest.
   '''
 }
 

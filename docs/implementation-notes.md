@@ -69,6 +69,11 @@ Intent.
 `stripe_webhook_events.review_required_at` column, so the counts above are
 unchanged.
 
+`20261224020000_stripe_event_refund_email` adds
+`stripe_webhook_events.refund_email_settled_at`, fills it for the refunds that
+had already finished, and adds the eleventh partial index,
+`idx_webhook_refund_email_pending`.
+
 ### Composite foreign keys in Prisma
 
 `sku_image_assignments` and `order_items` use composite foreign keys. Prisma
