@@ -57,8 +57,9 @@ Refunds are in scope for one case only (issue #21): a verified payment that
 cannot become an order because stock is insufficient, the product is inactive
 or retired, or the order was already cancelled. The webhook cancels the
 `pending` order, if there is one, and Stripe refunds the whole payment once.
-Every other webhook failure (another amount or currency, a buyer with no
-account) stays pending for a person to review.
+Once Stripe confirms the refund, the buyer gets one email about it. Every other
+webhook failure (another amount or currency, a buyer with no account) stays
+pending for a person to review.
 
 Not done on purpose: category management, manager sign-up, `GET /skus`,
 refunds for cancelling a paid order (stock is restored; money goes back through
