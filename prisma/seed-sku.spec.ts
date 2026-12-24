@@ -15,11 +15,10 @@ describe('seedSku', () => {
   const $queryRaw = jest.fn();
   const findUnique = jest.fn();
   const create = jest.fn();
-  const aggregate = jest.fn();
   const updateProduct = jest.fn();
   const transaction = {
     $queryRaw,
-    productSku: { findUnique, create, aggregate },
+    productSku: { findUnique, create },
     product: { update: updateProduct },
   };
   const prisma = {
@@ -36,14 +35,19 @@ describe('seedSku', () => {
   });
 
   it('starts a new low-stock cycle when the new SKU restocks the product', async () => {
-    aggregate
-      .mockResolvedValueOnce({ _sum: { stockQuantity: 2 } })
-      .mockResolvedValueOnce({ _sum: { stockQuantity: 12 } });
+    $queryRaw
+      .mockResolvedValueOnce([{ id: PRODUCT_ID }])
+      .mockResolvedValueOnce([{ productId: PRODUCT_ID, total: 2n }])
+      .mockResolvedValueOnce([{ productId: PRODUCT_ID, total: 12n }]);
 
     await expect(seedSku(prisma, PRODUCT_ID, SKU)).resolves.toBe('created');
 
-    const lock = ($queryRaw.mock.calls[0] as [{ sql: string }])[0];
-    expect(lock.sql).toContain('FOR UPDATE');
+    const [lock, before, after] = (
+      $queryRaw.mock.calls as [{ sql: string }][]
+    ).map(([query]) => query.sql);
+    expect(lock).toContain('FOR UPDATE');
+    expect(before).toContain('SUM(stock_quantity)');
+    expect(after).toContain('SUM(stock_quantity)');
     expect(create).toHaveBeenCalledWith({
       data: { productId: PRODUCT_ID, ...SKU },
       select: { id: true },
@@ -53,9 +57,9 @@ describe('seedSku', () => {
       data: { lowStockCycle: { increment: 1 } },
       select: { id: true },
     });
-    expect($queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
-      aggregate.mock.invocationCallOrder[0],
-    );
+    const [created] = create.mock.invocationCallOrder;
+    expect($queryRaw.mock.invocationCallOrder[1]).toBeLessThan(created);
+    expect($queryRaw.mock.invocationCallOrder[2]).toBeGreaterThan(created);
   });
 
   it('leaves an existing SKU, its price and its stock alone', async () => {
