@@ -80,7 +80,7 @@ src/orders/            snapshots, history, and status changes
 src/payments/          Payment Links, Payment Intents, and the Stripe webhook
 src/notifications/     stock-cycle/, delivery/, reconciliation/
 src/authorization/     CASL permissions
-src/security/          password-reset rate limit
+src/security/          sign-in and password-reset rate limits
 src/common/            validation and Problem Details errors
 src/config,logging/    validated configuration and safe logs
 src/prisma,mail,storage/ database, SMTP, and S3 adapters
@@ -372,10 +372,15 @@ Editor.
   more than 1,000 failed jobs in one queue, the oldest are trimmed and the next
   30 s scan adds them again at once.
 - Heroku Redis TLS is encrypted but does not verify the certificate chain.
-- Password-reset rate limits are stored per web dyno, not shared.
-- Only forgot-password and reset-password are rate limited, because the
-  contract declares 429 for those two alone. Sign-in and change-password
-  accept unlimited attempts; each costs one Argon2id hash.
+- Sign-in accepts 10 attempts per IP address every 15 minutes, successful ones
+  included; `LOGIN_RATE_LIMIT` and `LOGIN_RATE_TTL_SECONDS` change it. People
+  behind one address share that quota, and an attacker who spreads attempts
+  over many addresses is not stopped, because no limit follows the account:
+  one would let anybody lock a user out.
+- Rate limits are stored in the memory of the web dyno, so a restart clears
+  them and a second dyno would keep its own.
+- Change-password is not rate limited. It needs a valid session, and each
+  attempt costs one Argon2id hash.
 - The password-changed email is a queued job with five attempts. When Redis
   does not take the job within 2 s, it is sent once from memory, and a failed
   send is logged by its SMTP code and lost. A job Redis adds after that

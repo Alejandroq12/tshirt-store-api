@@ -198,6 +198,8 @@ specs live in `test/` as `*.e2e-spec.ts` with their own Jest config.
 - **Security is on by default.** `JwtAuthGuard` is registered as `APP_GUARD`
   from `AuthModule`, so every route is authenticated unless it opts out with
   `@Public()` or `@OptionalAuth()`.
+- **Sign-in and the two password-reset routes are rate limited** per IP address,
+  through `@LoginThrottle()` and `@PasswordResetThrottle()`.
 - **CASL rules are registered by the feature that owns them,** through a private
   `@Injectable()` registrar implementing `OnModuleInit` that calls
   `CaslAbilityFactory.register`. `src/authorization/` holds the mechanism and no

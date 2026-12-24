@@ -62,8 +62,8 @@ you have.
 
 13. `helmet()` and the CORS allow-list are applied in `configureApp`, so the
     e2e harness exercises the same configuration as production.
-14. The password-reset rate limit is applied to the reset routes and to nothing
-    else.
+14. The sign-in rate limit is applied to login, the password-reset one to the
+    two reset routes, and neither to anything else.
 15. Upload content type and size are checked before the file reaches storage.
 
 ## Report
