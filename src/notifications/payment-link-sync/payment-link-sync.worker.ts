@@ -11,7 +11,7 @@ import {
   PAYMENT_LINK_SYNC_QUEUE,
   type PaymentLinkSyncJob,
   SYNC_PAYMENT_LINK_JOB,
-} from '../stock-notification.queue';
+} from './payment-link-sync.queue';
 
 @Injectable()
 @Processor(PAYMENT_LINK_SYNC_QUEUE, { concurrency: 5 })

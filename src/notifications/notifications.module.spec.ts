@@ -3,8 +3,11 @@ import {
   STOCK_NOTIFICATION_QUEUE,
 } from './delivery/stock-notification.queue';
 import {
-  PASSWORD_CHANGED_QUEUE,
   PAYMENT_LINK_SYNC_QUEUE,
+  SYNC_PAYMENT_LINK_JOB,
+} from './payment-link-sync/payment-link-sync.queue';
+import {
+  PASSWORD_CHANGED_QUEUE,
   PAYMENT_REFUND_QUEUE,
   PROCESS_STRIPE_EVENT_JOB,
   RECONCILIATION_QUEUE,
@@ -14,7 +17,6 @@ import {
   SCAN_PENDING_JOB,
   SEND_PASSWORD_CHANGED_JOB,
   SEND_REFUND_EMAIL_JOB,
-  SYNC_PAYMENT_LINK_JOB,
 } from './stock-notification.queue';
 
 // Redis keeps jobs under these names across a deploy. A renamed queue leaves

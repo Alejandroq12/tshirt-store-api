@@ -8,7 +8,7 @@ import {
 import {
   type PaymentLinkSyncJob,
   SYNC_PAYMENT_LINK_JOB,
-} from '../stock-notification.queue';
+} from './payment-link-sync.queue';
 import { PaymentLinkSyncProducer } from './payment-link-sync.producer';
 
 const LINK_ID = '11111111-1111-4111-8111-111111111111';

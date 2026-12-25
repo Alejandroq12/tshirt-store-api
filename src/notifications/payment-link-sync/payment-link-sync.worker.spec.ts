@@ -6,7 +6,7 @@ import type { PrismaService } from '../../prisma/prisma.service';
 import {
   type PaymentLinkSyncJob,
   SYNC_PAYMENT_LINK_JOB,
-} from '../stock-notification.queue';
+} from './payment-link-sync.queue';
 import { PaymentLinkSyncWorker } from './payment-link-sync.worker';
 
 const LINK_ID = '11111111-1111-4111-8111-111111111111';
