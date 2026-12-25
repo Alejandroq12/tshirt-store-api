@@ -59,25 +59,10 @@ export class ReconciliationWorker extends WorkerHost {
   private async scanPending(): Promise<void> {
     const pendingStripeEvents = await this.claimAll(
       (after) =>
-        this.prisma.$queryRaw<PendingRow[]>(
-          Prisma.sql`
-            SELECT id
-            FROM stripe_webhook_events
-            WHERE processed_at IS NULL
-              AND review_required_at IS NULL
-            ${
-              after === null
-                ? Prisma.empty
-                : Prisma.sql`AND (created_at, id) > (
-                    SELECT created_at, id
-                    FROM stripe_webhook_events
-                    WHERE id = ${after}::uuid
-                  )`
-            }
-            ORDER BY created_at, id
-            LIMIT ${SCAN_PAGE_SIZE}
-            FOR UPDATE SKIP LOCKED
-          `,
+        this.stripeEventPage(
+          Prisma.sql`processed_at IS NULL
+              AND review_required_at IS NULL`,
+          after,
         ),
       (ids) => this.reconciliation.enqueueStripeEvents(ids),
     );
@@ -105,51 +90,21 @@ export class ReconciliationWorker extends WorkerHost {
     // or used up its attempts while Stripe was down.
     const unfinishedRefunds = await this.claimAll(
       (after) =>
-        this.prisma.$queryRaw<PendingRow[]>(
-          Prisma.sql`
-            SELECT id
-            FROM stripe_webhook_events
-            WHERE refund_payment_intent_id IS NOT NULL
+        this.stripeEventPage(
+          Prisma.sql`refund_payment_intent_id IS NOT NULL
               AND refunded_at IS NULL
-              AND review_required_at IS NULL
-            ${
-              after === null
-                ? Prisma.empty
-                : Prisma.sql`AND (created_at, id) > (
-                    SELECT created_at, id
-                    FROM stripe_webhook_events
-                    WHERE id = ${after}::uuid
-                  )`
-            }
-            ORDER BY created_at, id
-            LIMIT ${SCAN_PAGE_SIZE}
-            FOR UPDATE SKIP LOCKED
-          `,
+              AND review_required_at IS NULL`,
+          after,
         ),
       (ids) => this.refunds.enqueue(ids),
     );
     const unsentRefundEmails = await this.claimAll(
       (after) =>
-        this.prisma.$queryRaw<PendingRow[]>(
-          Prisma.sql`
-            SELECT id
-            FROM stripe_webhook_events
-            WHERE refunded_at IS NOT NULL
+        this.stripeEventPage(
+          Prisma.sql`refunded_at IS NOT NULL
               AND refund_email_settled_at IS NULL
-              AND review_required_at IS NULL
-            ${
-              after === null
-                ? Prisma.empty
-                : Prisma.sql`AND (created_at, id) > (
-                    SELECT created_at, id
-                    FROM stripe_webhook_events
-                    WHERE id = ${after}::uuid
-                  )`
-            }
-            ORDER BY created_at, id
-            LIMIT ${SCAN_PAGE_SIZE}
-            FOR UPDATE SKIP LOCKED
-          `,
+              AND review_required_at IS NULL`,
+          after,
         ),
       (ids) => this.refundEmails.enqueue(ids),
     );
@@ -173,6 +128,32 @@ export class ReconciliationWorker extends WorkerHost {
         'reconciliation scan completed',
       );
     }
+  }
+
+  // Oldest first. The condition is SQL written in this file, never input.
+  private stripeEventPage(
+    condition: Prisma.Sql,
+    after: string | null,
+  ): Promise<PendingRow[]> {
+    return this.prisma.$queryRaw<PendingRow[]>(
+      Prisma.sql`
+        SELECT id
+        FROM stripe_webhook_events
+        WHERE ${condition}
+        ${
+          after === null
+            ? Prisma.empty
+            : Prisma.sql`AND (created_at, id) > (
+                SELECT created_at, id
+                FROM stripe_webhook_events
+                WHERE id = ${after}::uuid
+              )`
+        }
+        ORDER BY created_at, id
+        LIMIT ${SCAN_PAGE_SIZE}
+        FOR UPDATE SKIP LOCKED
+      `,
+    );
   }
 
   /**
