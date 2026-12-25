@@ -16,7 +16,7 @@ import {
 import { transformException } from '@nestjs/platform-express/multer/multer/multer.utils';
 import { lastValueFrom, of, throwError } from 'rxjs';
 
-import { REQUIRED_ABILITIES } from '../authorization/decorators/check-abilities.decorator';
+import { REQUIRED_ABILITIES } from '../authorization/required-abilities';
 import { AbilitiesGuard } from '../authorization/guards/abilities.guard';
 import { ValidationProblemException } from '../common/problems';
 import { IMAGE_MAX_BYTES } from '../storage/image-upload.constants';

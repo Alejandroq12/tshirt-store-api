@@ -1,14 +1,10 @@
 import { applyDecorators, SetMetadata, UseGuards } from '@nestjs/common';
 
-import type { AppAction, AppSubjects } from '../ability.types';
 import { AbilitiesGuard } from '../guards/abilities.guard';
-
-export const REQUIRED_ABILITIES = 'casl:required-abilities';
-
-export interface RequiredAbility {
-  action: AppAction;
-  subject: AppSubjects;
-}
+import {
+  REQUIRED_ABILITIES,
+  type RequiredAbility,
+} from '../required-abilities';
 
 export const CheckAbilities = (
   ...abilities: RequiredAbility[]

@@ -7,7 +7,7 @@ import {
 import { validate } from 'class-validator';
 
 import type { SessionPrincipal } from '../auth/types/session-principal';
-import { REQUIRED_ABILITIES } from '../authorization/decorators/check-abilities.decorator';
+import { REQUIRED_ABILITIES } from '../authorization/required-abilities';
 import { AbilitiesGuard } from '../authorization/guards/abilities.guard';
 import { OrdersController } from './orders.controller';
 import {

@@ -11,7 +11,7 @@ import { CaslAbilityFactory } from '../casl-ability.factory';
 import {
   REQUIRED_ABILITIES,
   type RequiredAbility,
-} from '../decorators/check-abilities.decorator';
+} from '../required-abilities';
 import { AbilitiesGuard } from './abilities.guard';
 
 const MANAGER: SessionPrincipal = {

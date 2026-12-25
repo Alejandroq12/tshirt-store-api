@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common/constants';
 
 import type { SessionPrincipal } from '../auth/types/session-principal';
-import { REQUIRED_ABILITIES } from '../authorization/decorators/check-abilities.decorator';
+import { REQUIRED_ABILITIES } from '../authorization/required-abilities';
 import { AbilitiesGuard } from '../authorization/guards/abilities.guard';
 import { MyOrdersController } from './my-orders.controller';
 import { OrderStatusFilter } from './orders.dto';

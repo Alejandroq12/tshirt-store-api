@@ -3,7 +3,7 @@ import { ValidationProblemException } from '../common/problems';
 import { IS_OPTIONAL_AUTH } from '../auth/decorators/optional-auth.decorator';
 import type { SessionPrincipal } from '../auth/types/session-principal';
 import { AbilitiesGuard } from '../authorization/guards/abilities.guard';
-import { REQUIRED_ABILITIES } from '../authorization/decorators/check-abilities.decorator';
+import { REQUIRED_ABILITIES } from '../authorization/required-abilities';
 import { ProductsController } from './products.controller';
 import { ProductStatus, UpdateProductRequest } from './products.dto';
 import type { ProductsService } from './services/products.service';

@@ -9,10 +9,7 @@ import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 
 import { CaslAbilityFactory } from '../casl-ability.factory';
-import {
-  REQUIRED_ABILITIES,
-  RequiredAbility,
-} from '../decorators/check-abilities.decorator';
+import { REQUIRED_ABILITIES, RequiredAbility } from '../required-abilities';
 
 @Injectable()
 export class AbilitiesGuard implements CanActivate {
