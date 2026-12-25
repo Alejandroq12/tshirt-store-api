@@ -3,7 +3,7 @@ import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { OrderStatus, StockNotificationDropReason } from '@prisma/client';
 import type { Job } from 'bullmq';
 
-import { MailService } from '../../mail/mail.service';
+import { type EmailMessage, MailService } from '../../mail/mail.service';
 import { isRecipientRefused } from '../../mail/recipient-refusal';
 import { jobFailureLog } from '../queue/job-failure';
 import { retryWrite } from '../queue/retry-write';
@@ -16,18 +16,31 @@ import {
   type StockNotificationJob,
 } from './stock-notification.queue';
 
+const HTML_ENTITIES: Record<string, string> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+};
+
 const escapeHtml = (value: string): string =>
-  value.replace(
-    /[&<>"']/g,
-    (character) =>
-      ({
-        '&': '&amp;',
-        '<': '&lt;',
-        '>': '&gt;',
-        '"': '&quot;',
-        "'": '&#39;',
-      })[character]!,
-  );
+  value.replace(/[&<>"']/g, (character) => HTML_ENTITIES[character]);
+
+const lowStockEmail = (
+  to: string,
+  productName: string,
+  imageUrl: string,
+): EmailMessage => {
+  const htmlName = escapeHtml(productName);
+
+  return {
+    to,
+    subject: `${productName} is low in stock`,
+    text: `${productName} is low in stock. Product image: ${imageUrl}`,
+    html: `<p>${htmlName} is low in stock.</p><img src="${escapeHtml(imageUrl)}" alt="${htmlName}">`,
+  };
+};
 
 @Injectable()
 @Processor(STOCK_NOTIFICATION_QUEUE, { concurrency: 5 })
@@ -91,16 +104,14 @@ export class StockNotificationWorker extends WorkerHost {
     const image = notification.product.images[0];
     if (!image) throw new Error('Low-stock product has no fallback image');
 
-    const productName = escapeHtml(notification.product.name);
-    const imageUrl = escapeHtml(image.url);
-
     try {
-      await this.mail.send({
-        to: notification.client.email,
-        subject: `${notification.product.name} is low in stock`,
-        text: `${notification.product.name} is low in stock. Product image: ${image.url}`,
-        html: `<p>${productName} is low in stock.</p><img src="${imageUrl}" alt="${productName}">`,
-      });
+      await this.mail.send(
+        lowStockEmail(
+          notification.client.email,
+          notification.product.name,
+          image.url,
+        ),
+      );
     } catch (error) {
       // Retrying a refused recipient only repeats the refusal every five
       // minutes until the address changes.
