@@ -8,7 +8,7 @@ import { Prisma, type ProductSku, UserRole } from '@prisma/client';
 
 import type { SessionPrincipal } from '../../auth/types/session-principal';
 import type { EnvironmentVariables } from '../../config/env.validation';
-import { imageResponse } from '../../images/image-response';
+import { IMAGE_INCLUDE, imageResponse } from '../../images/image-response';
 import { StockLedgerService } from '../../notifications/stock-cycle/stock-ledger.service';
 import { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -22,26 +22,14 @@ const SKU_DETAIL_INCLUDE = {
       images: {
         where: { isFallback: true },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-        include: {
-          skuAssignments: {
-            orderBy: [{ createdAt: 'asc' }, { skuId: 'asc' }],
-            select: { skuId: true, isPrimary: true },
-          },
-        },
+        include: IMAGE_INCLUDE,
       },
     },
   },
   imageAssignments: {
     orderBy: [{ createdAt: 'asc' }, { imageId: 'asc' }],
     include: {
-      image: {
-        include: {
-          skuAssignments: {
-            orderBy: [{ createdAt: 'asc' }, { skuId: 'asc' }],
-            select: { skuId: true, isPrimary: true },
-          },
-        },
-      },
+      image: { include: IMAGE_INCLUDE },
     },
   },
 } satisfies Prisma.ProductSkuInclude;

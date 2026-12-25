@@ -8,7 +8,7 @@ import { Prisma, type Product, UserRole } from '@prisma/client';
 
 import type { SessionPrincipal } from '../../auth/types/session-principal';
 import type { EnvironmentVariables } from '../../config/env.validation';
-import { imageResponse } from '../../images/image-response';
+import { IMAGE_INCLUDE, imageResponse } from '../../images/image-response';
 import { isUniqueViolation } from '../../prisma/prisma-errors';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ON_SALE } from '../on-sale';
@@ -39,12 +39,7 @@ const PRODUCT_DETAIL_INCLUDE = {
   category: { select: { id: true, name: true, slug: true } },
   images: {
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-    include: {
-      skuAssignments: {
-        orderBy: [{ createdAt: 'asc' }, { skuId: 'asc' }],
-        select: { skuId: true, isPrimary: true },
-      },
-    },
+    include: IMAGE_INCLUDE,
   },
   skus: {
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
