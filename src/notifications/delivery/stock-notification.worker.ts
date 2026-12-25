@@ -6,6 +6,7 @@ import type { Job } from 'bullmq';
 import { MailService } from '../../mail/mail.service';
 import { isRecipientRefused } from '../../mail/recipient-refusal';
 import { jobFailureLog } from '../queue/job-failure';
+import { retryWrite } from '../queue/retry-write';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LOW_STOCK_THRESHOLD } from '../stock-cycle/stock-cycle.service';
 import {
@@ -26,12 +27,6 @@ const escapeHtml = (value: string): string =>
         "'": '&#39;',
       })[character]!,
   );
-
-// SMTP has accepted the email by the time sent_at is written. A failed write
-// that reaches BullMQ reruns the whole job, which sends the email again, so a
-// short database blip is retried here. The waits stay well inside BullMQ's
-// 30 s job lock.
-export const RECORD_SENT_RETRY_DELAYS_MS = [250, 1_000, 3_000] as const;
 
 @Injectable()
 @Processor(STOCK_NOTIFICATION_QUEUE, { concurrency: 5 })
@@ -179,18 +174,12 @@ export class StockNotificationWorker extends WorkerHost {
     sentAt: Date,
     stockAtSend: number,
   ): Promise<void> {
-    for (const delay of [...RECORD_SENT_RETRY_DELAYS_MS, null]) {
-      try {
-        await this.prisma.stockNotification.updateMany({
-          where: { id, sentAt: null },
-          data: { sentAt, stockAtSend },
-        });
-        return;
-      } catch (error) {
-        if (delay === null) throw error;
-        await new Promise((resolve) => setTimeout(resolve, delay));
-      }
-    }
+    await retryWrite(() =>
+      this.prisma.stockNotification.updateMany({
+        where: { id, sentAt: null },
+        data: { sentAt, stockAtSend },
+      }),
+    );
   }
 
   @OnWorkerEvent('failed')

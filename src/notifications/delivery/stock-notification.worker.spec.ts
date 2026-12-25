@@ -8,10 +8,8 @@ import {
   SEND_STOCK_NOTIFICATION_JOB,
   type StockNotificationJob,
 } from './stock-notification.queue';
-import {
-  RECORD_SENT_RETRY_DELAYS_MS,
-  StockNotificationWorker,
-} from './stock-notification.worker';
+import { RECORD_SENT_RETRY_DELAYS_MS } from '../queue/retry-write';
+import { StockNotificationWorker } from './stock-notification.worker';
 
 const NOTIFICATION_ID = '11111111-1111-4111-8111-111111111111';
 const CLIENT_ID = '22222222-2222-4222-8222-222222222222';

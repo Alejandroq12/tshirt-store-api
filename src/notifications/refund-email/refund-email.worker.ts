@@ -8,8 +8,8 @@ import { fromMinorUnits } from '../../common/money/minor-units';
 import { type EmailMessage, MailService } from '../../mail/mail.service';
 import { isRecipientRefused } from '../../mail/recipient-refusal';
 import { PrismaService } from '../../prisma/prisma.service';
-import { RECORD_SENT_RETRY_DELAYS_MS } from '../delivery/stock-notification.worker';
 import { jobFailureLog } from '../queue/job-failure';
+import { retryWrite } from '../queue/retry-write';
 import {
   REFUND_EMAIL_QUEUE,
   type RefundEmailJob,
@@ -115,21 +115,13 @@ export class RefundEmailWorker extends WorkerHost {
     };
   }
 
-  // SMTP may have accepted the email by now, and a failed write that reaches
-  // BullMQ sends it again, so a short database blip is retried here.
   private async settle(id: string): Promise<void> {
-    for (const delay of [...RECORD_SENT_RETRY_DELAYS_MS, null]) {
-      try {
-        await this.prisma.stripeWebhookEvent.updateMany({
-          where: { id, refundEmailSettledAt: null },
-          data: { refundEmailSettledAt: new Date() },
-        });
-        return;
-      } catch (error) {
-        if (delay === null) throw error;
-        await new Promise((resolve) => setTimeout(resolve, delay));
-      }
-    }
+    await retryWrite(() =>
+      this.prisma.stripeWebhookEvent.updateMany({
+        where: { id, refundEmailSettledAt: null },
+        data: { refundEmailSettledAt: new Date() },
+      }),
+    );
   }
 
   @OnWorkerEvent('failed')
