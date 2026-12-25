@@ -15,7 +15,7 @@ import {
   PAYMENT_REFUND_QUEUE,
   type PaymentRefundJob,
   REFUND_PAYMENT_JOB,
-} from '../stock-notification.queue';
+} from './payment-refund.queue';
 
 // Stripe took the request but returned no money. Its documentation asks for
 // another way to pay the buyer back, which a person has to choose:

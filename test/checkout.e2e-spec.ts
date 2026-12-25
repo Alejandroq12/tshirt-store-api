@@ -10,10 +10,10 @@ import Stripe from 'stripe';
 
 import { STOCK_NOTIFICATION_QUEUE } from '../src/notifications/delivery/stock-notification.queue';
 import { PAYMENT_LINK_SYNC_QUEUE } from '../src/notifications/payment-link-sync/payment-link-sync.queue';
+import { PAYMENT_REFUND_QUEUE } from '../src/notifications/payment-refund/payment-refund.queue';
+import { REFUND_EMAIL_QUEUE } from '../src/notifications/refund-email/refund-email.queue';
 import {
-  PAYMENT_REFUND_QUEUE,
   RECONCILIATION_QUEUE,
-  REFUND_EMAIL_QUEUE,
   SCAN_PENDING_JOB,
 } from '../src/notifications/stock-notification.queue';
 import { PaymentRefundProducer } from '../src/notifications/payment-refund/payment-refund.producer';

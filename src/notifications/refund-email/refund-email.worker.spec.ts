@@ -6,7 +6,7 @@ import type { PrismaService } from '../../prisma/prisma.service';
 import {
   type RefundEmailJob,
   SEND_REFUND_EMAIL_JOB,
-} from '../stock-notification.queue';
+} from './refund-email.queue';
 import { RefundEmailWorker } from './refund-email.worker';
 
 const EVENT_ID = '11111111-1111-4111-8111-111111111111';

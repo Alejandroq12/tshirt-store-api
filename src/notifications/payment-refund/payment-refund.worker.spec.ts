@@ -7,7 +7,7 @@ import type { PrismaService } from '../../prisma/prisma.service';
 import {
   type PaymentRefundJob,
   REFUND_PAYMENT_JOB,
-} from '../stock-notification.queue';
+} from './payment-refund.queue';
 import type { RefundEmailProducer } from '../refund-email/refund-email.producer';
 import { PaymentRefundWorker } from './payment-refund.worker';
 

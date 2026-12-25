@@ -8,7 +8,7 @@ import {
   PAYMENT_REFUND_QUEUE,
   type PaymentRefundJob,
   REFUND_PAYMENT_JOB,
-} from '../stock-notification.queue';
+} from './payment-refund.queue';
 
 @Injectable()
 export class PaymentRefundProducer {

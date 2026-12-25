@@ -7,16 +7,20 @@ import {
   SYNC_PAYMENT_LINK_JOB,
 } from './payment-link-sync/payment-link-sync.queue';
 import {
-  PASSWORD_CHANGED_QUEUE,
   PAYMENT_REFUND_QUEUE,
+  REFUND_PAYMENT_JOB,
+} from './payment-refund/payment-refund.queue';
+import {
+  REFUND_EMAIL_QUEUE,
+  SEND_REFUND_EMAIL_JOB,
+} from './refund-email/refund-email.queue';
+import {
+  PASSWORD_CHANGED_QUEUE,
   PROCESS_STRIPE_EVENT_JOB,
   RECONCILIATION_QUEUE,
   RECONCILIATION_SCHEDULER_ID,
-  REFUND_EMAIL_QUEUE,
-  REFUND_PAYMENT_JOB,
   SCAN_PENDING_JOB,
   SEND_PASSWORD_CHANGED_JOB,
-  SEND_REFUND_EMAIL_JOB,
 } from './stock-notification.queue';
 
 // Redis keeps jobs under these names across a deploy. A renamed queue leaves

@@ -14,7 +14,7 @@ import {
   REFUND_EMAIL_QUEUE,
   type RefundEmailJob,
   SEND_REFUND_EMAIL_JOB,
-} from '../stock-notification.queue';
+} from './refund-email.queue';
 
 const REFUND_SELECT = {
   id: true,

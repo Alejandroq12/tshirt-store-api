@@ -8,7 +8,7 @@ import {
 import {
   type PaymentRefundJob,
   REFUND_PAYMENT_JOB,
-} from '../stock-notification.queue';
+} from './payment-refund.queue';
 import { PaymentRefundProducer } from './payment-refund.producer';
 
 const EVENT_ID = '11111111-1111-4111-8111-111111111111';

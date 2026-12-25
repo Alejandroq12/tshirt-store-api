@@ -14,11 +14,11 @@ import { RefundEmailWorker } from './refund-email/refund-email.worker';
 import { ReconciliationProducer } from './reconciliation/reconciliation.producer';
 import { STOCK_NOTIFICATION_QUEUE } from './delivery/stock-notification.queue';
 import { PAYMENT_LINK_SYNC_QUEUE } from './payment-link-sync/payment-link-sync.queue';
+import { PAYMENT_REFUND_QUEUE } from './payment-refund/payment-refund.queue';
+import { REFUND_EMAIL_QUEUE } from './refund-email/refund-email.queue';
 import {
   PASSWORD_CHANGED_QUEUE,
-  PAYMENT_REFUND_QUEUE,
   RECONCILIATION_QUEUE,
-  REFUND_EMAIL_QUEUE,
 } from './stock-notification.queue';
 import { StockCycleService } from './stock-cycle/stock-cycle.service';
 import { StockLedgerService } from './stock-cycle/stock-ledger.service';
