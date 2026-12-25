@@ -9,6 +9,7 @@ import { StockLedgerService } from '../../notifications/stock-cycle/stock-ledger
 import type { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
 import type { PaymentRefundProducer } from '../../notifications/payment-refund/payment-refund.producer';
 import type { PrismaService } from '../../prisma/prisma.service';
+import { PaidStockService } from './settlement/paid-stock.service';
 import { StripeWebhookService } from './stripe-webhook.service';
 import type { StripeClient } from './stripe.client';
 
@@ -208,10 +209,12 @@ describe('StripeWebhookService', () => {
     executeRaw.mock.calls
       .map(([query]: [Prisma.Sql]) => query)
       .filter((query) => query.strings.join('').includes(`UPDATE ${table}`));
+  const ledger = new StockLedgerService(stockCycle);
   const service = new StripeWebhookService(
     prisma,
     stripe,
-    new StockLedgerService(stockCycle),
+    ledger,
+    new PaidStockService(ledger),
     notifications,
     refunds,
     {

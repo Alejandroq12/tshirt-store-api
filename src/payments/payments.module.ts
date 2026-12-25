@@ -12,6 +12,7 @@ import { PaymentIntentsController } from './payment-intents.controller';
 import { PaymentLinksController } from './payment-links.controller';
 import { PaymentLinkAvailabilityService } from './services/payment-link-availability.service';
 import { PaymentsService } from './services/payments.service';
+import { PaidStockService } from './services/settlement/paid-stock.service';
 import { StripeWebhookController } from './stripe-webhook.controller';
 import { StripeWebhookService } from './services/stripe-webhook.service';
 import { StripeClient } from './services/stripe.client';
@@ -39,6 +40,7 @@ class PaymentsAbilityRegistrar implements OnModuleInit {
     PaymentsService,
     PaymentLinkAvailabilityService,
     StripeWebhookService,
+    PaidStockService,
     StripeClient,
     ReconciliationWorker,
     PaymentLinkSyncWorker,

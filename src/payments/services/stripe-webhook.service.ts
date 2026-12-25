@@ -7,24 +7,23 @@ import type Stripe from 'stripe';
 import { takePaidItems } from '../../cart/paid-items';
 import { fromMinorUnits, toMinorUnits } from '../../common/money/minor-units';
 import type { EnvironmentVariables } from '../../config/env.validation';
-import {
-  StockLedgerService,
-  type StockTransition,
-} from '../../notifications/stock-cycle/stock-ledger.service';
+import { StockLedgerService } from '../../notifications/stock-cycle/stock-ledger.service';
 import { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
 import { PaymentRefundProducer } from '../../notifications/payment-refund/payment-refund.producer';
 import { isUniqueViolation } from '../../prisma/prisma-errors';
 import { PrismaService } from '../../prisma/prisma.service';
-import { isOnSale } from '../../products/on-sale';
 import {
   FinalPaymentFailure,
-  finalFailure,
   isDueForReview,
   mismatchFailure,
   missingDataFailure,
   PaymentReviewFailure,
   temporaryFailure,
 } from './settlement/payment-failures';
+import {
+  PaidStockService,
+  type StockMutation,
+} from './settlement/paid-stock.service';
 import { StripeClient } from './stripe.client';
 
 const PAYMENT_LINK_SELECT = {
@@ -48,40 +47,12 @@ const ORDER_FOR_PAYMENT_SELECT = {
   },
 } satisfies Prisma.OrderSelect;
 
-const INVENTORY_SELECT = {
-  id: true,
-  productId: true,
-  skuCode: true,
-  size: true,
-  color: true,
-  price: true,
-  stockQuantity: true,
-  product: {
-    select: { name: true, isActive: true, deletedAt: true },
-  },
-} satisfies Prisma.ProductSkuSelect;
-
-type InventorySku = Prisma.ProductSkuGetPayload<{
-  select: typeof INVENTORY_SELECT;
-}>;
-
-interface StockLine {
-  skuId: string;
-  productId: string;
-  quantity: number;
-}
-
 interface ProcessedPayment {
   orderId: string | null;
   notificationIds: string[];
   reason?: string;
   // Set when the payment can never become an order and Stripe must refund it.
   refundPaymentIntentId?: string;
-}
-
-interface StockMutation {
-  inventory: Map<string, InventorySku>;
-  transitions: StockTransition[];
 }
 
 type SupportedStripeEvent =
@@ -111,6 +82,7 @@ export class StripeWebhookService {
     private readonly prisma: PrismaService,
     private readonly stripe: StripeClient,
     private readonly ledger: StockLedgerService,
+    private readonly paidStock: PaidStockService,
     private readonly notifications: StockNotificationProducer,
     private readonly refunds: PaymentRefundProducer,
     config: ConfigService<EnvironmentVariables, true>,
@@ -349,10 +321,10 @@ export class StripeWebhookService {
       };
     }
 
-    await this.lockStock(transaction, order.items);
+    await this.paidStock.lock(transaction, order.items);
     let stock: StockMutation;
     try {
-      stock = await this.decrementStock(transaction, order.items);
+      stock = await this.paidStock.take(transaction, order.items);
     } catch (error) {
       if (!(error instanceof FinalPaymentFailure)) throw error;
       return this.cancelForRefund(transaction, order.id, intent.id, error);
@@ -476,7 +448,7 @@ export class StripeWebhookService {
         quantity: link.quantity,
       },
     ];
-    await this.lockStock(transaction, lines);
+    await this.paidStock.lock(transaction, lines);
     // Another event of this payment may have settled it while this one waited
     // for the lock, so both outcomes are read again under it. Without that, a
     // sale of the last units would be refunded by the second event.
@@ -487,7 +459,7 @@ export class StripeWebhookService {
 
     let stock: StockMutation;
     try {
-      stock = await this.decrementStock(transaction, lines);
+      stock = await this.paidStock.take(transaction, lines);
     } catch (error) {
       if (!(error instanceof FinalPaymentFailure)) throw error;
       return this.settleLinkSaleForRefund(session, error);
@@ -591,58 +563,5 @@ export class StripeWebhookService {
       reason: `${failure.message}; no order was created and the payment is refunded`,
       refundPaymentIntentId: paymentIntentId,
     };
-  }
-
-  private async lockStock(
-    transaction: Prisma.TransactionClient,
-    lines: StockLine[],
-  ): Promise<void> {
-    if (lines.length === 0) {
-      throw temporaryFailure('Payment has no order lines');
-    }
-
-    await this.ledger.lock(
-      transaction,
-      lines.map(({ productId }) => productId),
-      lines.map(({ skuId }) => skuId),
-    );
-  }
-
-  // Expects the lines to be locked by lockStock.
-  private async decrementStock(
-    transaction: Prisma.TransactionClient,
-    lines: StockLine[],
-  ): Promise<StockMutation> {
-    const productIds = lines.map(({ productId }) => productId);
-    const inventory = await transaction.productSku.findMany({
-      where: { id: { in: lines.map(({ skuId }) => skuId) } },
-      select: INVENTORY_SELECT,
-    });
-    const bySku = new Map(inventory.map((sku) => [sku.id, sku]));
-
-    for (const line of lines) {
-      const sku = bySku.get(line.skuId);
-      if (!sku || sku.productId !== line.productId) {
-        throw temporaryFailure('Payment SKU was not found');
-      }
-      if (!isOnSale(sku.product)) {
-        throw finalFailure('Payment product is not active');
-      }
-      if (sku.stockQuantity < line.quantity) {
-        throw finalFailure(`Insufficient stock for SKU ${line.skuId}`);
-      }
-    }
-
-    const { transitions } = await this.ledger.measure(
-      transaction,
-      productIds,
-      () =>
-        this.ledger.move(
-          transaction,
-          lines.map(({ skuId, quantity }) => ({ skuId, quantity: -quantity })),
-        ),
-    );
-
-    return { inventory: bySku, transitions };
   }
 }
