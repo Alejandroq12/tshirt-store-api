@@ -475,7 +475,7 @@ describe('OrdersService', () => {
       take: 20,
       include: { items: { orderBy: { id: 'asc' } } },
     });
-    expect(orderCount).toHaveBeenCalledWith();
+    expect(orderCount).toHaveBeenCalledWith({ where: undefined });
   });
 
   it('lists every owned status in newest-first order and counts that page', async () => {

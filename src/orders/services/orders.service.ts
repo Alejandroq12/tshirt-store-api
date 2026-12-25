@@ -118,6 +118,52 @@ const orderTotalProblem = (): ProblemException =>
     detail: `The cart total exceeds ${MAX_AMOUNT}, the largest amount an order can hold.`,
   });
 
+// An inclusive range that names only the bounds the query gave, or nothing when
+// it gave none.
+const inclusiveRange = <Bound>(
+  gte: Bound | undefined,
+  lte: Bound | undefined,
+): { gte?: Bound; lte?: Bound } | undefined =>
+  gte === undefined && lte === undefined
+    ? undefined
+    : {
+        ...(gte === undefined ? {} : { gte }),
+        ...(lte === undefined ? {} : { lte }),
+      };
+
+const historyWhere = (
+  { from, to, minPrice, maxPrice, status }: ListMyOrdersQuery,
+  clientId: string,
+): Prisma.OrderWhereInput => {
+  const createdAt = inclusiveRange(
+    from === undefined ? undefined : new Date(from),
+    to === undefined ? undefined : new Date(to),
+  );
+  if (createdAt?.gte && createdAt.lte && createdAt.gte > createdAt.lte) {
+    throw new ValidationProblemException([
+      { field: 'to', message: 'Must not be earlier than from.' },
+    ]);
+  }
+
+  const totalAmount = inclusiveRange(minPrice, maxPrice);
+  if (
+    minPrice !== undefined &&
+    maxPrice !== undefined &&
+    new Prisma.Decimal(minPrice).greaterThan(maxPrice)
+  ) {
+    throw new ValidationProblemException([
+      { field: 'maxPrice', message: 'Must not be less than minPrice.' },
+    ]);
+  }
+
+  return {
+    clientId,
+    ...(createdAt ? { createdAt } : {}),
+    ...(status === undefined ? {} : { status: PRISMA_STATUS[status] }),
+    ...(totalAmount ? { totalAmount } : {}),
+  };
+};
+
 @Injectable()
 export class OrdersService {
   private readonly logger = new Logger(OrdersService.name);
@@ -209,82 +255,14 @@ export class OrdersService {
   }
 
   async list(query: ListOrdersQuery): Promise<OrderPageResponse> {
-    const [orders, total] = await this.prisma.$transaction([
-      this.prisma.order.findMany({
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        skip: query.offset,
-        take: query.limit,
-        include: ORDER_INCLUDE,
-      }),
-      this.prisma.order.count(),
-    ]);
-
-    return {
-      items: orders.map((order) => this.orderResponse(order)),
-      pagination: { limit: query.limit, offset: query.offset, total },
-    };
+    return this.page(query);
   }
 
   async listMine(
     query: ListMyOrdersQuery,
     user: SessionPrincipal,
   ): Promise<OrderPageResponse> {
-    const from = query.from === undefined ? undefined : new Date(query.from);
-    const to = query.to === undefined ? undefined : new Date(query.to);
-
-    if (from && to && from > to) {
-      throw new ValidationProblemException([
-        { field: 'to', message: 'Must not be earlier than from.' },
-      ]);
-    }
-    if (
-      query.minPrice !== undefined &&
-      query.maxPrice !== undefined &&
-      new Prisma.Decimal(query.minPrice).greaterThan(query.maxPrice)
-    ) {
-      throw new ValidationProblemException([
-        { field: 'maxPrice', message: 'Must not be less than minPrice.' },
-      ]);
-    }
-
-    const where: Prisma.OrderWhereInput = {
-      clientId: user.id,
-      ...(from || to
-        ? {
-            createdAt: {
-              ...(from ? { gte: from } : {}),
-              ...(to ? { lte: to } : {}),
-            },
-          }
-        : {}),
-      ...(query.status === undefined
-        ? {}
-        : { status: PRISMA_STATUS[query.status] }),
-      ...(query.minPrice !== undefined || query.maxPrice !== undefined
-        ? {
-            totalAmount: {
-              ...(query.minPrice === undefined ? {} : { gte: query.minPrice }),
-              ...(query.maxPrice === undefined ? {} : { lte: query.maxPrice }),
-            },
-          }
-        : {}),
-    };
-
-    const [orders, total] = await this.prisma.$transaction([
-      this.prisma.order.findMany({
-        where,
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        skip: query.offset,
-        take: query.limit,
-        include: ORDER_INCLUDE,
-      }),
-      this.prisma.order.count({ where }),
-    ]);
-
-    return {
-      items: orders.map((order) => this.orderResponse(order)),
-      pagination: { limit: query.limit, offset: query.offset, total },
-    };
+    return this.page(query, historyWhere(query, user.id));
   }
 
   async updateStatus(
@@ -363,6 +341,27 @@ export class OrdersService {
       await this.cancelPaymentIntent(orderId, result.openIntentId);
     }
     return this.orderResponse(result.order);
+  }
+
+  private async page(
+    { limit, offset }: ListOrdersQuery,
+    where?: Prisma.OrderWhereInput,
+  ): Promise<OrderPageResponse> {
+    const [orders, total] = await this.prisma.$transaction([
+      this.prisma.order.findMany({
+        where,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: offset,
+        take: limit,
+        include: ORDER_INCLUDE,
+      }),
+      this.prisma.order.count({ where }),
+    ]);
+
+    return {
+      items: orders.map((order) => this.orderResponse(order)),
+      pagination: { limit, offset, total },
+    };
   }
 
   // Runs after commit, so a Stripe outage never holds row locks or undoes the
