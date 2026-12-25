@@ -1,7 +1,9 @@
 import { IsString } from 'class-validator';
 
-import { MaxCodePoints } from '../common/validation/max-code-points.decorator';
-import { MinCodePoints } from '../common/validation/min-code-points.decorator';
+import {
+  MaxCodePoints,
+  MinCodePoints,
+} from '../common/validation/code-points.decorator';
 import {
   IsWellFormedEmail,
   WellFormedText,

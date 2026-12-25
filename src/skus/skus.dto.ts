@@ -1,8 +1,10 @@
 import { IsInt, IsString, IsUUID, Matches, Max, Min } from 'class-validator';
 
 import { INT4_MAX } from '../common/validation/int4';
-import { MaxCodePoints } from '../common/validation/max-code-points.decorator';
-import { MinCodePoints } from '../common/validation/min-code-points.decorator';
+import {
+  MaxCodePoints,
+  MinCodePoints,
+} from '../common/validation/code-points.decorator';
 import { OptionalProperty } from '../common/validation/optional-property.decorator';
 import { WellFormedText } from '../common/validation/well-formed-text.decorator';
 

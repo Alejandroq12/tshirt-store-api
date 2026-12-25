@@ -8,8 +8,10 @@ import {
 } from 'class-validator';
 
 import { IntegerQuery } from '../common/validation/integer-query.decorator';
-import { MaxCodePoints } from '../common/validation/max-code-points.decorator';
-import { MinCodePoints } from '../common/validation/min-code-points.decorator';
+import {
+  MaxCodePoints,
+  MinCodePoints,
+} from '../common/validation/code-points.decorator';
 import { OptionalProperty } from '../common/validation/optional-property.decorator';
 import { WellFormedText } from '../common/validation/well-formed-text.decorator';
 
