@@ -118,6 +118,11 @@ const orderTotalProblem = (): ProblemException =>
     detail: `The cart total exceeds ${MAX_AMOUNT}, the largest amount an order can hold.`,
   });
 
+// A manager reaches every order, a client only their own. An order outside it
+// answers 404, so its existence is not revealed.
+const visibleOrderWhere = (user: SessionPrincipal): Prisma.OrderWhereInput =>
+  user.role === UserRole.MANAGER ? {} : { clientId: user.id };
+
 // An inclusive range that names only the bounds the query gave, or nothing when
 // it gave none.
 const inclusiveRange = <Bound>(
@@ -245,7 +250,7 @@ export class OrdersService {
     const order = await this.prisma.order.findFirst({
       where: {
         id: orderId,
-        ...(user.role === UserRole.MANAGER ? {} : { clientId: user.id }),
+        ...visibleOrderWhere(user),
       },
       include: ORDER_INCLUDE,
     });
@@ -284,7 +289,7 @@ export class OrdersService {
       const current = await transaction.order.findFirst({
         where: {
           id: orderId,
-          ...(user.role === UserRole.MANAGER ? {} : { clientId: user.id }),
+          ...visibleOrderWhere(user),
         },
         include: ORDER_INCLUDE,
       });
