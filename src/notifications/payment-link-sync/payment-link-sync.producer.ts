@@ -2,12 +2,11 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import type { Job, Queue } from 'bullmq';
 
-import { withEnqueueTimeout } from '../enqueue-timeout';
+import { withEnqueueTimeout } from '../queue/enqueue-timeout';
+import { isDueForRetry, RETRYABLE_JOB_OPTIONS } from '../queue/job-options';
 import {
-  isDueForRetry,
   PAYMENT_LINK_SYNC_QUEUE,
   type PaymentLinkSyncJob,
-  RETRYABLE_JOB_OPTIONS,
   SYNC_PAYMENT_LINK_JOB,
 } from '../stock-notification.queue';
 

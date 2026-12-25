@@ -3,9 +3,11 @@ import type { Queue } from 'bullmq';
 
 import {
   FAILED_JOB_RETRY_AFTER_MS,
+  RETRYABLE_JOB_OPTIONS,
+} from '../queue/job-options';
+import {
   type PaymentRefundJob,
   REFUND_PAYMENT_JOB,
-  RETRYABLE_JOB_OPTIONS,
 } from '../stock-notification.queue';
 import { PaymentRefundProducer } from './payment-refund.producer';
 

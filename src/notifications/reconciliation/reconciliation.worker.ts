@@ -6,7 +6,7 @@ import type { Job } from 'bullmq';
 import { PaymentLinkAvailabilityService } from '../../payments/services/payment-link-availability.service';
 import { StripeWebhookService } from '../../payments/services/stripe-webhook.service';
 import { PrismaService } from '../../prisma/prisma.service';
-import { jobFailureLog } from '../job-failure';
+import { jobFailureLog } from '../queue/job-failure';
 import { PaymentLinkSyncProducer } from '../payment-link-sync/payment-link-sync.producer';
 import { PaymentRefundProducer } from '../payment-refund/payment-refund.producer';
 import { RefundEmailProducer } from '../refund-email/refund-email.producer';

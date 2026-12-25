@@ -9,7 +9,7 @@ import { type EmailMessage, MailService } from '../../mail/mail.service';
 import { isRecipientRefused } from '../../mail/recipient-refusal';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RECORD_SENT_RETRY_DELAYS_MS } from '../delivery/stock-notification.worker';
-import { jobFailureLog } from '../job-failure';
+import { jobFailureLog } from '../queue/job-failure';
 import {
   REFUND_EMAIL_QUEUE,
   type RefundEmailJob,

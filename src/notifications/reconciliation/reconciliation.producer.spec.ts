@@ -1,14 +1,16 @@
 import { Logger } from '@nestjs/common';
 import type { Queue } from 'bullmq';
 
-import { ENQUEUE_TIMEOUT_MS } from '../enqueue-timeout';
+import { ENQUEUE_TIMEOUT_MS } from '../queue/enqueue-timeout';
 import { ReconciliationProducer } from './reconciliation.producer';
 import {
   FAILED_JOB_RETRY_AFTER_MS,
+  RETRYABLE_JOB_OPTIONS,
+} from '../queue/job-options';
+import {
   PROCESS_STRIPE_EVENT_JOB,
   RECONCILIATION_INTERVAL_MS,
   RECONCILIATION_SCHEDULER_ID,
-  RETRYABLE_JOB_OPTIONS,
   SCAN_PENDING_JOB,
   type StripeReconciliationJob,
 } from '../stock-notification.queue';

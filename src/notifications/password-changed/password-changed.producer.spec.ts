@@ -1,9 +1,9 @@
 import type { Queue } from 'bullmq';
 
-import { ENQUEUE_TIMEOUT_MS } from '../enqueue-timeout';
+import { ENQUEUE_TIMEOUT_MS } from '../queue/enqueue-timeout';
+import { RETRYABLE_JOB_OPTIONS } from '../queue/job-options';
 import {
   type PasswordChangedJob,
-  RETRYABLE_JOB_OPTIONS,
   SEND_PASSWORD_CHANGED_JOB,
 } from '../stock-notification.queue';
 import { PasswordChangedProducer } from './password-changed.producer';

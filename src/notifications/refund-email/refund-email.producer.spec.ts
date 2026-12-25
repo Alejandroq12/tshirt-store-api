@@ -3,9 +3,11 @@ import type { Queue } from 'bullmq';
 
 import {
   FAILED_JOB_RETRY_AFTER_MS,
+  RETRYABLE_JOB_OPTIONS,
+} from '../queue/job-options';
+import {
   type RefundEmailJob,
   SEND_REFUND_EMAIL_JOB,
-  RETRYABLE_JOB_OPTIONS,
 } from '../stock-notification.queue';
 import { RefundEmailProducer } from './refund-email.producer';
 

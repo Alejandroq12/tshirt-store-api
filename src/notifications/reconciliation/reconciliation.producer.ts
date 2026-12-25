@@ -2,14 +2,13 @@ import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import type { Job, Queue } from 'bullmq';
 
-import { withEnqueueTimeout } from '../enqueue-timeout';
+import { withEnqueueTimeout } from '../queue/enqueue-timeout';
+import { isDueForRetry, RETRYABLE_JOB_OPTIONS } from '../queue/job-options';
 import {
-  isDueForRetry,
   PROCESS_STRIPE_EVENT_JOB,
   RECONCILIATION_INTERVAL_MS,
   RECONCILIATION_QUEUE,
   RECONCILIATION_SCHEDULER_ID,
-  RETRYABLE_JOB_OPTIONS,
   SCAN_PENDING_JOB,
   type StripeReconciliationJob,
 } from '../stock-notification.queue';

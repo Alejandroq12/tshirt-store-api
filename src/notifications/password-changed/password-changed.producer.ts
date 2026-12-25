@@ -2,11 +2,11 @@ import { Injectable } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import type { Queue } from 'bullmq';
 
-import { withEnqueueTimeout } from '../enqueue-timeout';
+import { withEnqueueTimeout } from '../queue/enqueue-timeout';
+import { RETRYABLE_JOB_OPTIONS } from '../queue/job-options';
 import {
   PASSWORD_CHANGED_QUEUE,
   type PasswordChangedJob,
-  RETRYABLE_JOB_OPTIONS,
   SEND_PASSWORD_CHANGED_JOB,
 } from '../stock-notification.queue';
 

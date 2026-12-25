@@ -3,8 +3,10 @@ import type { Queue } from 'bullmq';
 
 import {
   FAILED_JOB_RETRY_AFTER_MS,
-  type PaymentLinkSyncJob,
   RETRYABLE_JOB_OPTIONS,
+} from '../queue/job-options';
+import {
+  type PaymentLinkSyncJob,
   SYNC_PAYMENT_LINK_JOB,
 } from '../stock-notification.queue';
 import { PaymentLinkSyncProducer } from './payment-link-sync.producer';

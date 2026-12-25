@@ -5,7 +5,7 @@ import type { Job } from 'bullmq';
 
 import { MailService } from '../../mail/mail.service';
 import { isRecipientRefused } from '../../mail/recipient-refusal';
-import { jobFailureLog } from '../job-failure';
+import { jobFailureLog } from '../queue/job-failure';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LOW_STOCK_THRESHOLD } from '../stock-cycle/stock-cycle.service';
 import {

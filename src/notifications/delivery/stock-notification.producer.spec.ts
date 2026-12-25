@@ -1,11 +1,13 @@
 import { Logger } from '@nestjs/common';
 import type { Queue } from 'bullmq';
 
-import { ENQUEUE_TIMEOUT_MS } from '../enqueue-timeout';
+import { ENQUEUE_TIMEOUT_MS } from '../queue/enqueue-timeout';
 
 import {
   FAILED_JOB_RETRY_AFTER_MS,
   RETRYABLE_JOB_OPTIONS,
+} from '../queue/job-options';
+import {
   SEND_STOCK_NOTIFICATION_JOB,
   type StockNotificationJob,
 } from '../stock-notification.queue';

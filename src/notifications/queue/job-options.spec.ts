@@ -1,7 +1,4 @@
-import {
-  FAILED_JOB_RETRY_AFTER_MS,
-  isDueForRetry,
-} from './stock-notification.queue';
+import { FAILED_JOB_RETRY_AFTER_MS, isDueForRetry } from './job-options';
 
 describe('isDueForRetry', () => {
   const NOW = 1_800_000_000_000;

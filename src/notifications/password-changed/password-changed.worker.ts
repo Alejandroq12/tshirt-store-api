@@ -4,7 +4,7 @@ import type { Job } from 'bullmq';
 
 import { MailService } from '../../mail/mail.service';
 import { PrismaService } from '../../prisma/prisma.service';
-import { jobFailureLog } from '../job-failure';
+import { jobFailureLog } from '../queue/job-failure';
 import {
   PASSWORD_CHANGED_QUEUE,
   type PasswordChangedJob,

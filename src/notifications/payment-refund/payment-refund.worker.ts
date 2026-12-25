@@ -9,7 +9,7 @@ import {
   StripeClient,
 } from '../../payments/services/stripe.client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { jobFailureLog } from '../job-failure';
+import { jobFailureLog } from '../queue/job-failure';
 import { RefundEmailProducer } from '../refund-email/refund-email.producer';
 import {
   PAYMENT_REFUND_QUEUE,
