@@ -17,7 +17,7 @@ import { PAYMENT_LINK_SYNC_QUEUE } from './payment-link-sync/payment-link-sync.q
 import { PAYMENT_REFUND_QUEUE } from './payment-refund/payment-refund.queue';
 import { REFUND_EMAIL_QUEUE } from './refund-email/refund-email.queue';
 import { PASSWORD_CHANGED_QUEUE } from './password-changed/password-changed.queue';
-import { RECONCILIATION_QUEUE } from './stock-notification.queue';
+import { RECONCILIATION_QUEUE } from './reconciliation/reconciliation.queue';
 import { StockCycleService } from './stock-cycle/stock-cycle.service';
 import { StockLedgerService } from './stock-cycle/stock-ledger.service';
 import { StockNotificationProducer } from './delivery/stock-notification.producer';

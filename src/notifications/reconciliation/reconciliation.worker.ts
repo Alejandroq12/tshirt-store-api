@@ -16,7 +16,7 @@ import {
   RECONCILIATION_QUEUE,
   SCAN_PENDING_JOB,
   type StripeReconciliationJob,
-} from '../stock-notification.queue';
+} from './reconciliation.queue';
 import { StockNotificationProducer } from '../delivery/stock-notification.producer';
 
 export const SCAN_PAGE_SIZE = 100;

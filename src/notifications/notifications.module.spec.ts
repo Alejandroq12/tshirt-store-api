@@ -23,7 +23,7 @@ import {
   RECONCILIATION_QUEUE,
   RECONCILIATION_SCHEDULER_ID,
   SCAN_PENDING_JOB,
-} from './stock-notification.queue';
+} from './reconciliation/reconciliation.queue';
 
 // Redis keeps jobs under these names across a deploy. A renamed queue leaves
 // its waiting jobs with no worker, a renamed job is rejected by its worker, and

@@ -11,7 +11,7 @@ import {
   RECONCILIATION_SCHEDULER_ID,
   SCAN_PENDING_JOB,
   type StripeReconciliationJob,
-} from '../stock-notification.queue';
+} from './reconciliation.queue';
 
 type ReconciliationJob = StripeReconciliationJob | Record<string, never>;
 

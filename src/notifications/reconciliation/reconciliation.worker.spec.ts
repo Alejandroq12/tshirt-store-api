@@ -10,7 +10,7 @@ import {
   PROCESS_STRIPE_EVENT_JOB,
   SCAN_PENDING_JOB,
   type StripeReconciliationJob,
-} from '../stock-notification.queue';
+} from './reconciliation.queue';
 import type { StockNotificationProducer } from '../delivery/stock-notification.producer';
 import type { PaymentLinkSyncProducer } from '../payment-link-sync/payment-link-sync.producer';
 import type { PaymentRefundProducer } from '../payment-refund/payment-refund.producer';

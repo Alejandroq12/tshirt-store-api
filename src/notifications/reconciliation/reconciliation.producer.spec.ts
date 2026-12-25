@@ -13,7 +13,7 @@ import {
   RECONCILIATION_SCHEDULER_ID,
   SCAN_PENDING_JOB,
   type StripeReconciliationJob,
-} from '../stock-notification.queue';
+} from './reconciliation.queue';
 
 const EVENT_ID = '11111111-1111-4111-8111-111111111111';
 const OTHER_EVENT_ID = '22222222-2222-4222-8222-222222222222';

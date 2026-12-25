@@ -15,7 +15,7 @@ import { REFUND_EMAIL_QUEUE } from '../src/notifications/refund-email/refund-ema
 import {
   RECONCILIATION_QUEUE,
   SCAN_PENDING_JOB,
-} from '../src/notifications/stock-notification.queue';
+} from '../src/notifications/reconciliation/reconciliation.queue';
 import { PaymentRefundProducer } from '../src/notifications/payment-refund/payment-refund.producer';
 import { ReconciliationProducer } from '../src/notifications/reconciliation/reconciliation.producer';
 import { SCAN_PAGE_SIZE } from '../src/notifications/reconciliation/reconciliation.worker';
