@@ -4,6 +4,7 @@ import { OrderStatus, PaymentMethod, Prisma, UserRole } from '@prisma/client';
 import { isUUID } from 'class-validator';
 import type Stripe from 'stripe';
 
+import { takePaidItems } from '../../cart/paid-items';
 import { fromMinorUnits, toMinorUnits } from '../../common/money/minor-units';
 import type { EnvironmentVariables } from '../../config/env.validation';
 import {
@@ -67,12 +68,6 @@ type InventorySku = Prisma.ProductSkuGetPayload<{
 interface StockLine {
   skuId: string;
   productId: string;
-  quantity: number;
-}
-
-interface LockedCartItem {
-  id: string;
-  skuId: string;
   quantity: number;
 }
 
@@ -380,7 +375,7 @@ export class StripeWebhookService {
       throw temporaryFailure('Payment Intent order changed concurrently');
     }
 
-    await this.reconcileCart(transaction, order.clientId, order.items);
+    await takePaidItems(transaction, order.clientId, order.items);
     return {
       orderId: order.id,
       notificationIds: await this.ledger.evaluate(
@@ -649,59 +644,5 @@ export class StripeWebhookService {
     );
 
     return { inventory: bySku, transitions };
-  }
-
-  private async reconcileCart(
-    transaction: Prisma.TransactionClient,
-    clientId: string,
-    lines: StockLine[],
-  ): Promise<void> {
-    const skuIds = [...new Set(lines.map(({ skuId }) => skuId))].sort();
-    const ids = Prisma.join(skuIds.map((id) => Prisma.sql`${id}::uuid`));
-    const cartItems = await transaction.$queryRaw<LockedCartItem[]>(
-      Prisma.sql`
-        SELECT ci.id, ci.sku_id AS "skuId", ci.quantity
-        FROM cart_items ci
-        JOIN carts c ON c.id = ci.cart_id
-        WHERE c.client_id = ${clientId}::uuid
-          AND ci.sku_id IN (${ids})
-        ORDER BY ci.sku_id
-        FOR UPDATE OF ci
-      `,
-    );
-    const paid = new Map<string, number>();
-    for (const { skuId, quantity } of lines) {
-      paid.set(skuId, (paid.get(skuId) ?? 0) + quantity);
-    }
-
-    // One statement for the items that keep a quantity and one for those the
-    // payment used up, however many lines the order has. A raw UPDATE
-    // bypasses Prisma's @updatedAt, so updated_at is set here.
-    const reduced: Prisma.Sql[] = [];
-    const emptied: string[] = [];
-    for (const item of cartItems) {
-      const quantity = item.quantity - (paid.get(item.skuId) ?? 0);
-      if (quantity > 0) {
-        reduced.push(Prisma.sql`(${item.id}::uuid, ${quantity}::int)`);
-      } else {
-        emptied.push(item.id);
-      }
-    }
-
-    if (reduced.length > 0) {
-      await transaction.$executeRaw(
-        Prisma.sql`
-          UPDATE cart_items AS ci
-          SET quantity = r.quantity, updated_at = now()
-          FROM (VALUES ${Prisma.join(reduced)}) AS r(id, quantity)
-          WHERE ci.id = r.id
-        `,
-      );
-    }
-    if (emptied.length > 0) {
-      await transaction.cartItem.deleteMany({
-        where: { id: { in: emptied } },
-      });
-    }
   }
 }
