@@ -1,41 +1,20 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { OrderStatus, PaymentMethod, Prisma, UserRole } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import type Stripe from 'stripe';
 
-import { fromMinorUnits } from '../../common/money/minor-units';
 import type { EnvironmentVariables } from '../../config/env.validation';
-import { StockLedgerService } from '../../notifications/stock-cycle/stock-ledger.service';
 import { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
 import { PaymentRefundProducer } from '../../notifications/payment-refund/payment-refund.producer';
 import { isUniqueViolation } from '../../prisma/prisma-errors';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
-  FinalPaymentFailure,
   isDueForReview,
-  mismatchFailure,
-  missingDataFailure,
   PaymentReviewFailure,
-  temporaryFailure,
 } from './settlement/payment-failures';
-import {
-  PaidStockService,
-  type StockMutation,
-} from './settlement/paid-stock.service';
 import { PaymentIntentSettlementService } from './settlement/payment-intent-settlement.service';
-import {
-  hasRecordedRefund,
-  type ProcessedPayment,
-  settledWithoutOrder,
-} from './settlement/processed-payment';
+import { PaymentLinkSettlementService } from './settlement/payment-link-settlement.service';
 import { StripeClient } from './stripe.client';
-
-const PAYMENT_LINK_SELECT = {
-  id: true,
-  skuId: true,
-  quantity: true,
-  sku: { select: { productId: true } },
-} satisfies Prisma.PaymentLinkSelect;
 
 type SupportedStripeEvent =
   Stripe.CheckoutSessionCompletedEvent | Stripe.PaymentIntentSucceededEvent;
@@ -44,30 +23,21 @@ const isSupportedEvent = (event: Stripe.Event): event is SupportedStripeEvent =>
   event.type === 'checkout.session.completed' ||
   event.type === 'payment_intent.succeeded';
 
-const referencedId = (value: { id: string } | string | null): string | null =>
-  typeof value === 'string' ? value : (value?.id ?? null);
-
 @Injectable()
 export class StripeWebhookService {
   private readonly logger = new Logger(StripeWebhookService.name);
   private readonly webhookSecret: string;
-  // Stripe reports currencies in lowercase ISO 4217.
-  private readonly stripeCurrency: string;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly stripe: StripeClient,
-    private readonly ledger: StockLedgerService,
-    private readonly paidStock: PaidStockService,
     private readonly intents: PaymentIntentSettlementService,
+    private readonly links: PaymentLinkSettlementService,
     private readonly notifications: StockNotificationProducer,
     private readonly refunds: PaymentRefundProducer,
     config: ConfigService<EnvironmentVariables, true>,
   ) {
     this.webhookSecret = config.get('STRIPE_WEBHOOK_SECRET', { infer: true });
-    this.stripeCurrency = config
-      .get('STORE_CURRENCY', { infer: true })
-      .toLowerCase();
   }
 
   async receive(rawBody?: Buffer, signature?: string): Promise<void> {
@@ -155,7 +125,7 @@ export class StripeWebhookService {
         const processed =
           event.type === 'payment_intent.succeeded'
             ? await this.intents.settle(transaction, event)
-            : await this.processCheckoutSession(transaction, event);
+            : await this.links.settle(transaction, event);
 
         await transaction.stripeWebhookEvent.update({
           where: { id: stored.id },
@@ -217,171 +187,5 @@ export class StripeWebhookService {
         'Stripe payment needs review',
       );
     }
-  }
-
-  private async processCheckoutSession(
-    transaction: Prisma.TransactionClient,
-    event: Stripe.CheckoutSessionCompletedEvent,
-  ): Promise<ProcessedPayment> {
-    const session = event.data.object;
-    const stripePaymentLinkId = referencedId(session.payment_link);
-    const email = session.customer_details?.email ?? session.customer_email;
-    const chargedCents = session.amount_total;
-
-    // This API creates Checkout Sessions only through Payment Links. A session
-    // from any other integration on the account can never match, and leaving
-    // it pending would retry it forever.
-    if (!stripePaymentLinkId) {
-      return settledWithoutOrder(
-        'Checkout Session did not come from a Payment Link; no business action was applied',
-      );
-    }
-
-    if (
-      session.payment_status !== 'paid' ||
-      !email ||
-      chargedCents === null ||
-      chargedCents <= 0
-    ) {
-      throw mismatchFailure('Checkout Session is missing payment data');
-    }
-    if (session.currency !== this.stripeCurrency) {
-      throw mismatchFailure(
-        'Checkout Session currency is not the store currency',
-      );
-    }
-
-    const ordered = await this.sessionOrder(transaction, session.id);
-    if (ordered) return ordered;
-
-    const [link, client] = await Promise.all([
-      transaction.paymentLink.findUnique({
-        where: { stripePaymentLinkId },
-        select: PAYMENT_LINK_SELECT,
-      }),
-      transaction.user.findFirst({
-        where: { email: email.toLowerCase(), role: UserRole.CLIENT },
-        select: { id: true },
-      }),
-    ]);
-    if (!link || !client) {
-      throw missingDataFailure('Checkout Session cannot be matched locally');
-    }
-    // Checked before the stock, so a charge a person must review is never
-    // refunded on its own.
-    if (chargedCents % link.quantity !== 0) {
-      throw mismatchFailure('Checkout Session total is not a whole unit price');
-    }
-
-    const lines = [
-      {
-        skuId: link.skuId,
-        productId: link.sku.productId,
-        quantity: link.quantity,
-      },
-    ];
-    await this.paidStock.lock(transaction, lines);
-    // Another event of this payment may have settled it while this one waited
-    // for the lock, so both outcomes are read again under it. Without that, a
-    // sale of the last units would be refunded by the second event.
-    const settled =
-      (await this.sessionOrder(transaction, session.id)) ??
-      (await this.refundedSession(transaction, session));
-    if (settled) return settled;
-
-    let stock: StockMutation;
-    try {
-      stock = await this.paidStock.take(transaction, lines);
-    } catch (error) {
-      if (!(error instanceof FinalPaymentFailure)) throw error;
-      return this.settleLinkSaleForRefund(session, error);
-    }
-    const sku = stock.inventory.get(link.skuId);
-    if (!sku) throw temporaryFailure('Payment Link SKU was not found');
-
-    const totalAmount = fromMinorUnits(chargedCents);
-    const unitPrice = fromMinorUnits(chargedCents / link.quantity);
-
-    const order = await transaction.order.create({
-      data: {
-        clientId: client.id,
-        status: OrderStatus.PAID,
-        paymentMethod: PaymentMethod.PAYMENT_LINK,
-        totalAmount,
-        paymentLinkId: link.id,
-        stripeCheckoutSessionId: session.id,
-        paidAt: new Date(event.created * 1000),
-        items: {
-          create: {
-            skuId: sku.id,
-            productId: sku.productId,
-            productName: sku.product.name,
-            skuCode: sku.skuCode,
-            size: sku.size,
-            color: sku.color,
-            unitPrice,
-            quantity: link.quantity,
-            lineTotal: totalAmount,
-          },
-        },
-      },
-      select: { id: true },
-    });
-
-    return {
-      orderId: order.id,
-      notificationIds: await this.ledger.evaluate(
-        transaction,
-        stock.transitions,
-      ),
-    };
-  }
-
-  private async sessionOrder(
-    transaction: Prisma.TransactionClient,
-    sessionId: string,
-  ): Promise<ProcessedPayment | null> {
-    const order = await transaction.order.findUnique({
-      where: { stripeCheckoutSessionId: sessionId },
-      select: { id: true },
-    });
-
-    return order ? { orderId: order.id, notificationIds: [] } : null;
-  }
-
-  private async refundedSession(
-    transaction: Prisma.TransactionClient,
-    session: Stripe.Checkout.Session,
-  ): Promise<ProcessedPayment | null> {
-    const paymentIntentId = referencedId(session.payment_intent);
-    if (
-      !paymentIntentId ||
-      !(await hasRecordedRefund(transaction, paymentIntentId))
-    ) {
-      return null;
-    }
-
-    return settledWithoutOrder(
-      'Checkout Session payment was already refunded; no order was created',
-    );
-  }
-
-  // A Payment Link sale creates its order only when it is served, so there is
-  // no order to cancel; the money to return is the session's Payment Intent.
-  private settleLinkSaleForRefund(
-    session: Stripe.Checkout.Session,
-    failure: FinalPaymentFailure,
-  ): ProcessedPayment {
-    const paymentIntentId = referencedId(session.payment_intent);
-    if (!paymentIntentId) {
-      throw mismatchFailure('Checkout Session has no Payment Intent to refund');
-    }
-
-    return {
-      orderId: null,
-      notificationIds: [],
-      reason: `${failure.message}; no order was created and the payment is refunded`,
-      refundPaymentIntentId: paymentIntentId,
-    };
   }
 }

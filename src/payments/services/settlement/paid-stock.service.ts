@@ -21,7 +21,7 @@ const INVENTORY_SELECT = {
   },
 } satisfies Prisma.ProductSkuSelect;
 
-type InventorySku = Prisma.ProductSkuGetPayload<{
+export type InventorySku = Prisma.ProductSkuGetPayload<{
   select: typeof INVENTORY_SELECT;
 }>;
 

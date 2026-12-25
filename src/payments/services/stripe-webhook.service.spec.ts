@@ -11,6 +11,7 @@ import type { PaymentRefundProducer } from '../../notifications/payment-refund/p
 import type { PrismaService } from '../../prisma/prisma.service';
 import { PaidStockService } from './settlement/paid-stock.service';
 import { PaymentIntentSettlementService } from './settlement/payment-intent-settlement.service';
+import { PaymentLinkSettlementService } from './settlement/payment-link-settlement.service';
 import { StripeWebhookService } from './stripe-webhook.service';
 import type { StripeClient } from './stripe.client';
 
@@ -218,9 +219,8 @@ describe('StripeWebhookService', () => {
   const service = new StripeWebhookService(
     prisma,
     stripe,
-    ledger,
-    paidStock,
     new PaymentIntentSettlementService(paidStock, ledger, config),
+    new PaymentLinkSettlementService(paidStock, ledger, config),
     notifications,
     refunds,
     config,
