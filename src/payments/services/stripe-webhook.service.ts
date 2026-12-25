@@ -181,15 +181,37 @@ export class StripeWebhookService {
 
     if (!isSupportedEvent(event)) throw new BadRequestException();
 
+    const storedEventId = await this.store(event);
+    if (storedEventId === null) return;
+
+    // Stripe already has its 204 coming; the stored event is retried by the
+    // reconciliation scan. Log by id only: the reason is on the stored row,
+    // and an error message may quote a database call.
+    try {
+      await this.process(storedEventId);
+    } catch {
+      this.logger.warn(
+        {
+          stripeEventId: event.id,
+          eventType: event.type,
+          storedEventId,
+        },
+        'Stripe event stored but not processed; left for reconciliation',
+      );
+    }
+  }
+
+  // Answers null when the event was already stored, so a repeat is acknowledged
+  // without processing it again.
+  private async store(event: SupportedStripeEvent): Promise<string | null> {
     const existing = await this.prisma.stripeWebhookEvent.findUnique({
       where: { stripeEventId: event.id },
       select: { id: true },
     });
-    if (existing) return;
+    if (existing) return null;
 
-    let stored;
     try {
-      stored = await this.prisma.stripeWebhookEvent.create({
+      const stored = await this.prisma.stripeWebhookEvent.create({
         data: {
           stripeEventId: event.id,
           eventType: event.type,
@@ -197,25 +219,10 @@ export class StripeWebhookService {
         },
         select: { id: true },
       });
+      return stored.id;
     } catch (error) {
-      if (isUniqueViolation(error)) return;
+      if (isUniqueViolation(error)) return null;
       throw error;
-    }
-
-    // Stripe already has its 204 coming; the stored event is retried by the
-    // reconciliation scan. Log by id only: the reason is on the stored row,
-    // and an error message may quote a database call.
-    try {
-      await this.process(stored.id);
-    } catch {
-      this.logger.warn(
-        {
-          stripeEventId: event.id,
-          eventType: event.type,
-          storedEventId: stored.id,
-        },
-        'Stripe event stored but not processed; left for reconciliation',
-      );
     }
   }
 
