@@ -12,6 +12,7 @@ import { imageResponse } from '../../images/image-response';
 import { StockLedgerService } from '../../notifications/stock-cycle/stock-ledger.service';
 import { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
 import { PrismaService } from '../../prisma/prisma.service';
+import { ON_SALE } from '../../products/on-sale';
 import { CreateSkuRequest, UpdateSkuRequest } from '../skus.dto';
 import type { SkuDetailResponse, SkuResponse } from '../types/skus.types';
 
@@ -61,9 +62,7 @@ type SkuCore = Pick<
 const visibleSkuWhere = (
   user?: SessionPrincipal,
 ): Prisma.ProductSkuWhereInput =>
-  user?.role === UserRole.MANAGER
-    ? {}
-    : { product: { isActive: true, deletedAt: null } };
+  user?.role === UserRole.MANAGER ? {} : { product: ON_SALE };
 
 @Injectable()
 export class SkusService {

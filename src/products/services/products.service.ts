@@ -11,6 +11,7 @@ import type { EnvironmentVariables } from '../../config/env.validation';
 import { imageResponse } from '../../images/image-response';
 import { isUniqueViolation } from '../../prisma/prisma-errors';
 import { PrismaService } from '../../prisma/prisma.service';
+import { ON_SALE } from '../on-sale';
 import {
   CreateProductRequest,
   LikeUpdateRequest,
@@ -90,8 +91,7 @@ const productResponse = (product: ProductCore): ProductResponse => ({
 
 const visibleProductWhere = (
   user?: SessionPrincipal,
-): Prisma.ProductWhereInput =>
-  user?.role === UserRole.MANAGER ? {} : { isActive: true, deletedAt: null };
+): Prisma.ProductWhereInput => (user?.role === UserRole.MANAGER ? {} : ON_SALE);
 
 const clientIdOf = (user?: SessionPrincipal): string | undefined =>
   user?.role === UserRole.CLIENT ? user.id : undefined;

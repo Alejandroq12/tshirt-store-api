@@ -8,6 +8,7 @@ import { ValidationProblemException } from '../../common/problems';
 import type { EnvironmentVariables } from '../../config/env.validation';
 import { isUniqueViolation } from '../../prisma/prisma-errors';
 import { PrismaService } from '../../prisma/prisma.service';
+import { ON_SALE } from '../../products/on-sale';
 import { CartItemCreateRequest, CartItemUpdateRequest } from '../cart.dto';
 import type { CartItemResponse, CartResponse } from '../types/cart.types';
 
@@ -86,7 +87,7 @@ export class CartService {
     const sku = await this.prisma.productSku.findFirst({
       where: {
         id: input.skuId,
-        product: { isActive: true, deletedAt: null },
+        product: ON_SALE,
       },
       select: { id: true, price: true },
     });
