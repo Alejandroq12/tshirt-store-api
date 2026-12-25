@@ -10,6 +10,7 @@ import type { StockNotificationProducer } from '../../notifications/delivery/sto
 import type { PaymentRefundProducer } from '../../notifications/payment-refund/payment-refund.producer';
 import type { PrismaService } from '../../prisma/prisma.service';
 import { PaidStockService } from './settlement/paid-stock.service';
+import { PaymentIntentSettlementService } from './settlement/payment-intent-settlement.service';
 import { StripeWebhookService } from './stripe-webhook.service';
 import type { StripeClient } from './stripe.client';
 
@@ -210,16 +211,19 @@ describe('StripeWebhookService', () => {
       .map(([query]: [Prisma.Sql]) => query)
       .filter((query) => query.strings.join('').includes(`UPDATE ${table}`));
   const ledger = new StockLedgerService(stockCycle);
+  const paidStock = new PaidStockService(ledger);
+  const config = {
+    get: (key: keyof EnvironmentVariables) => configValues[key],
+  } as unknown as ConfigService<EnvironmentVariables, true>;
   const service = new StripeWebhookService(
     prisma,
     stripe,
     ledger,
-    new PaidStockService(ledger),
+    paidStock,
+    new PaymentIntentSettlementService(paidStock, ledger, config),
     notifications,
     refunds,
-    {
-      get: (key: keyof EnvironmentVariables) => configValues[key],
-    } as unknown as ConfigService<EnvironmentVariables, true>,
+    config,
   );
 
   const setHoursSinceEvent = (hours: number) =>

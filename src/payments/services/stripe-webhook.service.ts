@@ -1,11 +1,9 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { OrderStatus, PaymentMethod, Prisma, UserRole } from '@prisma/client';
-import { isUUID } from 'class-validator';
 import type Stripe from 'stripe';
 
-import { takePaidItems } from '../../cart/paid-items';
-import { fromMinorUnits, toMinorUnits } from '../../common/money/minor-units';
+import { fromMinorUnits } from '../../common/money/minor-units';
 import type { EnvironmentVariables } from '../../config/env.validation';
 import { StockLedgerService } from '../../notifications/stock-cycle/stock-ledger.service';
 import { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
@@ -24,6 +22,12 @@ import {
   PaidStockService,
   type StockMutation,
 } from './settlement/paid-stock.service';
+import { PaymentIntentSettlementService } from './settlement/payment-intent-settlement.service';
+import {
+  hasRecordedRefund,
+  type ProcessedPayment,
+  settledWithoutOrder,
+} from './settlement/processed-payment';
 import { StripeClient } from './stripe.client';
 
 const PAYMENT_LINK_SELECT = {
@@ -32,28 +36,6 @@ const PAYMENT_LINK_SELECT = {
   quantity: true,
   sku: { select: { productId: true } },
 } satisfies Prisma.PaymentLinkSelect;
-
-const ORDER_FOR_PAYMENT_SELECT = {
-  id: true,
-  clientId: true,
-  status: true,
-  totalAmount: true,
-  paymentMethod: true,
-  stripePaymentIntentId: true,
-  paidAt: true,
-  items: {
-    orderBy: { skuId: 'asc' },
-    select: { skuId: true, productId: true, quantity: true },
-  },
-} satisfies Prisma.OrderSelect;
-
-interface ProcessedPayment {
-  orderId: string | null;
-  notificationIds: string[];
-  reason?: string;
-  // Set when the payment can never become an order and Stripe must refund it.
-  refundPaymentIntentId?: string;
-}
 
 type SupportedStripeEvent =
   Stripe.CheckoutSessionCompletedEvent | Stripe.PaymentIntentSucceededEvent;
@@ -64,12 +46,6 @@ const isSupportedEvent = (event: Stripe.Event): event is SupportedStripeEvent =>
 
 const referencedId = (value: { id: string } | string | null): string | null =>
   typeof value === 'string' ? value : (value?.id ?? null);
-
-const settledWithoutOrder = (reason: string): ProcessedPayment => ({
-  orderId: null,
-  notificationIds: [],
-  reason,
-});
 
 @Injectable()
 export class StripeWebhookService {
@@ -83,6 +59,7 @@ export class StripeWebhookService {
     private readonly stripe: StripeClient,
     private readonly ledger: StockLedgerService,
     private readonly paidStock: PaidStockService,
+    private readonly intents: PaymentIntentSettlementService,
     private readonly notifications: StockNotificationProducer,
     private readonly refunds: PaymentRefundProducer,
     config: ConfigService<EnvironmentVariables, true>,
@@ -177,7 +154,7 @@ export class StripeWebhookService {
         received = event;
         const processed =
           event.type === 'payment_intent.succeeded'
-            ? await this.processPaymentIntent(transaction, event)
+            ? await this.intents.settle(transaction, event)
             : await this.processCheckoutSession(transaction, event);
 
         await transaction.stripeWebhookEvent.update({
@@ -240,151 +217,6 @@ export class StripeWebhookService {
         'Stripe payment needs review',
       );
     }
-  }
-
-  private async processPaymentIntent(
-    transaction: Prisma.TransactionClient,
-    event: Stripe.PaymentIntentSucceededEvent,
-  ): Promise<ProcessedPayment> {
-    const intent = event.data.object;
-    const orderId = intent.metadata.orderId;
-
-    if (intent.status !== 'succeeded') {
-      throw mismatchFailure('Payment Intent event is missing payment data');
-    }
-
-    // Every intent this API creates carries its order's UUID. Any other value
-    // comes from elsewhere on the Stripe account and would make the lookup
-    // throw, keeping the event pending forever, so match it by intent id.
-    const order = await transaction.order.findUnique({
-      where:
-        orderId && isUUID(orderId)
-          ? { id: orderId }
-          : { stripePaymentIntentId: intent.id },
-      select: ORDER_FOR_PAYMENT_SELECT,
-    });
-    if (!order) {
-      return settledWithoutOrder(
-        'Payment Intent is not associated with a local order; no business action was applied',
-      );
-    }
-    if (order.paymentMethod !== PaymentMethod.PAYMENT_INTENT) {
-      throw mismatchFailure('Payment Intent order was not found');
-    }
-
-    // paidAt stays set once this intent paid the order, through processing,
-    // shipping and a later cancellation, so a repeat is settled in each.
-    if (order.paidAt !== null && order.stripePaymentIntentId === intent.id) {
-      return { orderId: order.id, notificationIds: [] };
-    }
-    // The order was cancelled while pending and its own intent was paid
-    // afterwards. An intent id the order does not hold yet may still be
-    // written by the request that created it, so that case is retried.
-    const cancelledBeforePayment =
-      order.status === OrderStatus.CANCELLED &&
-      order.stripePaymentIntentId === intent.id;
-    if (
-      !cancelledBeforePayment &&
-      (order.status !== OrderStatus.PENDING ||
-        order.stripePaymentIntentId !== intent.id)
-    ) {
-      const message = 'Payment Intent order cannot be paid';
-      throw order.stripePaymentIntentId === null
-        ? missingDataFailure(message)
-        : mismatchFailure(message);
-    }
-    if (intent.currency !== this.stripeCurrency) {
-      throw mismatchFailure(
-        'Payment Intent currency is not the store currency',
-      );
-    }
-    if (intent.amount_received !== toMinorUnits(order.totalAmount)) {
-      throw mismatchFailure('Payment Intent amount is not the order total');
-    }
-    if (cancelledBeforePayment) {
-      // Two events that both pass this check cannot both commit: the second
-      // breaks uq_webhook_refund_intent, and its retry is settled here.
-      if (await this.hasRecordedRefund(transaction, intent.id)) {
-        return {
-          orderId: order.id,
-          notificationIds: [],
-          reason:
-            'Payment Intent was already refunded; no second refund was recorded',
-        };
-      }
-      return {
-        orderId: order.id,
-        notificationIds: [],
-        reason:
-          'Payment Intent order was already cancelled; the payment is refunded',
-        refundPaymentIntentId: intent.id,
-      };
-    }
-
-    await this.paidStock.lock(transaction, order.items);
-    let stock: StockMutation;
-    try {
-      stock = await this.paidStock.take(transaction, order.items);
-    } catch (error) {
-      if (!(error instanceof FinalPaymentFailure)) throw error;
-      return this.cancelForRefund(transaction, order.id, intent.id, error);
-    }
-
-    const updated = await transaction.order.updateMany({
-      where: {
-        id: order.id,
-        status: OrderStatus.PENDING,
-        paymentMethod: PaymentMethod.PAYMENT_INTENT,
-        stripePaymentIntentId: intent.id,
-      },
-      data: {
-        status: OrderStatus.PAID,
-        stripePaymentIntentId: intent.id,
-        paidAt: new Date(event.created * 1000),
-      },
-    });
-    if (updated.count !== 1) {
-      throw temporaryFailure('Payment Intent order changed concurrently');
-    }
-
-    await takePaidItems(transaction, order.clientId, order.items);
-    return {
-      orderId: order.id,
-      notificationIds: await this.ledger.evaluate(
-        transaction,
-        stock.transitions,
-      ),
-    };
-  }
-
-  // The stock and the cart are left as they are: nothing was taken from them.
-  // The guarded update fails when the client cancelled meanwhile, and the
-  // retry then finds a cancelled order.
-  private async cancelForRefund(
-    transaction: Prisma.TransactionClient,
-    orderId: string,
-    paymentIntentId: string,
-    failure: FinalPaymentFailure,
-  ): Promise<ProcessedPayment> {
-    const cancelled = await transaction.order.updateMany({
-      where: {
-        id: orderId,
-        status: OrderStatus.PENDING,
-        paymentMethod: PaymentMethod.PAYMENT_INTENT,
-        stripePaymentIntentId: paymentIntentId,
-      },
-      data: { status: OrderStatus.CANCELLED, cancelledAt: new Date() },
-    });
-    if (cancelled.count !== 1) {
-      throw temporaryFailure('Payment Intent order changed concurrently');
-    }
-
-    return {
-      orderId,
-      notificationIds: [],
-      reason: `${failure.message}; the order was cancelled and the payment is refunded`,
-      refundPaymentIntentId: paymentIntentId,
-    };
   }
 
   private async processCheckoutSession(
@@ -524,7 +356,7 @@ export class StripeWebhookService {
     const paymentIntentId = referencedId(session.payment_intent);
     if (
       !paymentIntentId ||
-      !(await this.hasRecordedRefund(transaction, paymentIntentId))
+      !(await hasRecordedRefund(transaction, paymentIntentId))
     ) {
       return null;
     }
@@ -532,18 +364,6 @@ export class StripeWebhookService {
     return settledWithoutOrder(
       'Checkout Session payment was already refunded; no order was created',
     );
-  }
-
-  private async hasRecordedRefund(
-    transaction: Prisma.TransactionClient,
-    paymentIntentId: string,
-  ): Promise<boolean> {
-    const refund = await transaction.stripeWebhookEvent.findFirst({
-      where: { refundPaymentIntentId: paymentIntentId },
-      select: { id: true },
-    });
-
-    return refund !== null;
   }
 
   // A Payment Link sale creates its order only when it is served, so there is
