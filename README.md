@@ -78,7 +78,10 @@ src/images/            S3 image upload and assignments
 src/cart/              client cart
 src/orders/            snapshots, history, and status changes
 src/payments/          Payment Links, Payment Intents, and the Stripe webhook
-src/notifications/     stock-cycle/, delivery/, reconciliation/
+src/notifications/     stock-cycle/, and queue/ for what every queue shares;
+                       one folder per queue: delivery/, payment-link-sync/,
+                       payment-refund/, refund-email/, password-changed/,
+                       reconciliation/
 src/health/            health check for an uptime monitor
 src/authorization/     CASL permissions
 src/security/          sign-in and password-reset rate limits
