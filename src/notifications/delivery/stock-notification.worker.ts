@@ -160,14 +160,17 @@ export class StockNotificationWorker extends WorkerHost {
     id: string,
     dropReason: StockNotificationDropReason,
   ): Promise<void> {
-    await this.prisma.stockNotification.updateMany({
+    const { count } = await this.prisma.stockNotification.updateMany({
       where: { id, sentAt: null, droppedAt: null },
       data: { droppedAt: new Date(), dropReason },
     });
-    this.logger.log(
-      { notificationId: id, dropReason },
-      'stock notification dropped',
-    );
+    // Another attempt may have sent or dropped it since it was read.
+    if (count === 1) {
+      this.logger.log(
+        { notificationId: id, dropReason },
+        'stock notification dropped',
+      );
+    }
   }
 
   private async recordSent(

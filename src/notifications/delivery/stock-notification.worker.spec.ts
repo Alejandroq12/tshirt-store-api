@@ -186,6 +186,22 @@ describe('StockNotificationWorker', () => {
       });
       expectDropped(StockNotificationDropReason.PURCHASED);
     });
+
+    it.each([
+      ['logs the drop once the row is marked', 1, 1],
+      ['logs nothing when another attempt already settled the row', 0, 0],
+    ])('%s', async (_name, count, logged) => {
+      const log = jest
+        .spyOn(Logger.prototype, 'log')
+        .mockImplementation(() => undefined);
+      findLike.mockResolvedValue(null);
+      updateMany.mockResolvedValue({ count });
+
+      await worker.process(job());
+
+      expect(log).toHaveBeenCalledTimes(logged);
+      log.mockRestore();
+    });
   });
 
   it('uses a fallback image when it is the best available product image', async () => {
