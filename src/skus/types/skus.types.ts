@@ -11,6 +11,12 @@ export interface SkuSummaryResponse {
   stockQuantity: number;
 }
 
+export interface SkuImages {
+  imageIds: string[];
+  primaryImageId: string | null;
+  imageSource: 'sku' | 'product' | 'none';
+}
+
 export interface SkuResponse extends SkuSummaryResponse {
   createdAt: string;
   updatedAt: string;
@@ -18,6 +24,6 @@ export interface SkuResponse extends SkuSummaryResponse {
 
 export interface SkuDetailResponse extends SkuResponse {
   images: ImageAssetResponse[];
-  primaryImageId: string | null;
-  imageSource: 'sku' | 'product' | 'none';
+  primaryImageId: SkuImages['primaryImageId'];
+  imageSource: SkuImages['imageSource'];
 }

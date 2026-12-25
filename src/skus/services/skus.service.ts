@@ -13,7 +13,7 @@ import { StockLedgerService } from '../../notifications/stock-cycle/stock-ledger
 import { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ON_SALE } from '../../products/on-sale';
-import { skuSummary } from '../sku-response';
+import { skuImages, skuSummary } from '../sku-response';
 import { CreateSkuRequest, UpdateSkuRequest } from '../skus.dto';
 import type { SkuDetailResponse, SkuResponse } from '../types/skus.types';
 
@@ -111,24 +111,20 @@ export class SkusService {
 
     if (!sku) throw new NotFoundException();
 
-    const usesSkuImages = sku.imageAssignments.length > 0;
-    const images = usesSkuImages
-      ? sku.imageAssignments.map(({ image }) => image)
-      : sku.product.images;
-    const primaryImageId = usesSkuImages
-      ? (sku.imageAssignments.find(({ isPrimary }) => isPrimary)?.imageId ??
-        null)
-      : (images.find(({ isProductPrimary }) => isProductPrimary)?.id ?? null);
+    const { primaryImageId, imageSource } = skuImages(
+      sku.imageAssignments,
+      sku.product.images,
+    );
+    const images =
+      imageSource === 'sku'
+        ? sku.imageAssignments.map(({ image }) => image)
+        : sku.product.images;
 
     return {
       ...this.skuResponse(sku),
       images: images.map(imageResponse),
       primaryImageId,
-      imageSource: usesSkuImages
-        ? 'sku'
-        : images.length > 0
-          ? 'product'
-          : 'none',
+      imageSource,
     };
   }
 

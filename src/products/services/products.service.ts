@@ -11,7 +11,7 @@ import type { EnvironmentVariables } from '../../config/env.validation';
 import { IMAGE_INCLUDE, imageResponse } from '../../images/image-response';
 import { isUniqueViolation } from '../../prisma/prisma-errors';
 import { PrismaService } from '../../prisma/prisma.service';
-import { skuSummary } from '../../skus/sku-response';
+import { skuImages, skuSummary } from '../../skus/sku-response';
 import { ON_SALE } from '../on-sale';
 import {
   CreateProductRequest,
@@ -323,38 +323,19 @@ export class ProductsService {
     const fallbackImages = product.images.filter(
       ({ isFallback }) => isFallback,
     );
-    const fallbackImageIds = fallbackImages.map(({ id }) => id);
-    const primaryImageId =
-      fallbackImages.find(({ isProductPrimary }) => isProductPrimary)?.id ??
-      null;
 
     return {
       ...productResponse(product),
       category: product.category,
       imageAssets: product.images.map(imageResponse),
-      fallbackImageIds,
-      primaryImageId,
-      skus: product.skus.map((sku) => {
-        const usesSkuImages = sku.imageAssignments.length > 0;
-        const imageIds = usesSkuImages
-          ? sku.imageAssignments.map(({ imageId }) => imageId)
-          : fallbackImageIds;
-        const skuPrimaryImageId = usesSkuImages
-          ? (sku.imageAssignments.find(({ isPrimary }) => isPrimary)?.imageId ??
-            null)
-          : primaryImageId;
-
-        return {
-          ...skuSummary(sku, this.currency),
-          imageIds,
-          primaryImageId: skuPrimaryImageId,
-          imageSource: usesSkuImages
-            ? 'sku'
-            : fallbackImageIds.length > 0
-              ? 'product'
-              : 'none',
-        };
-      }),
+      fallbackImageIds: fallbackImages.map(({ id }) => id),
+      primaryImageId:
+        fallbackImages.find(({ isProductPrimary }) => isProductPrimary)?.id ??
+        null,
+      skus: product.skus.map((sku) => ({
+        ...skuSummary(sku, this.currency),
+        ...skuImages(sku.imageAssignments, fallbackImages),
+      })),
       liked,
     };
   }
