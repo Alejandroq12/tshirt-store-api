@@ -6,7 +6,7 @@ import type { PrismaService } from '../../prisma/prisma.service';
 import {
   type PasswordChangedJob,
   SEND_PASSWORD_CHANGED_JOB,
-} from '../stock-notification.queue';
+} from './password-changed.queue';
 import { PasswordChangedWorker } from './password-changed.worker';
 
 const USER_ID = '11111111-1111-4111-8111-111111111111';

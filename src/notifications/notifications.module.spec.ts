@@ -16,11 +16,13 @@ import {
 } from './refund-email/refund-email.queue';
 import {
   PASSWORD_CHANGED_QUEUE,
+  SEND_PASSWORD_CHANGED_JOB,
+} from './password-changed/password-changed.queue';
+import {
   PROCESS_STRIPE_EVENT_JOB,
   RECONCILIATION_QUEUE,
   RECONCILIATION_SCHEDULER_ID,
   SCAN_PENDING_JOB,
-  SEND_PASSWORD_CHANGED_JOB,
 } from './stock-notification.queue';
 
 // Redis keeps jobs under these names across a deploy. A renamed queue leaves

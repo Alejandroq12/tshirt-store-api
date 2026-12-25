@@ -8,7 +8,7 @@ import {
   PASSWORD_CHANGED_QUEUE,
   type PasswordChangedJob,
   SEND_PASSWORD_CHANGED_JOB,
-} from '../stock-notification.queue';
+} from './password-changed.queue';
 
 @Injectable()
 export class PasswordChangedProducer {

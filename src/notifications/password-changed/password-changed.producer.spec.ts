@@ -5,7 +5,7 @@ import { RETRYABLE_JOB_OPTIONS } from '../queue/job-options';
 import {
   type PasswordChangedJob,
   SEND_PASSWORD_CHANGED_JOB,
-} from '../stock-notification.queue';
+} from './password-changed.queue';
 import { PasswordChangedProducer } from './password-changed.producer';
 
 const USER_ID = '11111111-1111-4111-8111-111111111111';
