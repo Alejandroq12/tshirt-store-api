@@ -1,3 +1,4 @@
+import type { ImageAssetResponse } from '../../images/types/images.types';
 import { ProductStatus } from '../products.dto';
 
 export interface ProductResponse {
@@ -33,16 +34,6 @@ export interface ProductPageResponse {
     liked: boolean | null;
   }>;
   pagination: { limit: number; offset: number; total: number };
-}
-
-interface ImageAssetResponse {
-  id: string;
-  productId: string;
-  url: string;
-  skuIds: string[];
-  isProductPrimary: boolean;
-  primaryForSkuIds: string[];
-  createdAt: string;
 }
 
 interface CatalogSkuResponse {

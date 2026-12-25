@@ -8,6 +8,7 @@ import { Prisma, type Product, UserRole } from '@prisma/client';
 
 import type { SessionPrincipal } from '../../auth/types/session-principal';
 import type { EnvironmentVariables } from '../../config/env.validation';
+import { imageResponse } from '../../images/image-response';
 import { isUniqueViolation } from '../../prisma/prisma-errors';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
@@ -334,17 +335,7 @@ export class ProductsService {
     return {
       ...productResponse(product),
       category: product.category,
-      imageAssets: product.images.map((image) => ({
-        id: image.id,
-        productId: image.productId,
-        url: image.url,
-        skuIds: image.skuAssignments.map(({ skuId }) => skuId),
-        isProductPrimary: image.isProductPrimary,
-        primaryForSkuIds: image.skuAssignments
-          .filter(({ isPrimary }) => isPrimary)
-          .map(({ skuId }) => skuId),
-        createdAt: image.createdAt.toISOString(),
-      })),
+      imageAssets: product.images.map(imageResponse),
       fallbackImageIds,
       primaryImageId,
       skus: product.skus.map((sku) => {

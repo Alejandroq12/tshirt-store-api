@@ -8,15 +8,12 @@ import { Prisma, type ProductSku, UserRole } from '@prisma/client';
 
 import type { SessionPrincipal } from '../../auth/types/session-principal';
 import type { EnvironmentVariables } from '../../config/env.validation';
+import { imageResponse } from '../../images/image-response';
 import { StockLedgerService } from '../../notifications/stock-cycle/stock-ledger.service';
 import { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateSkuRequest, UpdateSkuRequest } from '../skus.dto';
-import type {
-  ImageAssetResponse,
-  SkuDetailResponse,
-  SkuResponse,
-} from '../types/skus.types';
+import type { SkuDetailResponse, SkuResponse } from '../types/skus.types';
 
 const SKU_DETAIL_INCLUDE = {
   product: {
@@ -47,14 +44,6 @@ const SKU_DETAIL_INCLUDE = {
     },
   },
 } satisfies Prisma.ProductSkuInclude;
-
-type SkuDetailRecord = Prisma.ProductSkuGetPayload<{
-  include: typeof SKU_DETAIL_INCLUDE;
-}>;
-
-type ResolvedImage =
-  | SkuDetailRecord['product']['images'][number]
-  | SkuDetailRecord['imageAssignments'][number]['image'];
 
 type SkuCore = Pick<
   ProductSku,
@@ -145,7 +134,7 @@ export class SkusService {
 
     return {
       ...this.skuResponse(sku),
-      images: images.map((image) => this.imageResponse(image)),
+      images: images.map(imageResponse),
       primaryImageId,
       imageSource: usesSkuImages
         ? 'sku'
@@ -220,20 +209,6 @@ export class SkusService {
       stockQuantity: sku.stockQuantity,
       createdAt: sku.createdAt.toISOString(),
       updatedAt: sku.updatedAt.toISOString(),
-    };
-  }
-
-  private imageResponse(image: ResolvedImage): ImageAssetResponse {
-    return {
-      id: image.id,
-      productId: image.productId,
-      url: image.url,
-      skuIds: image.skuAssignments.map(({ skuId }) => skuId),
-      isProductPrimary: image.isProductPrimary,
-      primaryForSkuIds: image.skuAssignments
-        .filter(({ isPrimary }) => isPrimary)
-        .map(({ skuId }) => skuId),
-      createdAt: image.createdAt.toISOString(),
     };
   }
 }
