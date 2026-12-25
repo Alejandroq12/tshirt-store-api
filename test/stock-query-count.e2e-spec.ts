@@ -27,11 +27,14 @@ describe('Query count of a paid order (e2e)', () => {
   });
   let counting = false;
   let queries = 0;
+  let marker = '';
+  let markerSeen = (): void => undefined;
   let app: INestApplication<App>;
 
   beforeAll(async () => {
-    prisma.$on('query', () => {
-      if (counting) queries += 1;
+    prisma.$on('query', ({ query }) => {
+      if (query === marker) markerSeen();
+      else if (counting) queries += 1;
     });
     app = (await createTestApp({
       prisma,
@@ -56,6 +59,16 @@ describe('Query count of a paid order (e2e)', () => {
     await app.close();
     await prisma.$disconnect();
   });
+
+  // Prisma can deliver a query event after the call that ran it has returned,
+  // so the COMMIT of the seed was sometimes counted as part of the payment.
+  // Events keep their order: once the marker's arrives, every earlier one has.
+  const settleQueryEvents = (): Promise<void> =>
+    new Promise((resolve, reject) => {
+      marker = `SELECT 1 /* ${randomUUID()} */`;
+      markerSeen = resolve;
+      prisma.$queryRawUnsafe(marker).catch(reject);
+    });
 
   // Each line is its own product with 100 units at 1.00. Half the cart rows
   // hold more than was paid and are reduced; the rest are used up.
@@ -126,6 +139,7 @@ describe('Query count of a paid order (e2e)', () => {
       },
     });
 
+    await settleQueryEvents();
     queries = 0;
     counting = true;
     await request(app.getHttpServer())
@@ -140,6 +154,7 @@ describe('Query count of a paid order (e2e)', () => {
       )
       .send(payload)
       .expect(204);
+    await settleQueryEvents();
     counting = false;
     const counted = queries;
 
