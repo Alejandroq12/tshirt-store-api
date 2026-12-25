@@ -85,6 +85,22 @@ const PRISMA_STATUS = {
   [OrderStatusFilter.CANCELLED]: PrismaOrderStatus.CANCELLED,
 } as const satisfies Record<OrderStatusFilter, PrismaOrderStatus>;
 
+// The one status each manager move starts from. A cancellation starts from
+// several and may restore stock, so cancel() decides it.
+const STATUS_MOVES = {
+  [OrderStatusUpdate.PROCESSING]: {
+    from: PrismaOrderStatus.PAID,
+    to: PrismaOrderStatus.PROCESSING,
+  },
+  [OrderStatusUpdate.SHIPPED]: {
+    from: PrismaOrderStatus.PROCESSING,
+    to: PrismaOrderStatus.SHIPPED,
+  },
+} as const satisfies Record<
+  Exclude<OrderStatusUpdate, OrderStatusUpdate.CANCELLED>,
+  { from: PrismaOrderStatus; to: PrismaOrderStatus }
+>;
+
 const RESPONSE_PAYMENT_METHOD = {
   [PrismaPaymentMethod.PAYMENT_LINK]: 'payment_link',
   [PrismaPaymentMethod.PAYMENT_INTENT]: 'payment_intent',
@@ -297,29 +313,12 @@ export class OrdersService {
       if (!current) throw new NotFoundException();
 
       let notificationIds: string[] = [];
-
-      if (input.status === OrderStatusUpdate.PROCESSING) {
-        if (current.status !== PrismaOrderStatus.PAID) {
-          throw new ConflictException();
-        }
-        await this.changeStatus(
-          transaction,
-          orderId,
-          PrismaOrderStatus.PAID,
-          PrismaOrderStatus.PROCESSING,
-        );
-      } else if (input.status === OrderStatusUpdate.SHIPPED) {
-        if (current.status !== PrismaOrderStatus.PROCESSING) {
-          throw new ConflictException();
-        }
-        await this.changeStatus(
-          transaction,
-          orderId,
-          PrismaOrderStatus.PROCESSING,
-          PrismaOrderStatus.SHIPPED,
-        );
-      } else {
+      if (input.status === OrderStatusUpdate.CANCELLED) {
         notificationIds = await this.cancel(transaction, current);
+      } else {
+        const { from, to } = STATUS_MOVES[input.status];
+        if (current.status !== from) throw new ConflictException();
+        await this.changeStatus(transaction, orderId, from, to);
       }
 
       const order = await transaction.order.findUniqueOrThrow({
@@ -371,8 +370,9 @@ export class OrdersService {
 
   // Runs after commit, so a Stripe outage never holds row locks or undoes the
   // cancellation. If it fails the intent stays open; the webhook refuses to pay
-  // a cancelled order and refunds a late payment instead. Only the message is logged: a Stripe error can carry the
-  // whole Payment Intent, client_secret included.
+  // a cancelled order and refunds a late payment instead. Only the message is
+  // logged: a Stripe error can carry the whole Payment Intent, client_secret
+  // included.
   private async cancelPaymentIntent(
     orderId: string,
     paymentIntentId: string,
