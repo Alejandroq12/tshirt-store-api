@@ -8,13 +8,13 @@ import request from 'supertest';
 import type { App } from 'supertest/types';
 import Stripe from 'stripe';
 
+import { STOCK_NOTIFICATION_QUEUE } from '../src/notifications/delivery/stock-notification.queue';
 import {
   PAYMENT_LINK_SYNC_QUEUE,
   PAYMENT_REFUND_QUEUE,
   RECONCILIATION_QUEUE,
   REFUND_EMAIL_QUEUE,
   SCAN_PENDING_JOB,
-  STOCK_NOTIFICATION_QUEUE,
 } from '../src/notifications/stock-notification.queue';
 import { PaymentRefundProducer } from '../src/notifications/payment-refund/payment-refund.producer';
 import { ReconciliationProducer } from '../src/notifications/reconciliation/reconciliation.producer';

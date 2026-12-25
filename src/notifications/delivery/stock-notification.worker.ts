@@ -12,7 +12,7 @@ import {
   SEND_STOCK_NOTIFICATION_JOB,
   STOCK_NOTIFICATION_QUEUE,
   type StockNotificationJob,
-} from '../stock-notification.queue';
+} from './stock-notification.queue';
 
 const escapeHtml = (value: string): string =>
   value.replace(

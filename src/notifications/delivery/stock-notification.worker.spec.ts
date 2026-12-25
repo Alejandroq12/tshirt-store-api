@@ -7,7 +7,7 @@ import type { PrismaService } from '../../prisma/prisma.service';
 import {
   SEND_STOCK_NOTIFICATION_JOB,
   type StockNotificationJob,
-} from '../stock-notification.queue';
+} from './stock-notification.queue';
 import {
   RECORD_SENT_RETRY_DELAYS_MS,
   StockNotificationWorker,
