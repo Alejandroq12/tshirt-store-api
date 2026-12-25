@@ -71,6 +71,10 @@ const ORDER_FOR_INTENT_SELECT = {
   },
 } satisfies Prisma.OrderSelect;
 
+type OrderForIntent = Prisma.OrderGetPayload<{
+  select: typeof ORDER_FOR_INTENT_SELECT;
+}>;
+
 export interface InsufficientStockItem {
   skuId: string;
   requestedQuantity: number;
@@ -143,67 +147,12 @@ export class PaymentsService {
     });
 
     if (!order) throw new NotFoundException();
-    if (
-      order.status !== OrderStatus.PENDING ||
-      order.paymentMethod !== PaymentMethod.PAYMENT_INTENT ||
-      order.stripePaymentIntentId !== null
-    ) {
-      throw new ConflictException();
-    }
-    if (order.items.some(({ sku }) => !isOnSale(sku.product))) {
-      throw new ConflictException();
-    }
+    this.requirePayable(order);
 
-    const insufficient = order.items
-      .filter(({ quantity, sku }) => sku.stockQuantity < quantity)
-      .map(({ skuId, quantity, sku }) => ({
-        skuId,
-        requestedQuantity: quantity,
-        availableQuantity: sku.stockQuantity,
-      }))
-      .sort((left, right) => left.skuId.localeCompare(right.skuId));
-
-    if (insufficient.length > 0) throw stockConflict(insufficient);
-
-    let intent;
-    try {
-      intent = await this.stripe.createPaymentIntent(
-        {
-          amount: toMinorUnits(order.totalAmount),
-          currency: this.currency.toLowerCase(),
-          metadata: { orderId: order.id },
-          // Stock is read here without locks; the webhook checks it again
-          // under locks before it takes any. A delayed method such as ACH
-          // would confirm days later, after a cancellation or a sell-out, and
-          // the webhook would then have to refund it.
-          payment_method_types: ['card'],
-        },
-        { idempotencyKey: order.id },
-      );
-    } catch (error) {
-      this.logger.warn(
-        { orderId: order.id, ...providerErrorLog(error) },
-        'Stripe did not create the Payment Intent',
-      );
-      throw new BadGatewayException();
-    }
-
+    const intent = await this.createStripeIntent(order);
     if (!intent.client_secret) throw new BadGatewayException();
 
-    const claimed = await this.prisma.order.updateMany({
-      where: {
-        id: order.id,
-        clientId: user.id,
-        status: OrderStatus.PENDING,
-        stripePaymentIntentId: null,
-      },
-      data: { stripePaymentIntentId: intent.id },
-    });
-
-    if (claimed.count !== 1) {
-      await this.releaseUnclaimedIntent(order.id, intent.id);
-      throw new ConflictException();
-    }
+    await this.claimOrder(order.id, user.id, intent.id);
 
     return {
       id: intent.id,
@@ -263,6 +212,77 @@ export class PaymentsService {
     } catch (error) {
       await this.deactivateUnsavedLink(stripeLink.id);
       throw error;
+    }
+  }
+
+  private requirePayable(order: OrderForIntent): void {
+    if (
+      order.status !== OrderStatus.PENDING ||
+      order.paymentMethod !== PaymentMethod.PAYMENT_INTENT ||
+      order.stripePaymentIntentId !== null
+    ) {
+      throw new ConflictException();
+    }
+    if (order.items.some(({ sku }) => !isOnSale(sku.product))) {
+      throw new ConflictException();
+    }
+
+    const insufficient = order.items
+      .filter(({ quantity, sku }) => sku.stockQuantity < quantity)
+      .map(({ skuId, quantity, sku }) => ({
+        skuId,
+        requestedQuantity: quantity,
+        availableQuantity: sku.stockQuantity,
+      }))
+      .sort((left, right) => left.skuId.localeCompare(right.skuId));
+
+    if (insufficient.length > 0) throw stockConflict(insufficient);
+  }
+
+  private async createStripeIntent(
+    order: OrderForIntent,
+  ): Promise<Stripe.PaymentIntent> {
+    try {
+      return await this.stripe.createPaymentIntent(
+        {
+          amount: toMinorUnits(order.totalAmount),
+          currency: this.currency.toLowerCase(),
+          metadata: { orderId: order.id },
+          // Stock is read here without locks; the webhook checks it again
+          // under locks before it takes any. A delayed method such as ACH
+          // would confirm days later, after a cancellation or a sell-out, and
+          // the webhook would then have to refund it.
+          payment_method_types: ['card'],
+        },
+        { idempotencyKey: order.id },
+      );
+    } catch (error) {
+      this.logger.warn(
+        { orderId: order.id, ...providerErrorLog(error) },
+        'Stripe did not create the Payment Intent',
+      );
+      throw new BadGatewayException();
+    }
+  }
+
+  private async claimOrder(
+    orderId: string,
+    clientId: string,
+    paymentIntentId: string,
+  ): Promise<void> {
+    const claimed = await this.prisma.order.updateMany({
+      where: {
+        id: orderId,
+        clientId,
+        status: OrderStatus.PENDING,
+        stripePaymentIntentId: null,
+      },
+      data: { stripePaymentIntentId: paymentIntentId },
+    });
+
+    if (claimed.count !== 1) {
+      await this.releaseUnclaimedIntent(orderId, paymentIntentId);
+      throw new ConflictException();
     }
   }
 
