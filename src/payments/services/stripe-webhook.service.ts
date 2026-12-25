@@ -14,6 +14,7 @@ import { StockNotificationProducer } from '../../notifications/delivery/stock-no
 import { PaymentRefundProducer } from '../../notifications/payment-refund/payment-refund.producer';
 import { isUniqueViolation } from '../../prisma/prisma-errors';
 import { PrismaService } from '../../prisma/prisma.service';
+import { isOnSale } from '../../products/on-sale';
 import { StripeClient } from './stripe.client';
 
 const PAYMENT_LINK_SELECT = {
@@ -659,7 +660,7 @@ export class StripeWebhookService {
       if (!sku || sku.productId !== line.productId) {
         throw temporaryFailure('Payment SKU was not found');
       }
-      if (!sku.product.isActive || sku.product.deletedAt !== null) {
+      if (!isOnSale(sku.product)) {
         throw finalFailure('Payment product is not active');
       }
       if (sku.stockQuantity < line.quantity) {

@@ -8,6 +8,7 @@ import { isRecipientRefused } from '../../mail/recipient-refusal';
 import { jobFailureLog } from '../queue/job-failure';
 import { retryWrite } from '../queue/retry-write';
 import { PrismaService } from '../../prisma/prisma.service';
+import { isOnSale } from '../../products/on-sale';
 import { LOW_STOCK_THRESHOLD } from '../stock-cycle/stock-cycle.service';
 import {
   SEND_STOCK_NOTIFICATION_JOB,
@@ -126,7 +127,7 @@ export class StockNotificationWorker extends WorkerHost {
   ): Promise<StockNotificationDropReason | null> {
     const { clientId, productId, product } = notification;
 
-    if (!product.isActive || product.deletedAt) {
+    if (!isOnSale(product)) {
       return StockNotificationDropReason.PRODUCT_UNAVAILABLE;
     }
     if (totalStock > LOW_STOCK_THRESHOLD) {

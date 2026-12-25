@@ -18,6 +18,7 @@ import {
 import type { EnvironmentVariables } from '../../config/env.validation';
 import { providerErrorLog } from '../../logging/provider-error';
 import { PrismaService } from '../../prisma/prisma.service';
+import { isOnSale } from '../../products/on-sale';
 import {
   PaymentIntentCreateRequest,
   PaymentLinkCreateRequest,
@@ -104,9 +105,7 @@ export class PaymentsService {
     });
 
     if (!sku) throw new NotFoundException();
-    if (!sku.product.isActive || sku.product.deletedAt !== null) {
-      throw new ConflictException();
-    }
+    if (!isOnSale(sku.product)) throw new ConflictException();
 
     let stripeLink;
     try {
@@ -180,11 +179,7 @@ export class PaymentsService {
     ) {
       throw new ConflictException();
     }
-    if (
-      order.items.some(
-        ({ sku }) => !sku.product.isActive || sku.product.deletedAt !== null,
-      )
-    ) {
+    if (order.items.some(({ sku }) => !isOnSale(sku.product))) {
       throw new ConflictException();
     }
 

@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { PrismaService } from '../../prisma/prisma.service';
+import { isOnSale } from '../../products/on-sale';
 
 export interface PaymentLinkAvailability {
   quantity: number;
@@ -18,9 +19,7 @@ export const isPaymentLinkLive = ({
   quantity,
   sku,
 }: PaymentLinkAvailability): boolean =>
-  sku.product.isActive &&
-  sku.product.deletedAt === null &&
-  sku.stockQuantity >= quantity;
+  isOnSale(sku.product) && sku.stockQuantity >= quantity;
 
 interface LinkRow {
   id: string;
