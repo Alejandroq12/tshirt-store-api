@@ -8,7 +8,7 @@ export const PUBLISHED_PLACEHOLDERS: readonly string[] = [
   'postgresql://tshirt:tshirt@localhost:5432/tshirt_store_test?schema=public',
 ];
 
-export const SECRET_SHAPED_NAME = /(SECRET|PASSWORD|KEY|TOKEN)$/;
+const SECRET_SHAPED_NAME = /(SECRET|PASSWORD|KEY|TOKEN)$/;
 
 export const isSecretShaped = (variable: string): boolean =>
   SECRET_SHAPED_NAME.test(variable);

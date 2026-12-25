@@ -11,14 +11,14 @@ export const STRIPE_MAX_NETWORK_RETRIES = 1;
 
 // Stripe's code for a refund of a charge that is already fully refunded:
 // https://docs.stripe.com/error-codes#charge-already-refunded
-export const CHARGE_ALREADY_REFUNDED = 'charge_already_refunded';
+const CHARGE_ALREADY_REFUNDED = 'charge_already_refunded';
 
 // Read by shape, not by class, so a test double's error is recognised too.
 export const isAlreadyRefunded = (error: unknown): boolean =>
   error instanceof Error &&
   (error as Error & { code?: unknown }).code === CHARGE_ALREADY_REFUNDED;
 
-export const refundIdempotencyKey = (paymentIntentId: string): string =>
+const refundIdempotencyKey = (paymentIntentId: string): string =>
   `refund-${paymentIntentId}`;
 
 @Injectable()

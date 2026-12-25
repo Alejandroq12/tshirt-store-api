@@ -4,7 +4,7 @@ import type { JobsOptions } from 'bullmq';
 // grew Redis without bound through each database outage, and a full Heroku
 // Redis mini (25 MB, noeviction) stops every queue. A failed job removed here
 // is added again by the next scan under the same id.
-export const FAILED_JOB_RETENTION = {
+const FAILED_JOB_RETENTION = {
   age: 7 * 24 * 60 * 60,
   count: 1_000,
 } as const;

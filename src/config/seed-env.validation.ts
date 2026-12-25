@@ -4,7 +4,7 @@ import { IsEmail, MinLength, validateSync } from 'class-validator';
 import { NodeEnvironment, placeholderMessage } from './env.validation';
 import { isPublishedPlaceholder } from './published-placeholders';
 
-export class SeedEnvironmentVariables {
+class SeedEnvironmentVariables {
   @IsEmail({}, { message: 'SEED_MANAGER_EMAIL must be a valid email address' })
   SEED_MANAGER_EMAIL!: string;
 

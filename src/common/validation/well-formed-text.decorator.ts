@@ -5,7 +5,7 @@ const UNPAIRED_SURROGATE =
 
 // PostgreSQL text cannot hold U+0000 and an unpaired surrogate has no UTF-8
 // form, so a string carrying either reached the database as a bare 500.
-export const isWellFormedText = (value: unknown): value is string =>
+const isWellFormedText = (value: unknown): value is string =>
   typeof value === 'string' &&
   !value.includes('\u0000') &&
   !UNPAIRED_SURROGATE.test(value);
