@@ -6,7 +6,13 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { OrderStatus, PaymentMethod, Prisma } from '@prisma/client';
+import {
+  OrderStatus,
+  type PaymentLink,
+  PaymentMethod,
+  Prisma,
+} from '@prisma/client';
+import type Stripe from 'stripe';
 
 import type { SessionPrincipal } from '../../auth/types/session-principal';
 import { toMinorUnits } from '../../common/money/minor-units';
@@ -39,6 +45,10 @@ const SKU_FOR_LINK_SELECT = {
     select: { id: true, name: true, isActive: true, deletedAt: true },
   },
 } satisfies Prisma.ProductSkuSelect;
+
+type SkuForLink = Prisma.ProductSkuGetPayload<{
+  select: typeof SKU_FOR_LINK_SELECT;
+}>;
 
 const ORDER_FOR_INTENT_SELECT = {
   id: true,
@@ -107,51 +117,12 @@ export class PaymentsService {
     if (!sku) throw new NotFoundException();
     if (!isOnSale(sku.product)) throw new ConflictException();
 
-    let stripeLink;
-    try {
-      stripeLink = await this.stripe.createPaymentLink({
-        line_items: [
-          {
-            price_data: {
-              currency: this.currency.toLowerCase(),
-              product_data: { name: sku.product.name },
-              unit_amount: toMinorUnits(sku.price),
-            },
-            quantity: input.quantity,
-          },
-        ],
-        metadata: {
-          skuId: sku.id,
-          quantity: String(input.quantity),
-        },
-        // A delayed method such as ACH or SEPA completes the session unpaid
-        // and confirms later through an event the webhook does not handle,
-        // so the money would be taken and no order created.
-        payment_method_types: ['card'],
-      });
-    } catch (error) {
-      this.logger.warn(
-        { skuId: sku.id, ...providerErrorLog(error) },
-        'Stripe did not create the Payment Link',
-      );
-      throw new BadGatewayException();
-    }
-
-    let link;
-    try {
-      link = await this.prisma.paymentLink.create({
-        data: {
-          skuId: sku.id,
-          quantity: input.quantity,
-          stripePaymentLinkId: stripeLink.id,
-          url: stripeLink.url,
-          createdBy: user.id,
-        },
-      });
-    } catch (error) {
-      await this.deactivateUnsavedLink(stripeLink.id);
-      throw error;
-    }
+    const stripeLink = await this.createStripeLink(sku, input.quantity);
+    const link = await this.saveLink(stripeLink, {
+      skuId: sku.id,
+      quantity: input.quantity,
+      createdBy: user.id,
+    });
 
     return {
       id: link.id,
@@ -241,6 +212,58 @@ export class PaymentsService {
       amount: order.totalAmount.toFixed(2),
       currency: this.currency,
     };
+  }
+
+  private async createStripeLink(
+    sku: SkuForLink,
+    quantity: number,
+  ): Promise<Stripe.PaymentLink> {
+    try {
+      return await this.stripe.createPaymentLink({
+        line_items: [
+          {
+            price_data: {
+              currency: this.currency.toLowerCase(),
+              product_data: { name: sku.product.name },
+              unit_amount: toMinorUnits(sku.price),
+            },
+            quantity,
+          },
+        ],
+        metadata: {
+          skuId: sku.id,
+          quantity: String(quantity),
+        },
+        // A delayed method such as ACH or SEPA completes the session unpaid
+        // and confirms later through an event the webhook does not handle,
+        // so the money would be taken and no order created.
+        payment_method_types: ['card'],
+      });
+    } catch (error) {
+      this.logger.warn(
+        { skuId: sku.id, ...providerErrorLog(error) },
+        'Stripe did not create the Payment Link',
+      );
+      throw new BadGatewayException();
+    }
+  }
+
+  private async saveLink(
+    stripeLink: Stripe.PaymentLink,
+    link: Pick<PaymentLink, 'skuId' | 'quantity' | 'createdBy'>,
+  ): Promise<PaymentLink> {
+    try {
+      return await this.prisma.paymentLink.create({
+        data: {
+          ...link,
+          stripePaymentLinkId: stripeLink.id,
+          url: stripeLink.url,
+        },
+      });
+    } catch (error) {
+      await this.deactivateUnsavedLink(stripeLink.id);
+      throw error;
+    }
   }
 
   // The claim fails when the order was cancelled, or already claimed, while
