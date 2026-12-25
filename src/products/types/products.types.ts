@@ -1,4 +1,5 @@
 import type { ImageAssetResponse } from '../../images/types/images.types';
+import type { SkuSummaryResponse } from '../../skus/types/skus.types';
 import { ProductStatus } from '../products.dto';
 
 export interface ProductResponse {
@@ -36,15 +37,7 @@ export interface ProductPageResponse {
   pagination: { limit: number; offset: number; total: number };
 }
 
-interface CatalogSkuResponse {
-  id: string;
-  productId: string;
-  skuCode: string;
-  size: string;
-  color: string;
-  price: string;
-  currency: string;
-  stockQuantity: number;
+interface CatalogSkuResponse extends SkuSummaryResponse {
   imageIds: string[];
   primaryImageId: string | null;
   imageSource: 'sku' | 'product' | 'none';

@@ -1,6 +1,6 @@
 import type { ImageAssetResponse } from '../../images/types/images.types';
 
-export interface SkuResponse {
+export interface SkuSummaryResponse {
   id: string;
   productId: string;
   skuCode: string;
@@ -9,6 +9,9 @@ export interface SkuResponse {
   price: string;
   currency: string;
   stockQuantity: number;
+}
+
+export interface SkuResponse extends SkuSummaryResponse {
   createdAt: string;
   updatedAt: string;
 }

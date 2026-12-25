@@ -11,6 +11,7 @@ import type { EnvironmentVariables } from '../../config/env.validation';
 import { IMAGE_INCLUDE, imageResponse } from '../../images/image-response';
 import { isUniqueViolation } from '../../prisma/prisma-errors';
 import { PrismaService } from '../../prisma/prisma.service';
+import { skuSummary } from '../../skus/sku-response';
 import { ON_SALE } from '../on-sale';
 import {
   CreateProductRequest,
@@ -344,14 +345,7 @@ export class ProductsService {
           : primaryImageId;
 
         return {
-          id: sku.id,
-          productId: sku.productId,
-          skuCode: sku.skuCode,
-          size: sku.size,
-          color: sku.color,
-          price: sku.price.toFixed(2),
-          currency: this.currency,
-          stockQuantity: sku.stockQuantity,
+          ...skuSummary(sku, this.currency),
           imageIds,
           primaryImageId: skuPrimaryImageId,
           imageSource: usesSkuImages

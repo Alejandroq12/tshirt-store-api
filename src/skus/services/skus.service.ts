@@ -13,6 +13,7 @@ import { StockLedgerService } from '../../notifications/stock-cycle/stock-ledger
 import { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ON_SALE } from '../../products/on-sale';
+import { skuSummary } from '../sku-response';
 import { CreateSkuRequest, UpdateSkuRequest } from '../skus.dto';
 import type { SkuDetailResponse, SkuResponse } from '../types/skus.types';
 
@@ -186,14 +187,7 @@ export class SkusService {
 
   private skuResponse(sku: SkuCore): SkuResponse {
     return {
-      id: sku.id,
-      productId: sku.productId,
-      skuCode: sku.skuCode,
-      size: sku.size,
-      color: sku.color,
-      price: sku.price.toFixed(2),
-      currency: this.currency,
-      stockQuantity: sku.stockQuantity,
+      ...skuSummary(sku, this.currency),
       createdAt: sku.createdAt.toISOString(),
       updatedAt: sku.updatedAt.toISOString(),
     };
