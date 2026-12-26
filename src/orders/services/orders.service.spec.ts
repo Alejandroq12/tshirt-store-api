@@ -103,6 +103,7 @@ const orderFixture = (
       ? PAID_AT
       : null,
   cancelledAt: status === PrismaOrderStatus.CANCELLED ? CANCELLED_AT : null,
+  cancellationAlertDueAt: null,
   createdAt: NOW,
   updatedAt: NOW,
   items: ORDER_ITEMS,

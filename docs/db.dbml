@@ -328,6 +328,7 @@ Table orders {
   stripe_payment_intent_id varchar(255) [unique]
   paid_at timestamptz
   cancelled_at timestamptz
+  cancellation_alert_due_at timestamptz
   created_at timestamptz [not null, default: `now()`]
   updated_at timestamptz [not null, default: `now()`]
 
@@ -343,6 +344,11 @@ Table orders {
     ## History
 
     Orders are never deleted. Cancellation is a terminal state.
+
+    cancellation_alert_due_at is set when a client cancels an order that was
+    PROCESSING, and cleared once the managers were told not to ship it. Partial
+    index idx_orders_cancellation_alert_due supports the scan that re-enqueues
+    the alerts still due. The API never returns it.
 
     ## Payment paths
 
