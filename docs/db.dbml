@@ -502,8 +502,8 @@ Table stripe_webhook_events {
     checks recent refunds again.
 
     review_required_at is set when no retry can settle the event, or when Stripe
-    could not make its refund, and error_message holds the reason. Clearing it
-    hands the event back to the reconciliation scan.
+    could not make its refund, and error_message holds the reason. A manager's
+    retry clears it, which hands the event back to the reconciliation scan.
 
     refund_email_settled_at is set once the buyer's refund email is sent, or once
     the SMTP server refuses the recipient for good. Partial index

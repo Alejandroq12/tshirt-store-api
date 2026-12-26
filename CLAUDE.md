@@ -16,7 +16,8 @@ Who calls it and what they want:
 - **Client:** "Let me like shirts, buy them, pay, track my orders, and
   warn me before a shirt I like sells out."
 - **Manager:** "Let me keep the catalogue, images and stock current, move paid
-  orders to shipping, and send a buyer a link to pay for one shirt."
+  orders to shipping, send a buyer a link to pay for one shirt, and settle the
+  payments the store could not."
 
 Client flow:
 
@@ -41,6 +42,8 @@ Manager flow:
 6. Read all orders and move them `paid` → `processing` → `shipped`.
 7. Create a Payment Link for one SKU and quantity. The order exists only after
    Stripe reports payment; the buyer is matched to a client by checkout email.
+8. Get an email about each payment that needs a person, then try it again or
+   settle it with a note about what was done.
 
 Rules a user notices:
 
@@ -63,8 +66,9 @@ Refunds are in scope for two cases, always of the whole payment and once:
 - Owner request: the client cancels an order that is `paid` or `processing`.
 
 Once Stripe confirms the refund, the buyer gets one email about it. Every other
-webhook failure (another amount or currency, a buyer with no account) stays
-pending for a person to review.
+webhook failure (another amount or currency, a buyer with no account) goes to
+review: a manager tries it again or settles it with a note, and neither one
+refunds a payment by itself.
 
 Not done on purpose: category management, manager sign-up, `GET /skus`,
 partial refunds, cancellation by a manager, image deletion or reassignment, `/docs`, admin pages.
@@ -158,6 +162,7 @@ src/
   orders/          order snapshots, history and status lifecycle
   health/          GET /health, whether PostgreSQL answers
   payments/        Stripe: Payment Links and Intents, the signed webhook, the SDK façade
+  payment-reviews/ the payments a manager has to settle or try again
   notifications/   stock-cycle/, one folder per queue (delivery/ · payment-link-sync/ ·
                    payment-refund/ · refund-email/ · review-alert/ ·
                    cancellation-alert/ · password-changed/ ·
@@ -173,13 +178,13 @@ src/
   bootstrap.ts     configureApp() — shared by main.ts and the e2e harness
   main.ts          NestFactory, listen, and a startup-failure handler
 test/              *.e2e-spec.ts plus support/ helpers
-api/openapi.yaml   the contract — 29 operations
+api/openapi.yaml   the contract — 33 operations
 docs/              architecture, data lifecycle, implementation notes, DBML
 mcp/               the contract MCP server used by this repository's tooling
 ```
 
 Every slice that serves contract operations — `auth`, `products`, `skus`,
-`images`, `cart`, `orders`, `payments`, `health` — has one shape: the module
+`images`, `cart`, `orders`, `payments`, `payment-reviews`, `health` — has one shape: the module
 with its private CASL registrar (`auth` and `health` have none), the
 controllers and the DTO at the root, every other `@Injectable()` provider in `services/`, the response
 interfaces in `types/`. `auth` also keeps `guards/` (`JwtAuthGuard`),
