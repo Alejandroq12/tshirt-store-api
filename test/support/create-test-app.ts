@@ -78,6 +78,9 @@ export async function createTestApp(
   );
   configureApp(app);
   await initWithoutScheduledScan(app);
+  // Supertest starts a server that is not listening and closes it after the
+  // first response, which resets the other requests sent at the same time.
+  await app.listen(0, '127.0.0.1');
 
   return app;
 }

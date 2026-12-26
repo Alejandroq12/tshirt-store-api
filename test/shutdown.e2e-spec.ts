@@ -18,7 +18,6 @@ describe('a request in flight during a shutdown (e2e)', () => {
 
   beforeAll(async () => {
     app = await createTestApp();
-    await app.listen(0);
   });
 
   afterAll(() => agent.destroy());
@@ -39,7 +38,7 @@ describe('a request in flight during a shutdown (e2e)', () => {
       get(
         {
           agent,
-          host: 'localhost',
+          host: '127.0.0.1',
           port,
           path: '/v1/products?limit=10&offset=0',
         },
