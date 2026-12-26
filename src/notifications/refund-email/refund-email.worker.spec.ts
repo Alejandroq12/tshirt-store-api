@@ -29,7 +29,11 @@ const orderRefund = {
     type: 'payment_intent.succeeded',
     data: { object: { amount_received: 4498, currency: 'usd' } },
   },
-  order: { id: ORDER_ID, client: { email: 'ana@example.com' } },
+  order: {
+    id: ORDER_ID,
+    paidAt: null as Date | null,
+    client: { email: 'ana@example.com' },
+  },
 };
 
 const linkRefund = {
@@ -100,6 +104,23 @@ describe('RefundEmailWorker', () => {
     expect(send.mock.invocationCallOrder[0]).toBeLessThan(
       updateMany.mock.invocationCallOrder[0],
     );
+  });
+
+  it('says the order was cancelled when it had been paid', async () => {
+    findUnique.mockResolvedValue({
+      ...orderRefund,
+      order: { ...orderRefund.order, paidAt: new Date() },
+    });
+
+    await worker.process(job());
+
+    expect(send).toHaveBeenCalledWith({
+      to: 'ana@example.com',
+      subject: 'Your payment was refunded',
+      text:
+        `Your order ${ORDER_ID} was cancelled, so we refunded your payment of 44.98 USD in full. ` +
+        'Your bank may take 5 to 10 business days to show it.',
+    });
   });
 
   it('writes to the checkout email, without an order id, for a Payment Link sale', async () => {

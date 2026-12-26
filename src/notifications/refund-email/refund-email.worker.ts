@@ -25,7 +25,9 @@ const REFUND_SELECT = {
   reviewRequiredAt: true,
   refundEmailSettledAt: true,
   payload: true,
-  order: { select: { id: true, client: { select: { email: true } } } },
+  order: {
+    select: { id: true, paidAt: true, client: { select: { email: true } } },
+  },
 } satisfies Prisma.StripeWebhookEventSelect;
 
 type RefundedEvent = Prisma.StripeWebhookEventGetPayload<{
@@ -90,13 +92,15 @@ export class RefundEmailWorker extends WorkerHost {
     }
 
     const name = order ? `Your order ${order.id}` : 'Your order';
+    // Only an order that was served has paid_at, and only its client cancels it.
+    const outcome = order?.paidAt ? 'was cancelled' : 'could not be completed';
     const amount = `${fromMinorUnits(cents).toFixed(2)} ${currency.toUpperCase()}`;
 
     return {
       to,
       subject: 'Your payment was refunded',
       text:
-        `${name} could not be completed, so we refunded your payment of ${amount} in full. ` +
+        `${name} ${outcome}, so we refunded your payment of ${amount} in full. ` +
         'Your bank may take 5 to 10 business days to show it.',
     };
   }

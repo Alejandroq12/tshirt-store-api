@@ -285,8 +285,9 @@ describe('Checkout and Stripe payments (e2e)', () => {
     await expect(
       prisma.stripeWebhookEvent.count({ where: { processedAt: null } }),
     ).resolves.toBe(SCAN_PAGE_SIZE);
-    // The rest of the page is still failing one by one, and its transactions
-    // would run into the next test's TRUNCATE.
+    // The failing events are retried for minutes, and a retry could deadlock
+    // with the TRUNCATE of a later test. Without its row it touches nothing.
+    await prisma.stripeWebhookEvent.deleteMany();
     await settleQueues(app, RECONCILIATION_QUEUE);
   });
 
