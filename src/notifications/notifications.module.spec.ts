@@ -21,6 +21,10 @@ import {
   SEND_REFUND_EMAIL_JOB,
 } from './refund-email/refund-email.queue';
 import {
+  REVIEW_ALERT_QUEUE,
+  SEND_REVIEW_ALERT_JOB,
+} from './review-alert/review-alert.queue';
+import {
   PASSWORD_CHANGED_QUEUE,
   SEND_PASSWORD_CHANGED_JOB,
 } from './password-changed/password-changed.queue';
@@ -44,6 +48,7 @@ describe('names kept in Redis', () => {
       PAYMENT_LINK_SYNC_QUEUE,
       PAYMENT_REFUND_QUEUE,
       REFUND_EMAIL_QUEUE,
+      REVIEW_ALERT_QUEUE,
       PASSWORD_CHANGED_QUEUE,
     }).toEqual({
       STOCK_NOTIFICATION_QUEUE: 'stock-notifications',
@@ -51,6 +56,7 @@ describe('names kept in Redis', () => {
       PAYMENT_LINK_SYNC_QUEUE: 'payment-link-sync',
       PAYMENT_REFUND_QUEUE: 'payment-refunds',
       REFUND_EMAIL_QUEUE: 'refund-emails',
+      REVIEW_ALERT_QUEUE: 'review-alerts',
       PASSWORD_CHANGED_QUEUE: 'password-changed-emails',
     });
   });
@@ -63,6 +69,7 @@ describe('names kept in Redis', () => {
       SYNC_PAYMENT_LINK_JOB,
       REFUND_PAYMENT_JOB,
       SEND_REFUND_EMAIL_JOB,
+      SEND_REVIEW_ALERT_JOB,
       SEND_PASSWORD_CHANGED_JOB,
     }).toEqual({
       SEND_STOCK_NOTIFICATION_JOB: 'send-stock-notification',
@@ -71,6 +78,7 @@ describe('names kept in Redis', () => {
       SYNC_PAYMENT_LINK_JOB: 'sync-payment-link',
       REFUND_PAYMENT_JOB: 'refund-payment',
       SEND_REFUND_EMAIL_JOB: 'send-refund-email',
+      SEND_REVIEW_ALERT_JOB: 'send-review-alert',
       SEND_PASSWORD_CHANGED_JOB: 'send-password-changed',
     });
   });

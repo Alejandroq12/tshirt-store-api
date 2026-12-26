@@ -14,11 +14,13 @@ import { PaymentLinkSyncProducer } from './payment-link-sync/payment-link-sync.p
 import { PaymentRefundProducer } from './payment-refund/payment-refund.producer';
 import { RefundEmailProducer } from './refund-email/refund-email.producer';
 import { RefundEmailWorker } from './refund-email/refund-email.worker';
+import { ReviewAlertProducer } from './review-alert/review-alert.producer';
 import { ReconciliationProducer } from './reconciliation/reconciliation.producer';
 import { STOCK_NOTIFICATION_QUEUE } from './delivery/stock-notification.queue';
 import { PAYMENT_LINK_SYNC_QUEUE } from './payment-link-sync/payment-link-sync.queue';
 import { PAYMENT_REFUND_QUEUE } from './payment-refund/payment-refund.queue';
 import { REFUND_EMAIL_QUEUE } from './refund-email/refund-email.queue';
+import { REVIEW_ALERT_QUEUE } from './review-alert/review-alert.queue';
 import { PASSWORD_CHANGED_QUEUE } from './password-changed/password-changed.queue';
 import { RECONCILIATION_QUEUE } from './reconciliation/reconciliation.queue';
 import { StockCycleService } from './stock-cycle/stock-cycle.service';
@@ -32,6 +34,7 @@ export const QUEUE_NAMES = [
   PAYMENT_LINK_SYNC_QUEUE,
   PAYMENT_REFUND_QUEUE,
   REFUND_EMAIL_QUEUE,
+  REVIEW_ALERT_QUEUE,
   PASSWORD_CHANGED_QUEUE,
 ] as const;
 
@@ -65,6 +68,7 @@ export const QUEUE_NAMES = [
     PaymentLinkSyncProducer,
     PaymentRefundProducer,
     RefundEmailProducer,
+    ReviewAlertProducer,
     PasswordChangedProducer,
     StockNotificationWorker,
     PasswordChangedWorker,
@@ -79,6 +83,7 @@ export const QUEUE_NAMES = [
     PaymentLinkSyncProducer,
     PaymentRefundProducer,
     RefundEmailProducer,
+    ReviewAlertProducer,
     PasswordChangedProducer,
   ],
 })
