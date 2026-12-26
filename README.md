@@ -5,7 +5,7 @@ buy and pay for them, and track their orders. Managers run the catalogue,
 stock and shipping, and send Payment Links. See the
 [Product section in CLAUDE.md](CLAUDE.md#product) for the flows and rules.
 
-A NestJS API for a T-shirt store. It implements all 29 operations in
+A NestJS API for a T-shirt store. It implements all 33 operations in
 [`api/openapi.yaml`](api/openapi.yaml), including authentication, catalog,
 carts, orders, Stripe payments, signed webhooks, and low-stock email jobs.
 
@@ -15,11 +15,11 @@ carts, orders, Stripe payments, signed webhooks, and low-stock email jobs.
 
 The API has three user modes:
 
-| Caller    | Main actions                                                               |
-| --------- | -------------------------------------------------------------------------- |
-| Anonymous | Read active products and visible SKUs                                      |
-| Client    | Manage likes, their cart, their orders, order history, and Payment Intents |
-| Manager   | Manage products, SKUs, images, all orders, and Payment Links               |
+| Caller    | Main actions                                                                     |
+| --------- | -------------------------------------------------------------------------------- |
+| Anonymous | Read active products and visible SKUs                                            |
+| Client    | Manage likes, their cart, their orders, order history, and Payment Intents       |
+| Manager   | Manage products, SKUs, images, all orders, Payment Links, and payments in review |
 
 Main features:
 
@@ -78,6 +78,7 @@ src/images/            S3 image upload and assignments
 src/cart/              client cart
 src/orders/            snapshots, history, and status changes
 src/payments/          Payment Links, Payment Intents, and the Stripe webhook
+src/payment-reviews/   the payments a manager settles or tries again
 src/notifications/     stock-cycle/, queue/ for what every queue shares, and
                        manager-mail/ for the emails to every manager;
                        one folder per queue: delivery/, payment-link-sync/,
@@ -185,35 +186,41 @@ Some paid events cannot be settled without a person: the reasons are listed in
 Each one writes a single error line, `Stripe payment needs review` or `Payment
 refund needs review`, sends one email to every manager, and is not retried
 again. The email carries the reason, the Stripe event, the order and the id of
-the stored row. There is no endpoint for them. List them in PostgreSQL:
+the review. A manager works through them with four calls, all with a manager's
+access token:
 
-```sql
-SELECT id, stripe_event_id, event_type, order_id, refund_payment_intent_id,
-       error_message, review_required_at
-FROM stripe_webhook_events
-WHERE review_required_at IS NOT NULL
-ORDER BY review_required_at;
+```bash
+API=https://t-shirt-api-2e742ec1e3f1.herokuapp.com/v1/payment-reviews
+AUTH="Authorization: Bearer $MANAGER_TOKEN"
+
+# The ones that wait for a person, newest first
+curl -H "$AUTH" "$API?status=open&limit=20&offset=0"
+
+# One of them, by the id in the email
+curl -H "$AUTH" "$API/$ID"
+
+# Try it again, after fixing the cause: for example, the buyer signed up with
+# the checkout email
+curl -X POST -H "$AUTH" "$API/$ID/retry"
+
+# Or settle it, when it was solved outside this API
+curl -X PATCH -H "$AUTH" -H 'Content-Type: application/json' \
+  -d '{"note":"Refunded by hand in Stripe"}' "$API/$ID"
 ```
 
-To try one again, first fix the cause, for example by having the buyer sign up
-with the checkout email. Then clear the mark, and the next 30 s scan takes it:
-
-```sql
-UPDATE stripe_webhook_events
-SET review_required_at = NULL
-WHERE id = '<id from the list>';
-```
-
-- If the cause is still there, the event goes back to review and the managers
-  get another email.
-- When the reason names a Stripe refund and `refunded_at` is set, the refund
-  failed after it was accepted. Clearing the mark does not send the money again.
-  Pay the buyer another way and leave the mark.
-- Do not retry a payment that was already refunded by hand in Stripe: the retry
-  could create a paid order for it.
+- A retry answers 202 and works after the response. If the cause is still there,
+  the payment goes back to review and the managers get another email.
+- A retry answers 409 when Stripe already returned money of that payment, or when
+  its refund was accepted and failed later. Pay the buyer another way and settle
+  the review with a note.
+- A payment whose dispute the store lost is not a refund for Stripe, so a retry
+  does not refuse it. Settle it instead.
+- Settling moves no money and is final.
 - Repeating a failed refund within 24 hours returns the same failed refund,
   because Stripe keeps the idempotency key that long. Stripe asks for that money
   to be returned another way.
+- With a restricted Stripe key, a retry needs permission to read Payment Intents
+  and charges. Without it, every retry of a payment answers 502.
 
 ### Cancelled orders with no refund
 
@@ -386,9 +393,9 @@ Editor.
 - A payment the system cannot settle, such as one with another amount or a
   Payment Link buyer with no account after 24 hours, is not refunded
   automatically. A refund that Stripe refuses, such as one of a disputed
-  payment, is not repeated either. It waits in review for a person, and the managers get one email
-  about it. When there are no managers, or the SMTP server refuses all of them
-  for good, only an error line in the log is left. See
+  payment, is not repeated either. It waits in review for a person, and the
+  managers get one email about it. When there are no managers, or the SMTP
+  server refuses all of them for good, only an error line in the log is left. See
   [Payments in review](#payments-in-review).
 - A refund can fail at Stripe days after it was accepted. The contract accepts
   two event types and `refund.failed` is not one of them, so the API asks Stripe
