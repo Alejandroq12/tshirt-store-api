@@ -106,6 +106,8 @@ describe('ReviewAlertWorker', () => {
             'Stripe event: evt_1',
             `Order: ${ORDER_ID}`,
             `Stored event: ${EVENT_ID}`,
+            '',
+            `Settle it or try it again at /v1/payment-reviews/${EVENT_ID}`,
           ].join('\n'),
         },
       ],

@@ -2065,6 +2065,8 @@ describe('Checkout and Stripe payments (e2e)', () => {
           `Stripe event: ${event.id}`,
           `Order: ${orderId}`,
           `Stored event: ${stored.id}`,
+          '',
+          `Settle it or try it again at /v1/payment-reviews/${stored.id}`,
         ].join('\n'),
       });
     });

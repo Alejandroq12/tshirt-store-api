@@ -3,6 +3,7 @@ import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import type { Prisma } from '@prisma/client';
 import type { Job } from 'bullmq';
 
+import { API_PREFIX } from '../../bootstrap';
 import type { EmailMessage } from '../../mail/mail.service';
 import {
   orderIdOf,
@@ -47,6 +48,8 @@ const reviewAlert = (event: EventInReview): Omit<EmailMessage, 'to'> => ({
     `Stripe event: ${event.stripeEventId}`,
     `Order: ${orderOf(event) ?? 'none'}`,
     `Stored event: ${event.id}`,
+    '',
+    `Settle it or try it again at /${API_PREFIX}/payment-reviews/${event.id}`,
   ].join('\n'),
 });
 
