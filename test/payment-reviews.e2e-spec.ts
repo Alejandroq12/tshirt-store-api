@@ -1,12 +1,15 @@
 import { randomUUID } from 'node:crypto';
 
 import type { INestApplication } from '@nestjs/common';
-import type { User } from '@prisma/client';
+import { OrderStatus, type User } from '@prisma/client';
 import request from 'supertest';
 import type { App } from 'supertest/types';
+import Stripe from 'stripe';
 
+import { PAYMENT_REFUND_QUEUE } from '../src/notifications/payment-refund/payment-refund.queue';
 import { ReconciliationProducer } from '../src/notifications/reconciliation/reconciliation.producer';
 import { RECONCILIATION_QUEUE } from '../src/notifications/reconciliation/reconciliation.queue';
+import { REFUND_EMAIL_QUEUE } from '../src/notifications/refund-email/refund-email.queue';
 import { ReviewAlertProducer } from '../src/notifications/review-alert/review-alert.producer';
 import { REVIEW_ALERT_QUEUE } from '../src/notifications/review-alert/review-alert.queue';
 import { PrismaService } from '../src/prisma/prisma.service';
@@ -15,6 +18,7 @@ import { truncateAll } from './support/database';
 import {
   createClient,
   createManager,
+  createProductWithSku,
   KNOWN_PASSWORD,
 } from './support/fixtures';
 import { runScan, settleQueues } from './support/queues';
@@ -23,6 +27,7 @@ import {
   checkoutSessionEvent,
   constructEvent,
   paymentIntentEvent,
+  postStripeEvent,
 } from './support/stripe-events';
 
 interface ReviewBody {
@@ -36,6 +41,7 @@ interface ReviewPageBody {
 }
 
 const MINUTE_MS = 60_000;
+const DAY_SECONDS = 24 * 60 * 60;
 
 describe('Payments in review (e2e)', () => {
   const createPaymentLink = jest.fn();
@@ -71,6 +77,7 @@ describe('Payments in review (e2e)', () => {
     resetRateLimit(app);
     jest.resetAllMocks();
     sendMail.mockResolvedValue(undefined);
+    isPaymentRefunded.mockResolvedValue(false);
   });
 
   afterAll(async () => {
@@ -126,6 +133,70 @@ describe('Payments in review (e2e)', () => {
       .patch(`/v1/payment-reviews/${id}`)
       .set('Authorization', `Bearer ${token}`)
       .send({ note });
+
+  const retryReview = (token: string, id: string) =>
+    request(app.getHttpServer())
+      .post(`/v1/payment-reviews/${id}/retry`)
+      .set('Authorization', `Bearer ${token}`);
+
+  const settleRetries = () =>
+    settleQueues(
+      app,
+      RECONCILIATION_QUEUE,
+      PAYMENT_REFUND_QUEUE,
+      REFUND_EMAIL_QUEUE,
+      REVIEW_ALERT_QUEUE,
+    );
+
+  const mailsWith = (subject: string) =>
+    sendMail.mock.calls
+      .map(([message]: [{ subject: string }]) => message)
+      .filter((message) => message.subject === subject);
+
+  const eventOf = (id: string) =>
+    prisma.stripeWebhookEvent.findUniqueOrThrow({ where: { id } });
+
+  // A product with a Payment Link for two units at 25.00.
+  const createLink = async (token: string, stockQuantity = 5) => {
+    const { sku } = await createProductWithSku(prisma, {
+      isActive: true,
+      price: '25.00',
+      stockQuantity,
+    });
+    createPaymentLink.mockResolvedValue({
+      id: 'plink_checkout',
+      url: 'https://buy.stripe.com/test_checkout',
+    });
+    await request(app.getHttpServer())
+      .post('/v1/payment-links')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ skuId: sku.id, quantity: 2 })
+      .expect(201);
+
+    return sku;
+  };
+
+  // Paid more than a day ago by someone with no account, so it goes to review.
+  const payWithoutAccount = async (email: string, intentId: string) => {
+    const event = checkoutSessionEvent(email, intentId);
+    event.created -= 2 * DAY_SECONDS;
+    await postStripeEvent(app, event).expect(204);
+
+    return prisma.stripeWebhookEvent.findUniqueOrThrow({
+      where: { stripeEventId: event.id },
+    });
+  };
+
+  const signUp = (email: string) =>
+    request(app.getHttpServer())
+      .post('/v1/auth/sign-up')
+      .send({
+        email,
+        password: KNOWN_PASSWORD,
+        firstName: 'Ana',
+        lastName: 'Rivera',
+      })
+      .expect(201);
 
   const pageOf = async (token: string, query?: object) => {
     const response = await listReviews(token, query).expect(200);
@@ -308,6 +379,131 @@ describe('Payments in review (e2e)', () => {
     expect(sendMail).not.toHaveBeenCalled();
     alerts.mockRestore();
     payments.mockRestore();
+  });
+
+  it('makes the order of a buyer who created their account after paying', async () => {
+    const token = await loginManager();
+    const sku = await createLink(token);
+    const { id, reviewRequiredAt } = await payWithoutAccount(
+      'late@example.com',
+      'pi_late',
+    );
+    expect(reviewRequiredAt).toBeInstanceOf(Date);
+    await expect(prisma.order.count()).resolves.toBe(0);
+    await signUp('late@example.com');
+
+    const response = await retryReview(token, id).expect(202);
+    await settleRetries();
+
+    expect(response.text).toBe('');
+    expect(isPaymentRefunded.mock.calls).toEqual([['pi_late']]);
+    const [order] = await prisma.order.findMany();
+    expect(order).toMatchObject({ status: OrderStatus.PAID });
+    await expect(eventOf(id)).resolves.toMatchObject({
+      orderId: order.id,
+      processedAt: expect.any(Date) as Date,
+      reviewRequiredAt: null,
+      errorMessage: null,
+    });
+    await expect(
+      prisma.productSku.findUniqueOrThrow({ where: { id: sku.id } }),
+    ).resolves.toMatchObject({ stockQuantity: 3 });
+    await getReview(token, id).expect(404);
+    await retryReview(token, id).expect(404);
+  });
+
+  it('returns to review, with another alert, while the cause is still there', async () => {
+    const token = await loginManager();
+    await createLink(token);
+    const { id } = await payWithoutAccount('nobody@example.com', 'pi_nobody');
+    await settleRetries();
+    expect(mailsWith('A payment needs review')).toHaveLength(1);
+
+    await retryReview(token, id).expect(202);
+    await settleRetries();
+
+    const review = await getReview(token, id).expect(200);
+    expect(review.body).toMatchObject({
+      status: 'open',
+      reason: 'Checkout Session cannot be matched locally',
+    });
+    expect(mailsWith('A payment needs review')).toHaveLength(2);
+    await expect(prisma.order.count()).resolves.toBe(0);
+  });
+
+  it('refuses to retry money that went back, and changes nothing without Stripe', async () => {
+    const token = await loginManager();
+    await createLink(token);
+    const { id } = await payWithoutAccount('back@example.com', 'pi_back');
+    await signUp('back@example.com');
+    const settledAt = new Date();
+    const returned = await storeReview({
+      processedAt: settledAt,
+      refundPaymentIntentId: 'pi_returned',
+      stripeRefundId: 're_returned',
+      refundedAt: settledAt,
+      errorMessage: 'Stripe refund re_returned ended as failed',
+    });
+
+    isPaymentRefunded.mockRejectedValueOnce(new Error('Stripe unavailable'));
+    await retryReview(token, id).expect(502);
+    isPaymentRefunded.mockResolvedValueOnce(true);
+    await retryReview(token, id).expect(409);
+    await retryReview(token, returned.id).expect(409);
+    await runScan(app);
+    await settleRetries();
+
+    expect(isPaymentRefunded).toHaveBeenCalledTimes(2);
+    for (const open of [id, returned.id]) {
+      const review = await getReview(token, open).expect(200);
+      expect(review.body).toMatchObject({ status: 'open' });
+    }
+    await expect(prisma.order.count()).resolves.toBe(0);
+    expect(refundPaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it('sends again a refund Stripe refused', async () => {
+    const token = await loginManager();
+    const sku = await createLink(token);
+    await prisma.productSku.update({
+      where: { id: sku.id },
+      data: { stockQuantity: 0 },
+    });
+    await createClient(prisma, { email: 'buyer@example.com' });
+    refundPaymentIntent.mockRejectedValueOnce(
+      new Stripe.errors.StripeInvalidRequestError({
+        type: 'invalid_request_error',
+        code: 'charge_disputed',
+        message: 'Charge ch_disputed has been charged back.',
+      }),
+    );
+    const event = checkoutSessionEvent('buyer@example.com', 'pi_disputed');
+    await postStripeEvent(app, event).expect(204);
+    await settleRetries();
+    const { id } = await prisma.stripeWebhookEvent.findFirstOrThrow();
+    const review = await getReview(token, id).expect(200);
+    expect(review.body).toMatchObject({
+      reason: expect.stringContaining('charge_disputed') as string,
+    });
+    refundPaymentIntent.mockResolvedValue({
+      id: 're_second',
+      status: 'succeeded',
+    });
+
+    await retryReview(token, id).expect(202);
+    await settleRetries();
+
+    expect(refundPaymentIntent.mock.calls).toEqual([
+      ['pi_disputed'],
+      ['pi_disputed'],
+    ]);
+    expect(isPaymentRefunded).not.toHaveBeenCalled();
+    await expect(eventOf(id)).resolves.toMatchObject({
+      stripeRefundId: 're_second',
+      refundedAt: expect.any(Date) as Date,
+      reviewRequiredAt: null,
+    });
+    expect(mailsWith('Your payment was refunded')).toHaveLength(1);
   });
 
   it('answers 401 without a session and 403 to a client', async () => {
