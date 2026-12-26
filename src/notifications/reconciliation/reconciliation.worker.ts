@@ -116,7 +116,8 @@ export class ReconciliationWorker extends WorkerHost {
       (after) =>
         this.stripeEventPage(
           Prisma.sql`review_required_at IS NOT NULL
-              AND review_alert_settled_at IS NULL`,
+              AND review_alert_settled_at IS NULL
+              AND review_settled_at IS NULL`,
           after,
         ),
       (ids) => this.reviewAlerts.enqueue(ids),

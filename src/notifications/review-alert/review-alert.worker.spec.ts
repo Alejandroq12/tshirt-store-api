@@ -33,6 +33,7 @@ const inReview = {
   errorMessage: 'Payment Intent amount does not match the order',
   reviewRequiredAt: new Date(),
   reviewAlertSettledAt: null as Date | null,
+  reviewSettledAt: null as Date | null,
 };
 
 const smtpRefusal = (command: string) =>
@@ -149,6 +150,10 @@ describe('ReviewAlertWorker', () => {
     [
       'an alert already settled',
       { ...inReview, reviewAlertSettledAt: new Date() },
+    ],
+    [
+      'a review a manager already settled',
+      { ...inReview, reviewSettledAt: new Date() },
     ],
   ])('sends nothing for %s', async (_case, stored) => {
     findUnique.mockResolvedValue(stored);

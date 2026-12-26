@@ -26,6 +26,7 @@ const REVIEW_SELECT = {
   errorMessage: true,
   reviewRequiredAt: true,
   reviewAlertSettledAt: true,
+  reviewSettledAt: true,
 } satisfies Prisma.StripeWebhookEventSelect;
 
 type EventInReview = Prisma.StripeWebhookEventGetPayload<{
@@ -70,7 +71,13 @@ export class ReviewAlertWorker extends WorkerHost {
       where: { id: job.data.eventId },
       select: REVIEW_SELECT,
     });
-    if (!event?.reviewRequiredAt || event.reviewAlertSettledAt) return;
+    if (
+      !event?.reviewRequiredAt ||
+      event.reviewAlertSettledAt ||
+      event.reviewSettledAt
+    ) {
+      return;
+    }
 
     const dropped = await this.managers.send(reviewAlert(event));
     if (dropped) {
