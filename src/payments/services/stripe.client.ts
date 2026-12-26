@@ -84,6 +84,20 @@ export class StripeClient {
     return this.client.refunds.retrieve(id);
   }
 
+  // Whether Stripe returned any money of this payment, in full or in part. The
+  // charge holds that, not the intent, whose status stays succeeded.
+  async isPaymentRefunded(paymentIntentId: string): Promise<boolean> {
+    const { latest_charge: charge } = await this.client.paymentIntents.retrieve(
+      paymentIntentId,
+      { expand: ['latest_charge'] },
+    );
+    return (
+      charge !== null &&
+      typeof charge === 'object' &&
+      charge.amount_refunded > 0
+    );
+  }
+
   constructEvent(
     payload: Buffer,
     signature: string,
