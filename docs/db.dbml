@@ -442,6 +442,7 @@ Table stripe_webhook_events {
   refund_payment_intent_id varchar(255)
   stripe_refund_id varchar(255)
   refunded_at timestamptz
+  refund_checked_at timestamptz
   review_required_at timestamptz
   refund_email_settled_at timestamptz
   review_alert_settled_at timestamptz
@@ -483,6 +484,10 @@ Table stripe_webhook_events {
     unfinished refunds. Neither column is returned by the API.
     Partial unique index uq_webhook_refund_intent allows one recorded refund
     per Payment Intent, because Stripe may report one payment with two events.
+
+    refund_checked_at is the last time Stripe confirmed that a finished refund
+    still holds. Partial index idx_webhook_refund_check supports the scan that
+    checks recent refunds again.
 
     review_required_at is set when no retry can settle the event, or when Stripe
     could not make its refund, and error_message holds the reason. Clearing it

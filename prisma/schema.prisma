@@ -307,6 +307,7 @@ model StripeWebhookEvent {
   refundPaymentIntentId String?   @map("refund_payment_intent_id") @db.VarChar(255)
   stripeRefundId        String?   @map("stripe_refund_id") @db.VarChar(255)
   refundedAt            DateTime? @map("refunded_at") @db.Timestamptz(6)
+  refundCheckedAt       DateTime? @map("refund_checked_at") @db.Timestamptz(6)
 
   reviewRequiredAt     DateTime? @map("review_required_at") @db.Timestamptz(6)
   reviewAlertSettledAt DateTime? @map("review_alert_settled_at") @db.Timestamptz(6)

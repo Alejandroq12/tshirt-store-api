@@ -5,7 +5,7 @@ description: How this repository changes the database — the Prisma schema, the
 
 # Changing the database
 
-The schema is not only `prisma/schema.prisma`. Twenty CHECK constraints, twelve
+The schema is not only `prisma/schema.prisma`. Twenty CHECK constraints, thirteen
 partial indexes and one trigger live in SQL, because Prisma cannot express any
 of them. A change that ignores the SQL half will pass `prisma validate` and fail
 at runtime.
@@ -28,6 +28,7 @@ it needs a migration.
 | The tenth partial index (`uq_webhook_refund_intent`), unique                                           | `prisma/migrations/20261224000000_stripe_event_single_refund/migration.sql` |
 | The eleventh partial index (`idx_webhook_refund_email_pending`)                                        | `prisma/migrations/20261224020000_stripe_event_refund_email/migration.sql`  |
 | The twelfth partial index (`idx_webhook_review_alert_pending`)                                         | `prisma/migrations/20261225000000_stripe_event_review_alert/migration.sql`  |
+| The thirteenth partial index (`idx_webhook_refund_check`)                                              | `prisma/migrations/20261225010000_stripe_event_refund_check/migration.sql`  |
 
 The directory timestamps guarantee order: `..._init` applies, then
 `..._constraints`, then `..._stock_notification_outbox`, then
@@ -36,7 +37,7 @@ then `..._stripe_event_refund`, then `..._stock_notification_drop`, which
 drops and recreates `idx_stock_notice_pending`, then
 `..._stripe_event_single_refund`, then `..._stripe_event_review`, which adds a
 column and no SQL-only object, then `..._stripe_event_refund_email`, then
-`..._stripe_event_review_alert`.
+`..._stripe_event_review_alert`, then `..._stripe_event_refund_check`.
 `prisma migrate deploy` follows that order in CI and in production.
 
 ## Two things that must not be broken

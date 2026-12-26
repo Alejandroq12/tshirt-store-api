@@ -79,6 +79,10 @@ had already finished, and adds the eleventh partial index,
 `idx_webhook_review_alert_pending`. It does not fill the column for payments
 already in review, because nobody was told about them.
 
+`20261225010000_stripe_event_refund_check` adds
+`stripe_webhook_events.refund_checked_at` and the thirteenth partial index,
+`idx_webhook_refund_check`.
+
 ### Composite foreign keys in Prisma
 
 `sku_image_assignments` and `order_items` use composite foreign keys. Prisma
