@@ -1,10 +1,17 @@
+import { getQueueToken } from '@nestjs/bullmq';
 import { INestApplication } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
+import type { Queue } from 'bullmq';
 import type { Application } from 'express';
 
 import { AppModule } from '../../src/app.module';
 import { configureApp } from '../../src/bootstrap';
 import { MailService } from '../../src/mail/mail.service';
+import { ReconciliationProducer } from '../../src/notifications/reconciliation/reconciliation.producer';
+import {
+  RECONCILIATION_QUEUE,
+  RECONCILIATION_SCHEDULER_ID,
+} from '../../src/notifications/reconciliation/reconciliation.queue';
 import { StripeClient } from '../../src/payments/services/stripe.client';
 import { PrismaService } from '../../src/prisma/prisma.service';
 import { S3StorageService } from '../../src/storage/s3-storage.service';
@@ -25,6 +32,19 @@ interface TestAppOverrides {
     | 'setPaymentLinkActive'
     | 'refundPaymentIntent'
   >;
+}
+
+// A scheduled scan can claim a row halfway through a test, so tests enqueue
+// their own scans. Redis keeps the schedule of an earlier run, so it is removed
+// as well.
+async function initWithoutScheduledScan(app: INestApplication): Promise<void> {
+  jest
+    .spyOn(ReconciliationProducer.prototype, 'onApplicationBootstrap')
+    .mockImplementation(() => undefined);
+  await app.init();
+  await app
+    .get<Queue>(getQueueToken(RECONCILIATION_QUEUE))
+    .removeJobScheduler(RECONCILIATION_SCHEDULER_ID);
 }
 
 export async function createTestApp(
@@ -55,7 +75,7 @@ export async function createTestApp(
     recordContractViolations,
   );
   configureApp(app);
-  await app.init();
+  await initWithoutScheduledScan(app);
 
   return app;
 }

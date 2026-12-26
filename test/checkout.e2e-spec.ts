@@ -1022,8 +1022,8 @@ describe('Checkout and Stripe payments (e2e)', () => {
   };
 
   // Waits for a scan and the syncs it enqueued to finish, so a later
-  // assertion sees what they did. The scheduled scan always has its next run
-  // delayed, so delayed reconciliation jobs are not counted.
+  // assertion sees what they did. An event that keeps failing waits delayed for
+  // its next attempt, so delayed reconciliation jobs are not counted.
   const runScanAndSettle = async () => {
     await runScan();
     const reconciliation = app.get<Queue>(getQueueToken(RECONCILIATION_QUEUE));
