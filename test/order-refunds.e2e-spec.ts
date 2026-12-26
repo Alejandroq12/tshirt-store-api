@@ -37,6 +37,7 @@ describe('The refund of an order (e2e)', () => {
   const setPaymentLinkActive = jest.fn();
   const refundPaymentIntent = jest.fn();
   const retrieveRefund = jest.fn();
+  const isPaymentRefunded = jest.fn();
   const sendMail = jest.fn();
   let app: INestApplication<App>;
   let prisma: PrismaService;
@@ -51,6 +52,7 @@ describe('The refund of an order (e2e)', () => {
         setPaymentLinkActive,
         refundPaymentIntent,
         retrieveRefund,
+        isPaymentRefunded,
         constructEvent,
       },
     })) as INestApplication<App>;

@@ -138,8 +138,9 @@ operation; it does not expose a DELETE unlike operation.
   one idempotency key per Payment Intent. The reconciliation scan re-enqueues
   every recorded refund that has not finished.
 - A payment ends as an order or as a refund, and never as two refunds. It is
-  both only when the client cancels the order it paid. Stripe may report one payment with two events that have different
-  ids, so comparing event ids is not enough.
+  both only when the client cancels the order it paid. Stripe may report one
+  payment with two events that have different ids, so comparing event ids is not
+  enough.
 - `uq_webhook_refund_intent` lets one event per Payment Intent record a refund.
   A Payment Link sale looks for its order and for a recorded refund again after
   it locks the product, because another event may have settled the same payment
@@ -162,7 +163,8 @@ operation; it does not expose a DELETE unlike operation.
 - It goes to the order's client, or to the email of the Checkout Session when a
   Payment Link sale left no order. It gives the amount and the currency, says
   that the order was cancelled, if it had been paid, or that it could not be
-  completed, and that the bank may take 5 to 10 business days, and names the order when there is one.
+  completed, and that the bank may take 5 to 10 business days, and names the
+  order when there is one.
 - `refund_email_settled_at` is set when the email is sent, or when the SMTP
   server refuses the recipient for good. Any other failure is retried,
   including a refusal of the sender.
@@ -192,8 +194,29 @@ operation; it does not expose a DELETE unlike operation.
   refund that Stripe cannot find when it is checked.
 - An event in review is not processed again, writes one error line to the log,
   with ids only, and is reported to the managers by email, as described below.
-  Clearing `review_required_at` hands it back to the scan. There is no endpoint
-  for this, because the contract has none.
+  A manager settles it or tries it again, as described next.
+
+## How a manager settles a payment
+
+- Four operations, for managers only: `listPaymentReviews`, `getPaymentReview`,
+  `settlePaymentReview` and `retryPaymentReview`. The id of a review is the id of
+  the stored event, which the alert carries.
+- A review is open while `review_required_at` is set and `review_settled_at` is
+  not. Settling it stores when, which manager and a note of 1 to 500 characters.
+  It moves no money: it records what the person did elsewhere. The event keeps
+  its mark, so nothing processes, refunds, checks or reports it again. It cannot
+  be reopened.
+- A retry clears `review_required_at` and enqueues what failed: the payment when
+  `processed_at` is not set, otherwise its refund. If the cause is still there,
+  the event returns to review and the managers get another alert.
+- Before a payment is retried, Stripe is asked whether any of it was refunded,
+  because a payment returned by hand would become a paid order. If so, or if the
+  refund had finished and the bank sent it back, the answer is 409. If Stripe
+  does not answer, it is 502 and the mark stays.
+- Stripe's answer covers refunds only. A payment whose dispute the store lost is
+  not a refund, so a manager settles that one instead of retrying it.
+- Both writes match only an open review, so of several managers, or of a
+  settlement and a retry at the same time, one wins.
 
 ## The review alert
 
@@ -225,9 +248,8 @@ operation; it does not expose a DELETE unlike operation.
   the managers get the alert. It keeps `refunded_at`: `chk_webhook_refund`
   requires it beside the refund id, and without it the money would be sent a
   second time.
-- Clearing `review_required_at` does not refund it again. The next daily check
-  finds the same failed refund and sends it back to review, so the mark stays
-  once the buyer was paid another way.
+- It cannot be retried: the answer is 409. A manager settles it once the buyer
+  was paid another way.
 
 ## Payment Links
 

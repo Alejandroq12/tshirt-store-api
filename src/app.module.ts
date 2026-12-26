@@ -10,6 +10,7 @@ import { LoggingModule } from './logging/logging.module';
 import { MailModule } from './mail/mail.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { OrdersModule } from './orders/orders.module';
+import { PaymentReviewsModule } from './payment-reviews/payment-reviews.module';
 import { PaymentsModule } from './payments/payments.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { ProductsModule } from './products/products.module';
@@ -31,6 +32,7 @@ import { SkusModule } from './skus/skus.module';
     NotificationsModule,
     OrdersModule,
     PaymentsModule,
+    PaymentReviewsModule,
     RateLimitModule,
     MailModule,
   ],

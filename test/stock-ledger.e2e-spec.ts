@@ -50,6 +50,7 @@ describe('Stock effects of a payment and a cancellation (e2e)', () => {
         setPaymentLinkActive: jest.fn(),
         refundPaymentIntent,
         retrieveRefund: jest.fn(),
+        isPaymentRefunded: jest.fn(),
       },
     })) as INestApplication<App>;
     prisma = app.get(PrismaService);

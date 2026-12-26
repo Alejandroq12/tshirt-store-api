@@ -47,6 +47,9 @@ tags:
     description: >-
       Stripe Payment Intents for cart checkout and Payment Links for single-SKU
       purchases.
+  - name: Payment reviews
+    description: >-
+      Payments the system could not settle, for a manager to settle or try again.
   - name: Webhooks
     description: >-
       Inbound Stripe events that mark orders paid and adjust stock.
@@ -1432,6 +1435,193 @@ paths:
         '502':
           $ref: '#/components/responses/PaymentProviderError'
 
+  /payment-reviews:
+    get:
+      tags: [Payment reviews]
+      summary: List the payments in review
+      description: |
+        Returns a page of the payments the system could not settle, newest first:
+        `openedAt DESC, id DESC`. Without `status` it returns open and settled
+        ones.
+      operationId: listPaymentReviews
+      x-requirement: Owner request - settle the payments in review
+      x-contract-status: ready-to-implement
+      x-authorization: manager
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+        - $ref: '#/components/parameters/PaymentReviewStatusFilter'
+      responses:
+        '200':
+          description: Page of payments in review
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentReviewPage'
+              example:
+                items:
+                  - id: 88888888-8888-4888-8888-888888888881
+                    status: open
+                    reason: Checkout Session cannot be matched locally
+                    stripeEventId: evt_1ExampleReview
+                    stripePaymentIntentId: pi_1ExampleReview
+                    orderId: null
+                    buyerEmail: ana@example.com
+                    amount: '19.99'
+                    openedAt: '2026-08-26T15:00:00Z'
+                    settledAt: null
+                    note: null
+                pagination:
+                  limit: 20
+                  offset: 0
+                  total: 1
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /payment-reviews/{paymentReviewId}:
+    get:
+      tags: [Payment reviews]
+      summary: Get one payment in review
+      description: |
+        Its id is the one in the email the managers receive. A payment that is
+        not in review, or that left it through a retry, is not found.
+      operationId: getPaymentReview
+      x-requirement: Owner request - settle the payments in review
+      x-contract-status: ready-to-implement
+      x-authorization: manager
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PaymentReviewId'
+      responses:
+        '200':
+          description: Payment in review
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentReview'
+              example:
+                id: 88888888-8888-4888-8888-888888888881
+                status: open
+                reason: Checkout Session cannot be matched locally
+                stripeEventId: evt_1ExampleReview
+                stripePaymentIntentId: pi_1ExampleReview
+                orderId: null
+                buyerEmail: ana@example.com
+                amount: '19.99'
+                openedAt: '2026-08-26T15:00:00Z'
+                settledAt: null
+                note: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PaymentReviewNotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+    patch:
+      tags: [Payment reviews]
+      summary: Settle a payment in review
+      description: |
+        Records that a person dealt with the payment outside this API, and how.
+        It moves no money and changes no order. A review is settled once and
+        cannot be reopened.
+      operationId: settlePaymentReview
+      x-requirement: Owner request - settle the payments in review
+      x-contract-status: ready-to-implement
+      x-authorization: manager
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PaymentReviewId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentReviewSettlement'
+            example:
+              note: Refunded by hand in Stripe; the buyer agreed.
+      responses:
+        '200':
+          description: The settled review
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentReview'
+              example:
+                id: 88888888-8888-4888-8888-888888888881
+                status: settled
+                reason: Checkout Session cannot be matched locally
+                stripeEventId: evt_1ExampleReview
+                stripePaymentIntentId: pi_1ExampleReview
+                orderId: null
+                buyerEmail: ana@example.com
+                amount: '19.99'
+                openedAt: '2026-08-26T15:00:00Z'
+                settledAt: '2026-08-26T16:30:00Z'
+                note: Refunded by hand in Stripe; the buyer agreed.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PaymentReviewNotFound'
+        '409':
+          description: The review was already settled
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ConflictProblem'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /payment-reviews/{paymentReviewId}/retry:
+    post:
+      tags: [Payment reviews]
+      summary: Try a payment in review again
+      description: |
+        Takes the payment out of review and tries again what failed: the payment,
+        or its refund. The work happens after the response. If the cause is still
+        there, the payment returns to review and the managers get another email.
+      operationId: retryPaymentReview
+      x-requirement: Owner request - settle the payments in review
+      x-contract-status: ready-to-implement
+      x-authorization: manager
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PaymentReviewId'
+      responses:
+        '202':
+          description: The payment left review and will be tried again
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PaymentReviewNotFound'
+        '409':
+          description: |
+            The review was already settled, Stripe already returned money of this
+            payment, or its refund was made and the bank sent it back
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ConflictProblem'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '502':
+          $ref: '#/components/responses/PaymentProviderError'
+
   /webhooks/stripe:
     post:
       tags: [Webhooks]
@@ -1577,6 +1767,21 @@ components:
       schema:
         type: string
         format: uuid
+    PaymentReviewId:
+      name: paymentReviewId
+      in: path
+      required: true
+      example: 88888888-8888-4888-8888-888888888881
+      schema:
+        type: string
+        format: uuid
+    PaymentReviewStatusFilter:
+      name: status
+      in: query
+      required: false
+      example: open
+      schema:
+        $ref: '#/components/schemas/PaymentReviewStatus'
     OrderFrom:
       name: from
       in: query
@@ -1658,6 +1863,12 @@ components:
             $ref: '#/components/schemas/NotFoundProblem'
     OrderNotFound:
       description: Order does not exist or is not visible to the caller
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/NotFoundProblem'
+    PaymentReviewNotFound:
+      description: No payment in review has this id
       content:
         application/problem+json:
           schema:
@@ -2853,6 +3064,90 @@ components:
           type: string
           format: date-time
           readOnly: true
+
+    PaymentReviewStatus:
+      type: string
+      enum: [open, settled]
+
+    PaymentReview:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - status
+        - reason
+        - stripeEventId
+        - stripePaymentIntentId
+        - orderId
+        - buyerEmail
+        - amount
+        - openedAt
+        - settledAt
+        - note
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        status:
+          $ref: '#/components/schemas/PaymentReviewStatus'
+        reason:
+          type: [string, 'null']
+          description: Why the payment needs a person; null when none was recorded.
+        stripeEventId:
+          type: string
+        stripePaymentIntentId:
+          type: [string, 'null']
+          description: Null when Stripe reported the sale without one.
+        orderId:
+          type: [string, 'null']
+          format: uuid
+          description: The order the payment names; null when it names none.
+        buyerEmail:
+          type: [string, 'null']
+          description: |
+            Email given at a Payment Link checkout. Null for a cart payment,
+            whose buyer is the client of the order.
+        amount:
+          oneOf:
+            - $ref: '#/components/schemas/Amount'
+            - type: 'null'
+          description: |
+            What the buyer paid, in the store currency. Null when Stripe reported
+            no amount or another currency.
+        openedAt:
+          type: string
+          format: date-time
+          description: When the payment went to review, the last time if it returned.
+        settledAt:
+          type: [string, 'null']
+          format: date-time
+          description: Always returned; set when a manager settles the review.
+        note:
+          type: [string, 'null']
+          description: What the manager who settled the review wrote.
+
+    PaymentReviewPage:
+      type: object
+      additionalProperties: false
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentReview'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+
+    PaymentReviewSettlement:
+      type: object
+      additionalProperties: false
+      required: [note]
+      properties:
+        note:
+          type: string
+          minLength: 1
+          maxLength: 500
 
     StripeEvent:
       type: object

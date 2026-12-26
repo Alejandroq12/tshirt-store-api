@@ -133,7 +133,8 @@ dashboards, or tools such as Sentry or New Relic should cover:
 - Redis availability, queue depth, oldest job age, retries, and exhausted jobs.
 - Count and age of webhook events with `processed_at IS NULL` and notification
   rows neither sent nor dropped.
-- Webhook events with `review_required_at` set, which wait for a person. The
+- Webhook events with `review_required_at` set and no `review_settled_at`, which
+  wait for a person; `GET /v1/payment-reviews?status=open` lists them. The
   managers get an email about each one; `review alert dropped` in the log means
   nobody could be told.
 - Orders with `cancellation_alert_due_at` set for more than a few minutes: a
@@ -141,7 +142,7 @@ dashboards, or tools such as Sentry or New Relic should cover:
   means nobody could be told.
 - `cancelled order has no stored payment to refund` in the log: the money has to
   go back by hand.
-- Webhook events in review with `review_alert_settled_at IS NULL` for more than a
+- Open reviews with `review_alert_settled_at IS NULL` for more than a
   few minutes: the alert is not going out.
 - `Refund check jobs were not enqueued` and failed `check-refund` jobs, which
   leave a refund that failed later unnoticed.

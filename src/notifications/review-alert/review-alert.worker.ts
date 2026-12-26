@@ -2,9 +2,13 @@ import { Injectable, Logger } from '@nestjs/common';
 import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import type { Prisma } from '@prisma/client';
 import type { Job } from 'bullmq';
-import type Stripe from 'stripe';
 
+import { API_PREFIX } from '../../bootstrap';
 import type { EmailMessage } from '../../mail/mail.service';
+import {
+  orderIdOf,
+  type PaidEvent,
+} from '../../payments/services/settlement/event-payment';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ManagerMailService } from '../manager-mail/manager-mail.service';
 import { jobFailureLog } from '../queue/job-failure';
@@ -23,6 +27,7 @@ const REVIEW_SELECT = {
   errorMessage: true,
   reviewRequiredAt: true,
   reviewAlertSettledAt: true,
+  reviewSettledAt: true,
 } satisfies Prisma.StripeWebhookEventSelect;
 
 type EventInReview = Prisma.StripeWebhookEventGetPayload<{
@@ -31,11 +36,8 @@ type EventInReview = Prisma.StripeWebhookEventGetPayload<{
 
 // The webhook links an event to its order only when it settles the payment, so
 // one that went to review names its order in the metadata of the intent.
-const orderOf = ({ orderId, payload }: EventInReview): string | undefined => {
-  if (orderId) return orderId;
-  const event = payload as unknown as Stripe.PaymentIntentSucceededEvent;
-  return event.data?.object.metadata?.orderId;
-};
+const orderOf = ({ orderId, payload }: EventInReview): string | null =>
+  orderId ?? orderIdOf(payload as unknown as PaidEvent);
 
 const reviewAlert = (event: EventInReview): Omit<EmailMessage, 'to'> => ({
   subject: 'A payment needs review',
@@ -46,6 +48,8 @@ const reviewAlert = (event: EventInReview): Omit<EmailMessage, 'to'> => ({
     `Stripe event: ${event.stripeEventId}`,
     `Order: ${orderOf(event) ?? 'none'}`,
     `Stored event: ${event.id}`,
+    '',
+    `Settle it or try it again at /${API_PREFIX}/payment-reviews/${event.id}`,
   ].join('\n'),
 });
 
@@ -70,7 +74,13 @@ export class ReviewAlertWorker extends WorkerHost {
       where: { id: job.data.eventId },
       select: REVIEW_SELECT,
     });
-    if (!event?.reviewRequiredAt || event.reviewAlertSettledAt) return;
+    if (
+      !event?.reviewRequiredAt ||
+      event.reviewAlertSettledAt ||
+      event.reviewSettledAt
+    ) {
+      return;
+    }
 
     const dropped = await this.managers.send(reviewAlert(event));
     if (dropped) {

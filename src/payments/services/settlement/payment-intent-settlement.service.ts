@@ -1,13 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { OrderStatus, PaymentMethod, Prisma } from '@prisma/client';
-import { isUUID } from 'class-validator';
 import type Stripe from 'stripe';
 
 import { takePaidItems } from '../../../cart/paid-items';
 import { toMinorUnits } from '../../../common/money/minor-units';
 import type { EnvironmentVariables } from '../../../config/env.validation';
 import { StockLedgerService } from '../../../notifications/stock-cycle/stock-ledger.service';
+import { orderIdOf } from './event-payment';
 import { PaidStockService, type StockMutation } from './paid-stock.service';
 import {
   FinalPaymentFailure,
@@ -90,7 +90,7 @@ export class PaymentIntentSettlementService {
       throw mismatchFailure('Payment Intent event is missing payment data');
     }
 
-    const order = await this.findOrder(transaction, intent);
+    const order = await this.findOrder(transaction, event);
     if (!order) {
       return settledWithoutOrder(
         'Payment Intent is not associated with a local order; no business action was applied',
@@ -116,20 +116,18 @@ export class PaymentIntentSettlementService {
       : this.pay(transaction, order, intent.id, new Date(event.created * 1000));
   }
 
-  // Every intent this API creates carries its order's UUID. Any other value
-  // comes from elsewhere on the Stripe account and would make the lookup
-  // throw, keeping the event pending forever, so match it by intent id.
+  // An intent that names no order of this store is matched by its id. Looking up
+  // a value that is not a UUID would throw and keep the event pending forever.
   private findOrder(
     transaction: Prisma.TransactionClient,
-    intent: Stripe.PaymentIntent,
+    event: Stripe.PaymentIntentSucceededEvent,
   ): Promise<OrderForPayment | null> {
-    const orderId = intent.metadata.orderId;
+    const orderId = orderIdOf(event);
 
     return transaction.order.findUnique({
-      where:
-        orderId && isUUID(orderId)
-          ? { id: orderId }
-          : { stripePaymentIntentId: intent.id },
+      where: orderId
+        ? { id: orderId }
+        : { stripePaymentIntentId: event.data.object.id },
       select: ORDER_FOR_PAYMENT_SELECT,
     });
   }

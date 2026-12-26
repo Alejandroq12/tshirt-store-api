@@ -1,3 +1,4 @@
+import { isUUID } from 'class-validator';
 import type Stripe from 'stripe';
 
 // The two events the webhook accepts. Each one reports a finished payment.
@@ -16,6 +17,14 @@ export interface EventPayment {
 export const referencedId = (
   value: { id: string } | string | null,
 ): string | null => (typeof value === 'string' ? value : (value?.id ?? null));
+
+// This API writes the order's UUID in the metadata of each intent it creates.
+// Another integration of the Stripe account can write anything there, and that
+// names no order of this store.
+export const orderIdOf = (event: PaidEvent): string | null => {
+  const orderId = event.data?.object.metadata?.orderId;
+  return orderId && isUUID(orderId) ? orderId : null;
+};
 
 export const paymentOf = (event: PaidEvent): EventPayment => {
   if (event.type === 'payment_intent.succeeded') {

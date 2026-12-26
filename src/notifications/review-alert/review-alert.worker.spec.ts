@@ -33,6 +33,7 @@ const inReview = {
   errorMessage: 'Payment Intent amount does not match the order',
   reviewRequiredAt: new Date(),
   reviewAlertSettledAt: null as Date | null,
+  reviewSettledAt: null as Date | null,
 };
 
 const smtpRefusal = (command: string) =>
@@ -105,6 +106,8 @@ describe('ReviewAlertWorker', () => {
             'Stripe event: evt_1',
             `Order: ${ORDER_ID}`,
             `Stored event: ${EVENT_ID}`,
+            '',
+            `Settle it or try it again at /v1/payment-reviews/${EVENT_ID}`,
           ].join('\n'),
         },
       ],
@@ -130,6 +133,10 @@ describe('ReviewAlertWorker', () => {
 
   it.each([
     ['a Payment Link sale', { data: { object: { id: 'cs_1' } } }],
+    [
+      'an order id another integration wrote',
+      { data: { object: { metadata: { orderId: 'A-1001' } } } },
+    ],
     ['an event stored without its data', {}],
   ])('says there is no order for %s', async (_case, payload) => {
     findUnique.mockResolvedValue({ ...inReview, payload });
@@ -145,6 +152,10 @@ describe('ReviewAlertWorker', () => {
     [
       'an alert already settled',
       { ...inReview, reviewAlertSettledAt: new Date() },
+    ],
+    [
+      'a review a manager already settled',
+      { ...inReview, reviewSettledAt: new Date() },
     ],
   ])('sends nothing for %s', async (_case, stored) => {
     findUnique.mockResolvedValue(stored);

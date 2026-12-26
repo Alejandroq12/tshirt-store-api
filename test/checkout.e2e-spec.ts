@@ -10,6 +10,7 @@ import Stripe from 'stripe';
 
 import { STOCK_NOTIFICATION_QUEUE } from '../src/notifications/delivery/stock-notification.queue';
 import { PAYMENT_LINK_SYNC_QUEUE } from '../src/notifications/payment-link-sync/payment-link-sync.queue';
+import { QUEUE_NAMES } from '../src/notifications/notifications.module';
 import { PAYMENT_REFUND_QUEUE } from '../src/notifications/payment-refund/payment-refund.queue';
 import { REFUND_EMAIL_QUEUE } from '../src/notifications/refund-email/refund-email.queue';
 import { REVIEW_ALERT_QUEUE } from '../src/notifications/review-alert/review-alert.queue';
@@ -61,6 +62,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
   const setPaymentLinkActive = jest.fn();
   const refundPaymentIntent = jest.fn();
   const retrieveRefund = jest.fn();
+  const isPaymentRefunded = jest.fn();
   const sendMail = jest.fn();
   let app: INestApplication<App>;
   let prisma: PrismaService;
@@ -75,6 +77,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
         setPaymentLinkActive,
         refundPaymentIntent,
         retrieveRefund,
+        isPaymentRefunded,
         constructEvent,
       },
     })) as INestApplication<App>;
@@ -111,6 +114,9 @@ describe('Checkout and Stripe payments (e2e)', () => {
     });
     sendMail.mockResolvedValue(undefined);
   });
+
+  // A job still running would deadlock with the truncate of the next test.
+  afterEach(() => settleQueues(app, ...QUEUE_NAMES));
 
   afterAll(async () => {
     await truncateAll(prisma);
@@ -1484,8 +1490,8 @@ describe('Checkout and Stripe payments (e2e)', () => {
     const refund = await prisma.stripeWebhookEvent.create({
       data: {
         stripeEventId: `evt_${randomUUID()}`,
-        eventType: 'payment_intent.succeeded',
-        payload: {},
+        eventType: 'checkout.session.completed',
+        payload: checkoutSessionEvent('refunded@example.com', 'pi_failed'),
         processedAt: new Date(),
         refundPaymentIntentId: 'pi_failed',
         ...review,
@@ -2059,6 +2065,8 @@ describe('Checkout and Stripe payments (e2e)', () => {
           `Stripe event: ${event.id}`,
           `Order: ${orderId}`,
           `Stored event: ${stored.id}`,
+          '',
+          `Settle it or try it again at /v1/payment-reviews/${stored.id}`,
         ].join('\n'),
       });
     });

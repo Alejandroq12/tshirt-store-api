@@ -181,6 +181,33 @@ describe('StripeClient', () => {
     });
   });
 
+  describe('isPaymentRefunded', () => {
+    it.each([
+      ['a payment that is still whole', { amount_refunded: 0 }, false],
+      ['a payment returned in part', { amount_refunded: 1 }, true],
+      ['a payment with no charge', null, false],
+    ])('answers for %s', async (_case, charge, refunded) => {
+      const retrieve = jest
+        .spyOn(
+          Object.getPrototypeOf(
+            signer.paymentIntents,
+          ) as Stripe.PaymentIntentResource,
+          'retrieve',
+        )
+        .mockResolvedValue({
+          id: 'pi_1',
+          latest_charge: charge,
+        } as Stripe.Response<Stripe.PaymentIntent>);
+
+      await expect(clientWith().isPaymentRefunded('pi_1')).resolves.toBe(
+        refunded,
+      );
+      expect(retrieve.mock.calls).toEqual([
+        ['pi_1', { expand: ['latest_charge'] }],
+      ]);
+    });
+  });
+
   describe('isAlreadyRefunded', () => {
     it('recognises Stripe reporting the charge already refunded', () => {
       const error = new Stripe.errors.StripeInvalidRequestError({

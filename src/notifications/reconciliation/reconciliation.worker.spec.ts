@@ -202,6 +202,7 @@ describe('ReconciliationWorker', () => {
     const [second] = queryRaw.mock.calls[5] as [Prisma.Sql];
     expect(sqlText(first)).toContain('review_required_at IS NOT NULL');
     expect(sqlText(first)).toContain('AND review_alert_settled_at IS NULL');
+    expect(sqlText(first)).toContain('AND review_settled_at IS NULL');
     expect(sqlText(first)).toContain('FOR UPDATE SKIP LOCKED');
     expect(sqlText(second)).toContain('AND (created_at, id) > (');
     expect(second.values).toEqual([firstPage.at(-1)!.id, SCAN_PAGE_SIZE]);

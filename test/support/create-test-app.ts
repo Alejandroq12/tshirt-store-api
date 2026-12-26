@@ -32,6 +32,7 @@ interface TestAppOverrides {
     | 'setPaymentLinkActive'
     | 'refundPaymentIntent'
     | 'retrieveRefund'
+    | 'isPaymentRefunded'
   >;
 }
 
