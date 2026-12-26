@@ -393,9 +393,11 @@ Editor.
 - The reset email carries the token, so it never enters Redis. It is sent
   once from memory, without a retry; a restart waits for it, but a crash or a
   failed send loses it, and the client asks for another.
-- Page size has no maximum because the current contract defines none. A
-  `limit` or `offset` above 9007199254740991 (2^53 − 1) is rejected with 422,
-  because no JavaScript number holds it exactly.
+- A page holds at most 100 records. A larger `limit` is not an error: the
+  answer has up to 100 records and `pagination.limit` says 100, so a client
+  that needs more moves `offset`. A `limit` or `offset` above 9007199254740991
+  (2^53 − 1) is rejected with 422, because no JavaScript number holds it
+  exactly.
 - `GET /v1/me/orders` reads its `from` and `to` bounds to the millisecond,
   as a JavaScript `Date` holds them, while `createdAt` is stored to the
   microsecond. An order created in the last fraction of a millisecond before

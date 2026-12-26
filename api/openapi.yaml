@@ -1519,7 +1519,9 @@ components:
       name: limit
       in: query
       required: true
-      description: Number of records requested.
+      description: |
+        Number of records requested. A page holds at most 100: a larger value
+        is accepted and answered with up to 100 records.
       example: 20
       schema:
         type: integer
@@ -1947,6 +1949,7 @@ components:
         limit:
           type: integer
           minimum: 1
+          description: Page size used, which is the requested limit up to 100.
         offset:
           type: integer
           minimum: 0
