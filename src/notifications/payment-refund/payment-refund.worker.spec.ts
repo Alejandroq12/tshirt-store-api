@@ -132,6 +132,38 @@ describe('PaymentRefundWorker', () => {
     },
   );
 
+  it('sends a refund Stripe refuses to review with the code only, instead of retrying it', async () => {
+    const error = jest
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
+    refundPaymentIntent.mockRejectedValue(
+      new Stripe.errors.StripeInvalidRequestError({
+        type: 'invalid_request_error',
+        code: 'charge_disputed',
+        message: 'Charge ch_1 has been charged back; cannot issue a refund.',
+      }),
+    );
+
+    await expect(worker.process(job())).resolves.toBeUndefined();
+
+    expect(updateMany.mock.calls).toEqual([
+      [
+        {
+          where: { id: EVENT_ID, refundedAt: null, reviewRequiredAt: null },
+          data: {
+            reviewRequiredAt: expect.any(Date) as Date,
+            reviewAlertSettledAt: null,
+            errorMessage:
+              'Insufficient stock; Stripe refused the refund: charge_disputed',
+          },
+        },
+      ],
+    ]);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(enqueueAlerts.mock.calls).toEqual([[[EVENT_ID]]]);
+    expect(enqueueEmails).not.toHaveBeenCalled();
+  });
+
   it('leaves the alert to whoever sent the refund to review first', async () => {
     const error = jest
       .spyOn(Logger.prototype, 'error')

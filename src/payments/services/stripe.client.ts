@@ -18,6 +18,15 @@ export const isAlreadyRefunded = (error: unknown): boolean =>
   error instanceof Error &&
   (error as Error & { code?: unknown }).code === CHARGE_ALREADY_REFUNDED;
 
+// The request cannot be met as it is, such as a refund of a disputed payment, so
+// a retry gets the same answer. A lost connection, a rate limit and an outage
+// have other types: https://docs.stripe.com/error-handling
+export const isRefusedByStripe = (
+  error: unknown,
+): error is Error & { code?: string } =>
+  error instanceof Error &&
+  (error as Error & { type?: unknown }).type === 'StripeInvalidRequestError';
+
 const refundIdempotencyKey = (paymentIntentId: string): string =>
   `refund-${paymentIntentId}`;
 

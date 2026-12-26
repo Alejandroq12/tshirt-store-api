@@ -7,6 +7,7 @@ import type Stripe from 'stripe';
 import { providerErrorLog } from '../../logging/provider-error';
 import {
   isAlreadyRefunded,
+  isRefusedByStripe,
   StripeClient,
 } from '../../payments/services/stripe.client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -25,6 +26,11 @@ import {
 // https://docs.stripe.com/refunds#failed-refunds
 const returnedNoMoney = ({ status }: Stripe.Refund): boolean =>
   status === 'failed' || status === 'canceled';
+
+// chk_webhook_refund keeps stripe_refund_id for finished refunds, so the failed
+// one is named in the reason.
+const endedAs = ({ id, status }: Stripe.Refund): string =>
+  `Stripe refund ${id} ended as ${status}`;
 
 @Injectable()
 @Processor(PAYMENT_REFUND_QUEUE, { concurrency: 5 })
@@ -82,18 +88,29 @@ export class PaymentRefundWorker extends WorkerHost {
     } catch (error) {
       // The key may be gone after 24 hours; Stripe then refuses a second
       // refund of the same payment, which means the first one went through.
-      if (!isAlreadyRefunded(error)) {
+      // Asked first: both refusals have the same type.
+      if (isAlreadyRefunded(error)) {
+        refund = null;
+      } else if (isRefusedByStripe(error)) {
+        await this.sendToReview(
+          event,
+          `Stripe refused the refund: ${error.code}`,
+          {
+            refundedAt: null,
+          },
+        );
+        return;
+      } else {
         this.logger.warn(
           { eventId: event.id, ...providerErrorLog(error) },
           'Stripe did not refund the payment',
         );
         throw error;
       }
-      refund = null;
     }
 
     if (refund && returnedNoMoney(refund)) {
-      await this.sendToReview(event, refund, { refundedAt: null });
+      await this.sendToReview(event, endedAs(refund), { refundedAt: null });
       return;
     }
 
@@ -122,7 +139,9 @@ export class PaymentRefundWorker extends WorkerHost {
 
     const refund = await this.stripe.retrieveRefund(event.stripeRefundId);
     if (returnedNoMoney(refund)) {
-      await this.sendToReview(event, refund, { refundedAt: { not: null } });
+      await this.sendToReview(event, endedAs(refund), {
+        refundedAt: { not: null },
+      });
       return;
     }
 
@@ -132,14 +151,11 @@ export class PaymentRefundWorker extends WorkerHost {
     });
   }
 
-  // chk_webhook_refund keeps stripe_refund_id for finished refunds, so the
-  // failed one is named in the reason.
   private async sendToReview(
     event: { id: string; errorMessage: string | null },
-    refund: Stripe.Refund,
+    outcome: string,
     stillIn: Pick<Prisma.StripeWebhookEventWhereInput, 'refundedAt'>,
   ): Promise<void> {
-    const outcome = `Stripe refund ${refund.id} ended as ${refund.status}`;
     const { count } = await this.prisma.stripeWebhookEvent.updateMany({
       where: { id: event.id, ...stillIn, reviewRequiredAt: null },
       data: {
