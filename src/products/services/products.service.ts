@@ -9,7 +9,6 @@ import { Prisma, type Product, UserRole } from '@prisma/client';
 import type { SessionPrincipal } from '../../auth/types/session-principal';
 import type { EnvironmentVariables } from '../../config/env.validation';
 import { IMAGE_INCLUDE, imageResponse } from '../../images/image-response';
-import { isUniqueViolation } from '../../prisma/prisma-errors';
 import { PrismaService } from '../../prisma/prisma.service';
 import { skuImages, skuSummary } from '../../skus/sku-response';
 import { ON_SALE } from '../on-sale';
@@ -247,17 +246,12 @@ export class ProductsService {
     if (!product) throw new NotFoundException();
 
     if (input.liked) {
-      try {
-        await this.prisma.productLike.upsert({
-          where: {
-            clientId_productId: { clientId: user.id, productId },
-          },
-          create: { clientId: user.id, productId },
-          update: {},
-        });
-      } catch (error) {
-        if (!isUniqueViolation(error)) throw error;
-      }
+      // One statement, ON CONFLICT DO NOTHING. An upsert reads the row back, so
+      // an unlike in between made it answer 404 for a product that exists.
+      await this.prisma.productLike.createMany({
+        data: [{ clientId: user.id, productId }],
+        skipDuplicates: true,
+      });
     } else {
       await this.prisma.productLike.deleteMany({
         where: { clientId: user.id, productId },

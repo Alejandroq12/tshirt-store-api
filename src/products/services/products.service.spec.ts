@@ -47,7 +47,7 @@ describe('ProductsService', () => {
   const categoryFindUnique = jest.fn();
   const likeFindMany = jest.fn();
   const likeFindFirst = jest.fn();
-  const likeUpsert = jest.fn();
+  const likeCreateMany = jest.fn();
   const likeDeleteMany = jest.fn();
   const imageFindFirst = jest.fn();
   const transaction = jest.fn(
@@ -71,7 +71,7 @@ describe('ProductsService', () => {
     productLike: {
       findMany: likeFindMany,
       findFirst: likeFindFirst,
-      upsert: likeUpsert,
+      createMany: likeCreateMany,
       deleteMany: likeDeleteMany,
     },
     productImage: { findFirst: imageFindFirst },
@@ -99,7 +99,7 @@ describe('ProductsService', () => {
     categoryFindUnique.mockResolvedValue({ id: CATEGORY.id });
     likeFindMany.mockResolvedValue([]);
     likeFindFirst.mockResolvedValue(null);
-    likeUpsert.mockResolvedValue({});
+    likeCreateMany.mockResolvedValue({ count: 1 });
     likeDeleteMany.mockResolvedValue({ count: 1 });
     imageFindFirst.mockResolvedValue({ id: 'image-id' });
   });
@@ -712,15 +712,10 @@ describe('ProductsService', () => {
       where: { id: PRODUCT.id, isActive: true, deletedAt: null },
       select: { id: true },
     });
-    expect(likeUpsert).toHaveBeenCalledWith({
-      where: {
-        clientId_productId: {
-          clientId: CLIENT.id,
-          productId: PRODUCT.id,
-        },
-      },
-      create: { clientId: CLIENT.id, productId: PRODUCT.id },
-      update: {},
+    expect(likeCreateMany).toHaveBeenCalledTimes(1);
+    expect(likeCreateMany).toHaveBeenCalledWith({
+      data: [{ clientId: CLIENT.id, productId: PRODUCT.id }],
+      skipDuplicates: true,
     });
   });
 
@@ -730,16 +725,6 @@ describe('ProductsService', () => {
     await expect(
       service.setLiked(PRODUCT.id.toUpperCase(), { liked: false }, CLIENT),
     ).resolves.toEqual({ productId: PRODUCT.id, liked: false });
-  });
-
-  it('uses the same upsert when a client likes a product twice', async () => {
-    productFindFirst.mockResolvedValue({ id: PRODUCT.id });
-
-    await service.setLiked(PRODUCT.id, { liked: true }, CLIENT);
-    await service.setLiked(PRODUCT.id, { liked: true }, CLIENT);
-
-    expect(likeUpsert).toHaveBeenCalledTimes(2);
-    expect(likeUpsert.mock.calls[0]).toEqual(likeUpsert.mock.calls[1]);
   });
 
   it('removes the row when a client unlikes a product', async () => {
@@ -762,24 +747,10 @@ describe('ProductsService', () => {
     ).resolves.toEqual({ productId: PRODUCT.id, liked: false });
   });
 
-  it('treats a concurrent duplicate like as success', async () => {
-    productFindFirst.mockResolvedValue({ id: PRODUCT.id });
-    likeUpsert.mockRejectedValue(
-      new Prisma.PrismaClientKnownRequestError('constraint failed', {
-        code: 'P2002',
-        clientVersion: '6.19.3',
-      }),
-    );
-
-    await expect(
-      service.setLiked(PRODUCT.id, { liked: true }, CLIENT),
-    ).resolves.toEqual({ productId: PRODUCT.id, liked: true });
-  });
-
   it('does not hide other database failures while liking', async () => {
     const failure = new Error('database unavailable');
     productFindFirst.mockResolvedValue({ id: PRODUCT.id });
-    likeUpsert.mockRejectedValue(failure);
+    likeCreateMany.mockRejectedValue(failure);
 
     await expect(
       service.setLiked(PRODUCT.id, { liked: true }, CLIENT),
@@ -794,7 +765,7 @@ describe('ProductsService', () => {
       where: { id: PRODUCT.id, isActive: true, deletedAt: null },
       select: { id: true },
     });
-    expect(likeUpsert).not.toHaveBeenCalled();
+    expect(likeCreateMany).not.toHaveBeenCalled();
   });
 
   it('checks visibility before unliking, not only before liking', async () => {
