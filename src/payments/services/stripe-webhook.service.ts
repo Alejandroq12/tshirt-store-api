@@ -9,6 +9,7 @@ import { PaymentRefundProducer } from '../../notifications/payment-refund/paymen
 import { ReviewAlertProducer } from '../../notifications/review-alert/review-alert.producer';
 import { isUniqueViolation } from '../../prisma/prisma-errors';
 import { PrismaService } from '../../prisma/prisma.service';
+import type { PaidEvent } from './settlement/event-payment';
 import {
   isDueForReview,
   PaymentReviewFailure,
@@ -17,10 +18,7 @@ import { PaymentIntentSettlementService } from './settlement/payment-intent-sett
 import { PaymentLinkSettlementService } from './settlement/payment-link-settlement.service';
 import { StripeClient } from './stripe.client';
 
-type SupportedStripeEvent =
-  Stripe.CheckoutSessionCompletedEvent | Stripe.PaymentIntentSucceededEvent;
-
-const isSupportedEvent = (event: Stripe.Event): event is SupportedStripeEvent =>
+const isSupportedEvent = (event: Stripe.Event): event is PaidEvent =>
   event.type === 'checkout.session.completed' ||
   event.type === 'payment_intent.succeeded';
 
@@ -82,7 +80,7 @@ export class StripeWebhookService {
 
   // Answers null when the event was already stored, so a repeat is acknowledged
   // without processing it again.
-  private async store(event: SupportedStripeEvent): Promise<string | null> {
+  private async store(event: PaidEvent): Promise<string | null> {
     const existing = await this.prisma.stripeWebhookEvent.findUnique({
       where: { stripeEventId: event.id },
       select: { id: true },
@@ -107,7 +105,7 @@ export class StripeWebhookService {
 
   async process(storedEventId: string): Promise<void> {
     let committed: { notificationIds: string[]; refundEventIds: string[] };
-    let received: SupportedStripeEvent | undefined;
+    let received: PaidEvent | undefined;
 
     try {
       committed = await this.prisma.$transaction(async (transaction) => {
@@ -122,7 +120,7 @@ export class StripeWebhookService {
           return { notificationIds: [], refundEventIds: [] };
         }
 
-        const event = stored.payload as unknown as SupportedStripeEvent;
+        const event = stored.payload as unknown as PaidEvent;
         received = event;
         const processed =
           event.type === 'payment_intent.succeeded'

@@ -6,6 +6,7 @@ import type Stripe from 'stripe';
 import { fromMinorUnits } from '../../../common/money/minor-units';
 import type { EnvironmentVariables } from '../../../config/env.validation';
 import { StockLedgerService } from '../../../notifications/stock-cycle/stock-ledger.service';
+import { referencedId } from './event-payment';
 import {
   type InventorySku,
   PaidStockService,
@@ -40,9 +41,6 @@ interface LinkSale {
   chargedCents: number;
   paidAt: Date;
 }
-
-const referencedId = (value: { id: string } | string | null): string | null =>
-  typeof value === 'string' ? value : (value?.id ?? null);
 
 // Settles a checkout.session.completed event inside the webhook's transaction.
 @Injectable()
