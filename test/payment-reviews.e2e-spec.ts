@@ -5,6 +5,10 @@ import type { User } from '@prisma/client';
 import request from 'supertest';
 import type { App } from 'supertest/types';
 
+import { ReconciliationProducer } from '../src/notifications/reconciliation/reconciliation.producer';
+import { RECONCILIATION_QUEUE } from '../src/notifications/reconciliation/reconciliation.queue';
+import { ReviewAlertProducer } from '../src/notifications/review-alert/review-alert.producer';
+import { REVIEW_ALERT_QUEUE } from '../src/notifications/review-alert/review-alert.queue';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { createTestApp } from './support/create-test-app';
 import { truncateAll } from './support/database';
@@ -13,6 +17,7 @@ import {
   createManager,
   KNOWN_PASSWORD,
 } from './support/fixtures';
+import { runScan, settleQueues } from './support/queues';
 import { resetRateLimit } from './support/rate-limit';
 import {
   checkoutSessionEvent,
@@ -114,6 +119,12 @@ describe('Payments in review (e2e)', () => {
       .get(`/v1/payment-reviews/${id}`)
       .set('Authorization', `Bearer ${token}`);
 
+  const settleReview = (token: string, id: string, note: string) =>
+    request(app.getHttpServer())
+      .patch(`/v1/payment-reviews/${id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ note });
+
   const pageOf = async (token: string, query?: object) => {
     const response = await listReviews(token, query).expect(200);
     const { items, pagination } = response.body as ReviewPageBody;
@@ -207,6 +218,94 @@ describe('Payments in review (e2e)', () => {
     await listReviews(token, { status: 'closed' }).expect(422);
     await listReviews(token, { limit: 0 }).expect(422);
     await listReviews(token, { sort: 'asc' }).expect(422);
+  });
+
+  it('settles a review once, with the manager and the note', async () => {
+    const manager = await createManager(prisma);
+    const token = await login(manager);
+    const { id } = await storeReview();
+
+    const settled = await settleReview(token, id, 'Refunded by hand').expect(
+      200,
+    );
+    await settleReview(token, id, 'Something else').expect(409);
+
+    expect(settled.body).toMatchObject({
+      id,
+      status: 'settled',
+      settledAt: expect.any(String) as string,
+      note: 'Refunded by hand',
+    });
+    const read = await getReview(token, id).expect(200);
+    expect(read.body).toEqual(settled.body);
+    await expect(
+      prisma.stripeWebhookEvent.findUniqueOrThrow({ where: { id } }),
+    ).resolves.toMatchObject({
+      reviewSettledBy: manager.id,
+      reviewNote: 'Refunded by hand',
+      processedAt: null,
+    });
+  });
+
+  it('settles nothing without a valid note or outside a review', async () => {
+    const token = await loginManager();
+    const open = await storeReview();
+    const pending = await storeReview({ reviewRequiredAt: null });
+
+    await settleReview(token, open.id, '').expect(422);
+    await settleReview(token, open.id, 'x'.repeat(501)).expect(422);
+    await settleReview(token, 'not-a-uuid', 'Done').expect(422);
+    await settleReview(token, pending.id, 'Done').expect(404);
+
+    await expect(
+      prisma.stripeWebhookEvent.count({
+        where: { reviewSettledAt: { not: null } },
+      }),
+    ).resolves.toBe(0);
+  });
+
+  it('keeps one note when five managers settle a review at the same time', async () => {
+    const managers = await Promise.all(
+      Array.from({ length: 5 }, () => createManager(prisma)),
+    );
+    const tokens = await Promise.all(managers.map(login));
+    const { id } = await storeReview();
+
+    const responses = await Promise.all(
+      tokens.map((token, index) => settleReview(token, id, `Note ${index}`)),
+    );
+
+    expect(responses.map(({ status }) => status).sort()).toEqual([
+      200, 409, 409, 409, 409,
+    ]);
+    const winner = responses.findIndex(({ status }) => status === 200);
+    await expect(
+      prisma.stripeWebhookEvent.findUniqueOrThrow({ where: { id } }),
+    ).resolves.toMatchObject({
+      reviewSettledBy: managers[winner].id,
+      reviewNote: `Note ${winner}`,
+    });
+  });
+
+  it('leaves a settled review out of the scan, even if its alert never went out', async () => {
+    const token = await loginManager();
+    const { id } = await storeReview();
+    await settleReview(token, id, 'Refunded by hand').expect(200);
+    const alerts = jest.spyOn(app.get(ReviewAlertProducer), 'enqueue');
+    const payments = jest.spyOn(
+      app.get(ReconciliationProducer),
+      'enqueueStripeEvents',
+    );
+
+    await runScan(app);
+    await settleQueues(app, RECONCILIATION_QUEUE, REVIEW_ALERT_QUEUE);
+
+    // The scan ran: it asked for both, with no event to send.
+    expect(alerts.mock.calls).toEqual([[[]]]);
+    expect(payments.mock.calls).toEqual([[[]]]);
+    expect(sendMail).not.toHaveBeenCalled();
+    alerts.mockRestore();
+    payments.mockRestore();
   });
 
   it('answers 401 without a session and 403 to a client', async () => {
