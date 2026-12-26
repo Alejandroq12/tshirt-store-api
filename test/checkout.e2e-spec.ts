@@ -2266,6 +2266,100 @@ describe('Checkout and Stripe payments (e2e)', () => {
     });
   });
 
+  describe('the daily check of a refund', () => {
+    const DAY_MS = 24 * 60 * 60_000;
+    const daysAgo = (days: number) => new Date(Date.now() - days * DAY_MS);
+
+    const refunded = (name: string, refundedAt: Date, state: object = {}) => ({
+      stripeEventId: `evt_${name}`,
+      eventType: 'payment_intent.succeeded',
+      payload: {},
+      processedAt: refundedAt,
+      errorMessage: 'Insufficient stock',
+      refundPaymentIntentId: `pi_${name}`,
+      stripeRefundId: `re_${name}`,
+      refundedAt,
+      refundEmailSettledAt: refundedAt,
+      ...state,
+    });
+
+    // The scan, then the checks it enqueued, then the alerts those enqueued.
+    const scanAndSettleChecks = async () => {
+      await runScanAndSettle();
+      await settleRefunds();
+      const alerts = app.get<Queue>(getQueueToken(REVIEW_ALERT_QUEUE));
+      for (let attempt = 0; attempt < 400; attempt += 1) {
+        const counts = await alerts.getJobCounts('waiting', 'active');
+        if (Object.values(counts).every((count) => count === 0)) return;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+
+      throw new Error('Expected the review alert queue to finish');
+    };
+
+    it('asks Stripe once a day, and only about refunds of the last 46 days', async () => {
+      await prisma.stripeWebhookEvent.createMany({
+        data: [
+          refunded('today', new Date()),
+          refunded('checked', daysAgo(5), { refundCheckedAt: new Date() }),
+          refunded('settled', daysAgo(47)),
+          refunded('reviewed', daysAgo(5), { reviewRequiredAt: new Date() }),
+          refunded('unnamed', daysAgo(5), { stripeRefundId: null }),
+          refunded('first', daysAgo(2)),
+          refunded('again', daysAgo(45), { refundCheckedAt: daysAgo(2) }),
+        ],
+      });
+
+      await scanAndSettleChecks();
+      await scanAndSettleChecks();
+
+      expect(retrieveRefund.mock.calls.flat().sort()).toEqual([
+        're_again',
+        're_first',
+      ]);
+      expect(refundPaymentIntent).not.toHaveBeenCalled();
+      const checked = await prisma.stripeWebhookEvent.findUniqueOrThrow({
+        where: { stripeEventId: 'evt_first' },
+      });
+      expect(checked.refundCheckedAt).toBeInstanceOf(Date);
+      expect(checked.reviewRequiredAt).toBeNull();
+    });
+
+    it('sends a refund that failed later to review, tells the managers and pays nothing twice', async () => {
+      await createManager(prisma, { email: 'mia@example.com' });
+      const refundedAt = daysAgo(3);
+      await prisma.stripeWebhookEvent.create({
+        data: refunded('returned', refundedAt),
+      });
+      retrieveRefund.mockResolvedValue({ id: 're_returned', status: 'failed' });
+
+      await scanAndSettleChecks();
+      await scanAndSettleChecks();
+
+      await expect(
+        prisma.stripeWebhookEvent.findUniqueOrThrow({
+          where: { stripeEventId: 'evt_returned' },
+        }),
+      ).resolves.toMatchObject({
+        stripeRefundId: 're_returned',
+        refundedAt,
+        reviewRequiredAt: expect.any(Date) as Date,
+        reviewAlertSettledAt: expect.any(Date) as Date,
+        errorMessage:
+          'Insufficient stock; Stripe refund re_returned ended as failed',
+      });
+      expect(retrieveRefund).toHaveBeenCalledTimes(1);
+      expect(refundPaymentIntent).not.toHaveBeenCalled();
+      expect(sendMail).toHaveBeenCalledTimes(1);
+      expect(sendMail).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: 'mia@example.com',
+          subject: 'A payment needs review',
+        }),
+      );
+    });
+  });
+
   it('enforces payment authorization, validation, conflicts and safe provider failures', async () => {
     const manager = await createManager(prisma);
     const client = await createClient(prisma);

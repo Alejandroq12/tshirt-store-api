@@ -119,6 +119,19 @@ export class ReconciliationWorker extends WorkerHost {
         ),
       (ids) => this.reviewAlerts.enqueue(ids),
     );
+    // Once a day each. Stripe cancels a pending refund after 45 days, so one
+    // that held for 46 is final: https://docs.stripe.com/refunds
+    const refundsToCheck = await this.claimAll(
+      (after) =>
+        this.stripeEventPage(
+          Prisma.sql`stripe_refund_id IS NOT NULL
+              AND review_required_at IS NULL
+              AND refunded_at > now() - INTERVAL '46 days'
+              AND COALESCE(refund_checked_at, refunded_at) < now() - INTERVAL '1 day'`,
+          after,
+        ),
+      (ids) => this.refunds.enqueueChecks(ids),
+    );
 
     // The scan runs every 30 s; an idle one would log 2,880 lines a day.
     if (
@@ -127,7 +140,8 @@ export class ReconciliationWorker extends WorkerHost {
       outOfSyncPaymentLinks > 0 ||
       unfinishedRefunds > 0 ||
       unsentRefundEmails > 0 ||
-      unsentReviewAlerts > 0
+      unsentReviewAlerts > 0 ||
+      refundsToCheck > 0
     ) {
       this.logger.log(
         {
@@ -137,6 +151,7 @@ export class ReconciliationWorker extends WorkerHost {
           unfinishedRefunds,
           unsentRefundEmails,
           unsentReviewAlerts,
+          refundsToCheck,
         },
         'reconciliation scan completed',
       );
