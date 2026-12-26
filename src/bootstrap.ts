@@ -44,6 +44,18 @@ export function configureApp(app: INestApplication): INestApplication {
   const expressApp = app.getHttpAdapter().getInstance() as Application;
   expressApp.set('trust proxy', config.get('TRUST_PROXY', { infer: true }));
 
+  // On shutdown Node closes only the connections that are idle at that moment.
+  // One that was still answering stayed open for the whole keep-alive time, and
+  // Heroku kills the process after 30 s.
+  expressApp.use(
+    (_request: Request, response: Response, next: NextFunction) => {
+      response.once('close', () => {
+        if (!server.listening) server.closeIdleConnections();
+      });
+      next();
+    },
+  );
+
   expressApp.use(helmet());
 
   // Sign-in and refresh return tokens in the body, and carts and orders are
