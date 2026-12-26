@@ -4,6 +4,7 @@ import request from 'supertest';
 import type { App } from 'supertest/types';
 import Stripe from 'stripe';
 
+import { CancellationAlertProducer } from '../src/notifications/cancellation-alert/cancellation-alert.producer';
 import { CANCELLATION_ALERT_QUEUE } from '../src/notifications/cancellation-alert/cancellation-alert.queue';
 import { PaymentRefundProducer } from '../src/notifications/payment-refund/payment-refund.producer';
 import { PAYMENT_REFUND_QUEUE } from '../src/notifications/payment-refund/payment-refund.queue';
@@ -367,5 +368,26 @@ describe('The refund of an order (e2e)', () => {
     await settleRefunds();
 
     expect(shipmentAlerts()).toEqual([]);
+  });
+
+  it('sends from the scan a shipment alert whose job was never enqueued', async () => {
+    const managerToken = await login(await createManager(prisma));
+    const { token, orderId } = await payOrder();
+    await moveTo('processing', managerToken, orderId).expect(200);
+    const enqueue = jest
+      .spyOn(app.get(CancellationAlertProducer), 'enqueue')
+      .mockResolvedValueOnce(undefined);
+    await moveTo('cancelled', token, orderId).expect(200);
+    await settleRefunds();
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(shipmentAlerts()).toEqual([]);
+    enqueue.mockRestore();
+
+    await runScan(app);
+    await settleRefunds();
+    await runScan(app);
+    await settleRefunds();
+
+    expect(shipmentAlerts()).toHaveLength(1);
   });
 });

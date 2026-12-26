@@ -7,6 +7,7 @@ import { PaymentLinkAvailabilityService } from '../../payments/services/payment-
 import { StripeWebhookService } from '../../payments/services/stripe-webhook.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { jobFailureLog } from '../queue/job-failure';
+import { CancellationAlertProducer } from '../cancellation-alert/cancellation-alert.producer';
 import { PaymentLinkSyncProducer } from '../payment-link-sync/payment-link-sync.producer';
 import { PaymentRefundProducer } from '../payment-refund/payment-refund.producer';
 import { RefundEmailProducer } from '../refund-email/refund-email.producer';
@@ -41,6 +42,7 @@ export class ReconciliationWorker extends WorkerHost {
     private readonly refunds: PaymentRefundProducer,
     private readonly refundEmails: RefundEmailProducer,
     private readonly reviewAlerts: ReviewAlertProducer,
+    private readonly cancellationAlerts: CancellationAlertProducer,
   ) {
     super();
   }
@@ -132,6 +134,21 @@ export class ReconciliationWorker extends WorkerHost {
         ),
       (ids) => this.refunds.enqueueChecks(ids),
     );
+    const unsentCancellationAlerts = await this.claimAll(
+      (after) =>
+        this.prisma.$queryRaw<PendingRow[]>(
+          Prisma.sql`
+            SELECT id
+            FROM orders
+            WHERE cancellation_alert_due_at IS NOT NULL
+            ${after === null ? Prisma.empty : Prisma.sql`AND id > ${after}::uuid`}
+            ORDER BY id
+            LIMIT ${SCAN_PAGE_SIZE}
+            FOR UPDATE SKIP LOCKED
+          `,
+        ),
+      (ids) => this.cancellationAlerts.enqueue(ids),
+    );
 
     // The scan runs every 30 s; an idle one would log 2,880 lines a day.
     if (
@@ -141,7 +158,8 @@ export class ReconciliationWorker extends WorkerHost {
       unfinishedRefunds > 0 ||
       unsentRefundEmails > 0 ||
       unsentReviewAlerts > 0 ||
-      refundsToCheck > 0
+      refundsToCheck > 0 ||
+      unsentCancellationAlerts > 0
     ) {
       this.logger.log(
         {
@@ -152,6 +170,7 @@ export class ReconciliationWorker extends WorkerHost {
           unsentRefundEmails,
           unsentReviewAlerts,
           refundsToCheck,
+          unsentCancellationAlerts,
         },
         'reconciliation scan completed',
       );
