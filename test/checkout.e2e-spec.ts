@@ -467,7 +467,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
       .set('Authorization', `Bearer ${buyerToken}`)
       .send({ status: 'cancelled' })
       .expect(200);
-    // A paid order's money goes back through Stripe by hand.
+    // The intent of a paid order is refunded, not cancelled.
     expect(cancelPaymentIntent).not.toHaveBeenCalled();
     await expect(
       prisma.product.findUniqueOrThrow({ where: { id: product.id } }),
@@ -491,9 +491,12 @@ describe('Checkout and Stripe payments (e2e)', () => {
         .sort()
         .map((clientId) => ({ clientId, lowStockCycle: 1 })),
     ]);
+    // The buyer also gets the refund email, which is not counted here.
     expect(
       sendMail.mock.calls
-        .map(([message]: [{ to: string }]) => message.to)
+        .map(([message]: [{ to: string; subject: string }]) => message)
+        .filter(({ subject }) => subject.endsWith(' is low in stock'))
+        .map(({ to }) => to)
         .sort(),
     ).toEqual([buyer.email, interested.email, interested.email].sort());
   });

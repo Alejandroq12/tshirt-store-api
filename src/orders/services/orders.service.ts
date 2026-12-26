@@ -26,6 +26,7 @@ import { INT4_MAX } from '../../common/validation/int4';
 import type { EnvironmentVariables } from '../../config/env.validation';
 import { StockLedgerService } from '../../notifications/stock-cycle/stock-ledger.service';
 import { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
+import { PaymentRefundProducer } from '../../notifications/payment-refund/payment-refund.producer';
 import { OrderRefundService } from '../../payments/services/settlement/order-refund.service';
 import { StripeClient } from '../../payments/services/stripe.client';
 import { isUniqueViolation } from '../../prisma/prisma-errors';
@@ -198,6 +199,7 @@ export class OrdersService {
     private readonly notifications: StockNotificationProducer,
     private readonly stripe: StripeClient,
     private readonly orderRefunds: OrderRefundService,
+    private readonly refunds: PaymentRefundProducer,
     config: ConfigService<EnvironmentVariables, true>,
   ) {
     this.currency = config.get('STORE_CURRENCY', { infer: true });
@@ -316,12 +318,13 @@ export class OrdersService {
       if (!current) throw new NotFoundException();
 
       let notificationIds: string[] = [];
+      let refundEventId: string | null = null;
       if (input.status === OrderStatusUpdate.CANCELLED) {
         notificationIds = await this.cancel(transaction, current);
         // In this transaction, so a cancellation and its refund are stored
         // together or not at all.
         if (current.paidAt) {
-          await this.orderRefunds.record(
+          refundEventId = await this.orderRefunds.record(
             transaction,
             orderId,
             'The client cancelled the paid order; the payment is refunded',
@@ -348,10 +351,15 @@ export class OrdersService {
           ? order.stripePaymentIntentId
           : null;
 
-      return { order, notificationIds, openIntentId };
+      return { order, notificationIds, refundEventId, openIntentId };
     });
 
     await this.notifications.enqueue(result.notificationIds);
+    // After the commit, so Stripe is never called for a cancellation that was
+    // undone. The scan sends a refund whose job was not enqueued.
+    if (result.refundEventId) {
+      await this.refunds.enqueue([result.refundEventId]);
+    }
     if (result.openIntentId) {
       await this.cancelPaymentIntent(orderId, result.openIntentId);
     }

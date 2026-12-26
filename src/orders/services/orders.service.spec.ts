@@ -18,6 +18,7 @@ import type { EnvironmentVariables } from '../../config/env.validation';
 import type { StockCycleService } from '../../notifications/stock-cycle/stock-cycle.service';
 import { StockLedgerService } from '../../notifications/stock-cycle/stock-ledger.service';
 import type { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
+import type { PaymentRefundProducer } from '../../notifications/payment-refund/payment-refund.producer';
 import type { OrderRefundService } from '../../payments/services/settlement/order-refund.service';
 import type { StripeClient } from '../../payments/services/stripe.client';
 import type { PrismaService } from '../../prisma/prisma.service';
@@ -152,6 +153,7 @@ describe('OrdersService', () => {
   const enqueueNotifications = jest.fn();
   const cancelPaymentIntent = jest.fn<Promise<unknown>, [string]>();
   const recordRefund = jest.fn();
+  const enqueueRefunds = jest.fn();
   const transactionClient = {
     cart: { findUnique: cartFindUnique },
     cartItem: { update: cartItemUpdate, deleteMany: cartItemDeleteMany },
@@ -183,6 +185,7 @@ describe('OrdersService', () => {
     notifications,
     stripe,
     { record: recordRefund } as unknown as OrderRefundService,
+    { enqueue: enqueueRefunds } as unknown as PaymentRefundProducer,
     {
       get: () => 'USD',
     } as unknown as ConfigService<EnvironmentVariables, true>,
@@ -221,6 +224,7 @@ describe('OrdersService', () => {
     enqueueNotifications.mockResolvedValue(undefined);
     cancelPaymentIntent.mockResolvedValue({ id: 'pi_pending' });
     recordRefund.mockResolvedValue(REFUND_EVENT_ID);
+    enqueueRefunds.mockResolvedValue(undefined);
   });
 
   afterEach(() => {
@@ -942,6 +946,36 @@ describe('OrdersService', () => {
       },
     );
 
+    it('is enqueued once, after the cancellation commits', async () => {
+      const committed = jest.fn();
+      orderFindFirst.mockResolvedValue(orderFixture(PrismaOrderStatus.PAID));
+      transaction.mockImplementationOnce(
+        async (callback: (client: Prisma.TransactionClient) => unknown) => {
+          const result = await callback(
+            transactionClient as unknown as Prisma.TransactionClient,
+          );
+          committed();
+          return result;
+        },
+      );
+
+      await cancel();
+
+      expect(enqueueRefunds.mock.calls).toEqual([[[REFUND_EVENT_ID]]]);
+      expect(committed.mock.invocationCallOrder[0]).toBeLessThan(
+        enqueueRefunds.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('enqueues nothing when no stored payment could be refunded', async () => {
+      orderFindFirst.mockResolvedValue(orderFixture(PrismaOrderStatus.PAID));
+      recordRefund.mockResolvedValue(null);
+
+      await expect(cancel()).resolves.toMatchObject({ status: 'cancelled' });
+
+      expect(enqueueRefunds).not.toHaveBeenCalled();
+    });
+
     it('undoes the cancellation when it cannot be recorded', async () => {
       const failure = new Error('database unavailable');
       orderFindFirst.mockResolvedValue(orderFixture(PrismaOrderStatus.PAID));
@@ -950,6 +984,7 @@ describe('OrdersService', () => {
       await expect(cancel()).rejects.toBe(failure);
 
       expect(enqueueNotifications).not.toHaveBeenCalled();
+      expect(enqueueRefunds).not.toHaveBeenCalled();
     });
 
     it('is not recorded for an order nobody paid', async () => {
@@ -958,6 +993,7 @@ describe('OrdersService', () => {
       await cancel();
 
       expect(recordRefund).not.toHaveBeenCalled();
+      expect(enqueueRefunds).not.toHaveBeenCalled();
     });
 
     it('is not recorded for a move that is not a cancellation', async () => {
