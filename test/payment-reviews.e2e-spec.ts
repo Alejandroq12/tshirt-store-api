@@ -506,6 +506,55 @@ describe('Payments in review (e2e)', () => {
     expect(mailsWith('Your payment was refunded')).toHaveLength(1);
   });
 
+  it('lets one of a settlement and a retry win when both arrive at once', async () => {
+    const token = await loginManager();
+    const sku = await createLink(token, 20);
+    const emails = Array.from({ length: 5 }, (_, n) => `race-${n}@example.com`);
+    const reviews: string[] = [];
+    for (const [index, email] of emails.entries()) {
+      const { id } = await payWithoutAccount(email, `pi_race_${index}`);
+      await createClient(prisma, { email });
+      reviews.push(id);
+    }
+
+    const outcomes = await Promise.all(
+      reviews.map(async (id) => {
+        const [settled, retried] = await Promise.all([
+          settleReview(token, id, 'Refunded by hand'),
+          retryReview(token, id),
+        ]);
+        return { id, settled: settled.status, retried: retried.status };
+      }),
+    );
+    await settleRetries();
+
+    for (const { id, settled, retried } of outcomes) {
+      const event = await eventOf(id);
+      if (settled === 200) {
+        expect(retried).toBe(409);
+        expect(event).toMatchObject({
+          processedAt: null,
+          orderId: null,
+          reviewNote: 'Refunded by hand',
+        });
+      } else {
+        // The payment had left review, so there was nothing to settle.
+        expect([settled, retried]).toEqual([404, 202]);
+        expect(event).toMatchObject({
+          processedAt: expect.any(Date) as Date,
+          reviewRequiredAt: null,
+          reviewNote: null,
+        });
+        expect(event.orderId).not.toBeNull();
+      }
+    }
+    const retries = outcomes.filter(({ retried }) => retried === 202).length;
+    await expect(prisma.order.count()).resolves.toBe(retries);
+    await expect(
+      prisma.productSku.findUniqueOrThrow({ where: { id: sku.id } }),
+    ).resolves.toMatchObject({ stockQuantity: 20 - 2 * retries });
+  });
+
   it('answers 401 without a session and 403 to a client', async () => {
     const { id } = await storeReview();
     const clientToken = await login(await createClient(prisma));
@@ -513,6 +562,8 @@ describe('Payments in review (e2e)', () => {
     for (const [method, path] of [
       ['get', '/v1/payment-reviews?limit=20&offset=0'],
       ['get', `/v1/payment-reviews/${id}`],
+      ['patch', `/v1/payment-reviews/${id}`],
+      ['post', `/v1/payment-reviews/${id}/retry`],
     ] as const) {
       await request(app.getHttpServer())[method](path).expect(401);
       await request(app.getHttpServer())
