@@ -1,6 +1,7 @@
-import { NotFoundException } from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 
+import type { SessionPrincipal } from '../../auth/types/session-principal';
 import type { EnvironmentVariables } from '../../config/env.validation';
 import type { PrismaService } from '../../prisma/prisma.service';
 import { PaymentReviewStatus } from '../payment-reviews.dto';
@@ -11,6 +12,12 @@ import {
 import { PaymentReviewsService } from './payment-reviews.service';
 
 const REVIEW_ID = '11111111-1111-4111-8111-111111111111';
+
+const MANAGER: SessionPrincipal = {
+  id: '22222222-2222-4222-8222-222222222222',
+  role: 'MANAGER',
+  sessionId: '33333333-3333-4333-8333-333333333333',
+};
 
 const storedReview: StoredReview = {
   id: REVIEW_ID,
@@ -32,8 +39,9 @@ describe('PaymentReviewsService', () => {
   const findMany = jest.fn();
   const count = jest.fn();
   const findUnique = jest.fn();
+  const updateMany = jest.fn();
   const prisma = {
-    stripeWebhookEvent: { findMany, count, findUnique },
+    stripeWebhookEvent: { findMany, count, findUnique, updateMany },
     $transaction: (queries: Promise<unknown>[]) => Promise.all(queries),
   } as unknown as PrismaService;
   const service = new PaymentReviewsService(prisma, {
@@ -45,6 +53,7 @@ describe('PaymentReviewsService', () => {
     findMany.mockResolvedValue([storedReview]);
     count.mockResolvedValue(1);
     findUnique.mockResolvedValue(storedReview);
+    updateMany.mockResolvedValue({ count: 1 });
   });
 
   describe('list', () => {
@@ -117,6 +126,53 @@ describe('PaymentReviewsService', () => {
       findUnique.mockResolvedValue(stored);
 
       await expect(service.get(REVIEW_ID)).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('settle', () => {
+    const settledReview = {
+      ...storedReview,
+      reviewSettledAt: new Date('2026-08-26T16:30:00.000Z'),
+      reviewNote: 'Refunded by hand',
+    };
+    const settle = () =>
+      service.settle(REVIEW_ID, { note: 'Refunded by hand' }, MANAGER);
+
+    it('stores when, who and the note on an open review', async () => {
+      findUnique.mockResolvedValue(settledReview);
+
+      await expect(settle()).resolves.toMatchObject({
+        status: 'settled',
+        settledAt: '2026-08-26T16:30:00.000Z',
+        note: 'Refunded by hand',
+      });
+
+      expect(updateMany.mock.calls).toEqual([
+        [
+          {
+            where: {
+              id: REVIEW_ID,
+              reviewRequiredAt: { not: null },
+              reviewSettledAt: null,
+            },
+            data: {
+              reviewSettledAt: expect.any(Date) as Date,
+              reviewSettledBy: MANAGER.id,
+              reviewNote: 'Refunded by hand',
+            },
+          },
+        ],
+      ]);
+    });
+
+    it.each([
+      ['409 for a review already settled', settledReview, ConflictException],
+      ['404 for a review that does not exist', null, NotFoundException],
+    ])('answers %s', async (_case, stored, exception) => {
+      updateMany.mockResolvedValue({ count: 0 });
+      findUnique.mockResolvedValue(stored);
+
+      await expect(settle()).rejects.toThrow(exception);
     });
   });
 });

@@ -5,6 +5,7 @@ import {
   PATH_METADATA,
 } from '@nestjs/common/constants';
 
+import type { SessionPrincipal } from '../auth/types/session-principal';
 import { AbilitiesGuard } from '../authorization/guards/abilities.guard';
 import { REQUIRED_ABILITIES } from '../authorization/required-abilities';
 import { PaymentReviewsController } from './payment-reviews.controller';
@@ -12,10 +13,16 @@ import type { PaymentReviewsService } from './services/payment-reviews.service';
 
 type MethodName = keyof Pick<
   PaymentReviewsController,
-  'getPaymentReview' | 'listPaymentReviews'
+  'getPaymentReview' | 'listPaymentReviews' | 'settlePaymentReview'
 >;
 
 const paymentReviewId = '11111111-1111-4111-8111-111111111111';
+
+const manager: SessionPrincipal = {
+  id: '22222222-2222-4222-8222-222222222222',
+  role: 'MANAGER',
+  sessionId: '33333333-3333-4333-8333-333333333333',
+};
 
 const metadataFor = (key: string, method: MethodName): unknown =>
   Reflect.getMetadata(
@@ -25,7 +32,7 @@ const metadataFor = (key: string, method: MethodName): unknown =>
   ) as unknown;
 
 describe('PaymentReviewsController', () => {
-  const reviews = { get: jest.fn(), list: jest.fn() };
+  const reviews = { get: jest.fn(), list: jest.fn(), settle: jest.fn() };
   const controller = new PaymentReviewsController(
     reviews as unknown as PaymentReviewsService,
   );
@@ -38,15 +45,26 @@ describe('PaymentReviewsController', () => {
     const query = { limit: 20, offset: 0 };
     reviews.list.mockResolvedValue('page');
 
+    const settlement = { note: 'Refunded by hand' };
     reviews.get.mockResolvedValue('review');
+    reviews.settle.mockResolvedValue('settled');
 
     await expect(controller.listPaymentReviews(query)).resolves.toBe('page');
     await expect(
       controller.getPaymentReview({ paymentReviewId }),
     ).resolves.toBe('review');
 
+    await expect(
+      controller.settlePaymentReview({ paymentReviewId }, settlement, manager),
+    ).resolves.toBe('settled');
+
     expect(reviews.list).toHaveBeenCalledWith(query);
     expect(reviews.get).toHaveBeenCalledWith(paymentReviewId);
+    expect(reviews.settle).toHaveBeenCalledWith(
+      paymentReviewId,
+      settlement,
+      manager,
+    );
   });
 
   it('uses the payment reviews prefix', () => {
@@ -58,6 +76,7 @@ describe('PaymentReviewsController', () => {
   it.each([
     ['listPaymentReviews', '/', RequestMethod.GET, 'read'],
     ['getPaymentReview', ':paymentReviewId', RequestMethod.GET, 'read'],
+    ['settlePaymentReview', ':paymentReviewId', RequestMethod.PATCH, 'update'],
   ] as const)(
     'serves %s at its contract path, for managers only',
     (method, path, verb, action) => {

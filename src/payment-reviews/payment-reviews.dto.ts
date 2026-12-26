@@ -1,6 +1,11 @@
-import { IsEnum, IsOptional, IsUUID, Min } from 'class-validator';
+import { IsEnum, IsOptional, IsString, IsUUID, Min } from 'class-validator';
 
+import {
+  MaxCodePoints,
+  MinCodePoints,
+} from '../common/validation/code-points.decorator';
 import { IntegerQuery } from '../common/validation/integer-query.decorator';
+import { WellFormedText } from '../common/validation/well-formed-text.decorator';
 
 export enum PaymentReviewStatus {
   OPEN = 'open',
@@ -24,4 +29,12 @@ export class ListPaymentReviewsQuery {
   @IsOptional()
   @IsEnum(PaymentReviewStatus)
   status?: PaymentReviewStatus;
+}
+
+export class PaymentReviewSettlementRequest {
+  @IsString()
+  @WellFormedText()
+  @MinCodePoints(1)
+  @MaxCodePoints(500)
+  note!: string;
 }

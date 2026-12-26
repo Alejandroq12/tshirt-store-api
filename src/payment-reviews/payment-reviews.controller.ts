@@ -1,9 +1,12 @@
-import { Controller, Get, Param, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Query } from '@nestjs/common';
 
+import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import type { SessionPrincipal } from '../auth/types/session-principal';
 import { CheckAbilities } from '../authorization/decorators/check-abilities.decorator';
 import {
   ListPaymentReviewsQuery,
   PaymentReviewIdParams,
+  PaymentReviewSettlementRequest,
 } from './payment-reviews.dto';
 import { PaymentReviewsService } from './services/payment-reviews.service';
 import type {
@@ -29,5 +32,15 @@ export class PaymentReviewsController {
     @Param() { paymentReviewId }: PaymentReviewIdParams,
   ): Promise<PaymentReviewResponse> {
     return this.reviews.get(paymentReviewId);
+  }
+
+  @Patch(':paymentReviewId')
+  @CheckAbilities({ action: 'update', subject: 'StripeWebhookEvent' })
+  settlePaymentReview(
+    @Param() { paymentReviewId }: PaymentReviewIdParams,
+    @Body() input: PaymentReviewSettlementRequest,
+    @CurrentUser() user: SessionPrincipal,
+  ): Promise<PaymentReviewResponse> {
+    return this.reviews.settle(paymentReviewId, input, user);
   }
 }

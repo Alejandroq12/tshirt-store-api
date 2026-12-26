@@ -1,12 +1,18 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Prisma } from '@prisma/client';
 
+import type { SessionPrincipal } from '../../auth/types/session-principal';
 import { pageSize } from '../../common/pagination/page-size';
 import type { EnvironmentVariables } from '../../config/env.validation';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   type ListPaymentReviewsQuery,
+  type PaymentReviewSettlementRequest,
   PaymentReviewStatus,
 } from '../payment-reviews.dto';
 import type {
@@ -81,5 +87,25 @@ export class PaymentReviewsService {
     if (!isInReview(review)) throw new NotFoundException();
 
     return paymentReviewResponse(review, this.currency);
+  }
+
+  // One guarded write, so of several managers at once one settles the review.
+  async settle(
+    id: string,
+    { note }: PaymentReviewSettlementRequest,
+    manager: SessionPrincipal,
+  ): Promise<PaymentReviewResponse> {
+    const { count } = await this.prisma.stripeWebhookEvent.updateMany({
+      where: { id, ...OPEN_REVIEW },
+      data: {
+        reviewSettledAt: new Date(),
+        reviewSettledBy: manager.id,
+        reviewNote: note,
+      },
+    });
+    const review = await this.get(id);
+    if (count === 0) throw new ConflictException();
+
+    return review;
   }
 }
