@@ -15,6 +15,7 @@ import { PaymentRefundProducer } from './payment-refund/payment-refund.producer'
 import { RefundEmailProducer } from './refund-email/refund-email.producer';
 import { RefundEmailWorker } from './refund-email/refund-email.worker';
 import { ReviewAlertProducer } from './review-alert/review-alert.producer';
+import { ReviewAlertWorker } from './review-alert/review-alert.worker';
 import { ReconciliationProducer } from './reconciliation/reconciliation.producer';
 import { STOCK_NOTIFICATION_QUEUE } from './delivery/stock-notification.queue';
 import { PAYMENT_LINK_SYNC_QUEUE } from './payment-link-sync/payment-link-sync.queue';
@@ -73,6 +74,7 @@ export const QUEUE_NAMES = [
     StockNotificationWorker,
     PasswordChangedWorker,
     RefundEmailWorker,
+    ReviewAlertWorker,
   ],
   exports: [
     BullModule,
