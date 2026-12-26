@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
+import type { Prisma } from '@prisma/client';
 import type { Job } from 'bullmq';
 import type Stripe from 'stripe';
 
@@ -13,6 +14,7 @@ import { jobFailureLog } from '../queue/job-failure';
 import { RefundEmailProducer } from '../refund-email/refund-email.producer';
 import { ReviewAlertProducer } from '../review-alert/review-alert.producer';
 import {
+  CHECK_REFUND_JOB,
   PAYMENT_REFUND_QUEUE,
   type PaymentRefundJob,
   REFUND_PAYMENT_JOB,
@@ -39,12 +41,21 @@ export class PaymentRefundWorker extends WorkerHost {
   }
 
   async process(job: Job<PaymentRefundJob>): Promise<void> {
-    if (job.name !== REFUND_PAYMENT_JOB) {
-      throw new Error(`Unsupported payment refund job: ${job.name}`);
+    if (job.name === REFUND_PAYMENT_JOB) {
+      await this.refund(job.data.eventId);
+      return;
+    }
+    if (job.name === CHECK_REFUND_JOB) {
+      await this.check(job.data.eventId);
+      return;
     }
 
+    throw new Error(`Unsupported payment refund job: ${job.name}`);
+  }
+
+  private async refund(eventId: string): Promise<void> {
     const event = await this.prisma.stripeWebhookEvent.findUnique({
-      where: { id: job.data.eventId },
+      where: { id: eventId },
       select: {
         id: true,
         refundPaymentIntentId: true,
@@ -82,7 +93,7 @@ export class PaymentRefundWorker extends WorkerHost {
     }
 
     if (refund && returnedNoMoney(refund)) {
-      await this.sendToReview(event, refund);
+      await this.sendToReview(event, refund, { refundedAt: null });
       return;
     }
 
@@ -94,15 +105,43 @@ export class PaymentRefundWorker extends WorkerHost {
     await this.refundEmails.enqueue([event.id]);
   }
 
+  // A bank can return the money days after Stripe accepted the refund. The row
+  // keeps refunded_at then: chk_webhook_refund requires it beside the refund id,
+  // and without it the refund scan would pay the same money out again.
+  private async check(eventId: string): Promise<void> {
+    const event = await this.prisma.stripeWebhookEvent.findUnique({
+      where: { id: eventId },
+      select: {
+        id: true,
+        stripeRefundId: true,
+        reviewRequiredAt: true,
+        errorMessage: true,
+      },
+    });
+    if (!event?.stripeRefundId || event.reviewRequiredAt) return;
+
+    const refund = await this.stripe.retrieveRefund(event.stripeRefundId);
+    if (returnedNoMoney(refund)) {
+      await this.sendToReview(event, refund, { refundedAt: { not: null } });
+      return;
+    }
+
+    await this.prisma.stripeWebhookEvent.updateMany({
+      where: { id: event.id },
+      data: { refundCheckedAt: new Date() },
+    });
+  }
+
   // chk_webhook_refund keeps stripe_refund_id for finished refunds, so the
   // failed one is named in the reason.
   private async sendToReview(
     event: { id: string; errorMessage: string | null },
     refund: Stripe.Refund,
+    stillIn: Pick<Prisma.StripeWebhookEventWhereInput, 'refundedAt'>,
   ): Promise<void> {
     const outcome = `Stripe refund ${refund.id} ended as ${refund.status}`;
     const { count } = await this.prisma.stripeWebhookEvent.updateMany({
-      where: { id: event.id, refundedAt: null, reviewRequiredAt: null },
+      where: { id: event.id, ...stillIn, reviewRequiredAt: null },
       data: {
         reviewRequiredAt: new Date(),
         reviewAlertSettledAt: null,

@@ -46,6 +46,7 @@ describe('Query count of a paid order (e2e)', () => {
         cancelPaymentIntent: jest.fn(),
         setPaymentLinkActive: jest.fn(),
         refundPaymentIntent: jest.fn(),
+        retrieveRefund: jest.fn(),
       },
     })) as INestApplication<App>;
   });

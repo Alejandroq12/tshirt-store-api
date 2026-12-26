@@ -3,6 +3,7 @@
 // it.
 export const PAYMENT_REFUND_QUEUE = 'payment-refunds';
 export const REFUND_PAYMENT_JOB = 'refund-payment';
+export const CHECK_REFUND_JOB = 'check-refund';
 
 // The stored Stripe event that recorded the refund, not the Payment Intent.
 export interface PaymentRefundJob {

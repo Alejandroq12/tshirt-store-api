@@ -165,6 +165,21 @@ describe('StripeClient', () => {
     });
   });
 
+  describe('retrieveRefund', () => {
+    it('reads the refund with that id', async () => {
+      const refund = { id: 're_1', status: 'failed' };
+      const retrieve = jest
+        .spyOn(
+          Object.getPrototypeOf(signer.refunds) as Stripe.RefundResource,
+          'retrieve',
+        )
+        .mockResolvedValue(refund as Stripe.Response<Stripe.Refund>);
+
+      await expect(clientWith().retrieveRefund('re_1')).resolves.toBe(refund);
+      expect(retrieve.mock.calls).toEqual([['re_1']]);
+    });
+  });
+
   describe('isAlreadyRefunded', () => {
     it('recognises Stripe reporting the charge already refunded', () => {
       const error = new Stripe.errors.StripeInvalidRequestError({

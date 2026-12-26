@@ -13,6 +13,7 @@ import {
   SYNC_PAYMENT_LINK_JOB,
 } from './payment-link-sync/payment-link-sync.queue';
 import {
+  CHECK_REFUND_JOB,
   PAYMENT_REFUND_QUEUE,
   REFUND_PAYMENT_JOB,
 } from './payment-refund/payment-refund.queue';
@@ -68,6 +69,7 @@ describe('names kept in Redis', () => {
       PROCESS_STRIPE_EVENT_JOB,
       SYNC_PAYMENT_LINK_JOB,
       REFUND_PAYMENT_JOB,
+      CHECK_REFUND_JOB,
       SEND_REFUND_EMAIL_JOB,
       SEND_REVIEW_ALERT_JOB,
       SEND_PASSWORD_CHANGED_JOB,
@@ -77,6 +79,7 @@ describe('names kept in Redis', () => {
       PROCESS_STRIPE_EVENT_JOB: 'process-stripe-event',
       SYNC_PAYMENT_LINK_JOB: 'sync-payment-link',
       REFUND_PAYMENT_JOB: 'refund-payment',
+      CHECK_REFUND_JOB: 'check-refund',
       SEND_REFUND_EMAIL_JOB: 'send-refund-email',
       SEND_REVIEW_ALERT_JOB: 'send-review-alert',
       SEND_PASSWORD_CHANGED_JOB: 'send-password-changed',

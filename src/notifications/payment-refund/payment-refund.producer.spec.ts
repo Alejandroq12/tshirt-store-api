@@ -3,6 +3,7 @@ import type { Queue } from 'bullmq';
 
 import { RETRYABLE_JOB_OPTIONS } from '../queue/job-options';
 import {
+  CHECK_REFUND_JOB,
   type PaymentRefundJob,
   REFUND_PAYMENT_JOB,
 } from './payment-refund.queue';
@@ -40,17 +41,40 @@ describe('PaymentRefundProducer', () => {
     ]);
   });
 
-  it('logs an enqueue that fails instead of rejecting', async () => {
-    const warn = jest
-      .spyOn(Logger.prototype, 'warn')
-      .mockImplementation(() => undefined);
-    add.mockRejectedValue(new Error('Redis unavailable'));
+  it('enqueues one check job per event, apart from its refund', async () => {
+    await producer.enqueueChecks([EVENT_ID]);
 
-    await expect(producer.enqueue([EVENT_ID])).resolves.toBeUndefined();
-
-    expect(warn).toHaveBeenCalledWith(
-      { requested: 1, failed: 1 },
-      'Payment refund jobs were not enqueued',
-    );
+    expect(add.mock.calls).toEqual([
+      [
+        CHECK_REFUND_JOB,
+        { eventId: EVENT_ID },
+        { ...RETRYABLE_JOB_OPTIONS, jobId: `refund-check-${EVENT_ID}` },
+      ],
+    ]);
   });
+
+  it.each([
+    [
+      'refund',
+      () => producer.enqueue([EVENT_ID]),
+      'Payment refund jobs were not enqueued',
+    ],
+    [
+      'check',
+      () => producer.enqueueChecks([EVENT_ID]),
+      'Refund check jobs were not enqueued',
+    ],
+  ])(
+    'logs a %s that is not enqueued instead of rejecting',
+    async (_job, enqueue, message) => {
+      const warn = jest
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => undefined);
+      add.mockRejectedValue(new Error('Redis unavailable'));
+
+      await expect(enqueue()).resolves.toBeUndefined();
+
+      expect(warn).toHaveBeenCalledWith({ requested: 1, failed: 1 }, message);
+    },
+  );
 });

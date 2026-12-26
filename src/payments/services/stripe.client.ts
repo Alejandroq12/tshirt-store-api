@@ -70,6 +70,11 @@ export class StripeClient {
     );
   }
 
+  // The refund as it is now: one Stripe accepted can still fail days later.
+  retrieveRefund(id: string): Promise<Stripe.Refund> {
+    return this.client.refunds.retrieve(id);
+  }
+
   constructEvent(
     payload: Buffer,
     signature: string,

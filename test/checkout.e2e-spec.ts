@@ -55,6 +55,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
   const cancelPaymentIntent = jest.fn();
   const setPaymentLinkActive = jest.fn();
   const refundPaymentIntent = jest.fn();
+  const retrieveRefund = jest.fn();
   const sendMail = jest.fn();
   const constructEvent = jest.fn(
     (payload: Buffer, signature: string, secret: string) =>
@@ -72,6 +73,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
         cancelPaymentIntent,
         setPaymentLinkActive,
         refundPaymentIntent,
+        retrieveRefund,
         constructEvent,
       },
     })) as INestApplication<App>;
@@ -99,6 +101,10 @@ describe('Checkout and Stripe payments (e2e)', () => {
       active: false,
     });
     refundPaymentIntent.mockResolvedValue({
+      id: 're_checkout',
+      status: 'succeeded',
+    });
+    retrieveRefund.mockResolvedValue({
       id: 're_checkout',
       status: 'succeeded',
     });

@@ -5,6 +5,7 @@ import Stripe from 'stripe';
 import type { StripeClient } from '../../payments/services/stripe.client';
 import type { PrismaService } from '../../prisma/prisma.service';
 import {
+  CHECK_REFUND_JOB,
   type PaymentRefundJob,
   REFUND_PAYMENT_JOB,
 } from './payment-refund.queue';
@@ -40,7 +41,11 @@ describe('PaymentRefundWorker', () => {
   const prisma = {
     stripeWebhookEvent: { findUnique, updateMany },
   } as unknown as PrismaService;
-  const stripe = { refundPaymentIntent } as unknown as StripeClient;
+  const retrieveRefund = jest.fn();
+  const stripe = {
+    refundPaymentIntent,
+    retrieveRefund,
+  } as unknown as StripeClient;
   const enqueueEmails = jest.fn();
   const emails = {
     enqueue: enqueueEmails,
@@ -184,6 +189,95 @@ describe('PaymentRefundWorker', () => {
 
     expect(refundPaymentIntent).not.toHaveBeenCalled();
     expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  describe('the check of a finished refund', () => {
+    const finished = {
+      id: EVENT_ID,
+      stripeRefundId: 're_1' as string | null,
+      reviewRequiredAt: null as Date | null,
+      errorMessage: 'Insufficient stock',
+    };
+
+    beforeEach(() => {
+      findUnique.mockResolvedValue(finished);
+      retrieveRefund.mockResolvedValue({ id: 're_1', status: 'succeeded' });
+    });
+
+    it.each(['succeeded', 'pending'])(
+      'stores the time when Stripe still reports it as %s',
+      async (status) => {
+        retrieveRefund.mockResolvedValue({ id: 're_1', status });
+
+        await worker.process(job(CHECK_REFUND_JOB));
+
+        expect(retrieveRefund.mock.calls).toEqual([['re_1']]);
+        expect(updateMany.mock.calls).toEqual([
+          [
+            {
+              where: { id: EVENT_ID },
+              data: { refundCheckedAt: expect.any(Date) as Date },
+            },
+          ],
+        ]);
+        expect(refundPaymentIntent).not.toHaveBeenCalled();
+        expect(enqueueAlerts).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(['failed', 'canceled'])(
+      'sends one Stripe now reports as %s to review, still marked as refunded',
+      async (status) => {
+        const error = jest
+          .spyOn(Logger.prototype, 'error')
+          .mockImplementation(() => undefined);
+        retrieveRefund.mockResolvedValue({ id: 're_1', status });
+
+        await worker.process(job(CHECK_REFUND_JOB));
+
+        expect(updateMany.mock.calls).toEqual([
+          [
+            {
+              where: {
+                id: EVENT_ID,
+                refundedAt: { not: null },
+                reviewRequiredAt: null,
+              },
+              data: {
+                reviewRequiredAt: expect.any(Date) as Date,
+                reviewAlertSettledAt: null,
+                errorMessage: `Insufficient stock; Stripe refund re_1 ended as ${status}`,
+              },
+            },
+          ],
+        ]);
+        expect(error).toHaveBeenCalledTimes(1);
+        expect(enqueueAlerts.mock.calls).toEqual([[[EVENT_ID]]]);
+        expect(refundPaymentIntent).not.toHaveBeenCalled();
+      },
+    );
+
+    it('stores nothing and fails the job when Stripe does not answer', async () => {
+      const failure = new Error('Stripe unavailable');
+      retrieveRefund.mockRejectedValue(failure);
+
+      await expect(worker.process(job(CHECK_REFUND_JOB))).rejects.toBe(failure);
+
+      expect(updateMany).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['an event that no longer exists', null],
+      ['a refund with no Stripe id', { ...finished, stripeRefundId: null }],
+      ['a refund in review', { ...finished, reviewRequiredAt: new Date() }],
+    ])('asks Stripe nothing about %s', async (_case, stored) => {
+      findUnique.mockResolvedValue(stored);
+
+      await worker.process(job(CHECK_REFUND_JOB));
+
+      expect(retrieveRefund).not.toHaveBeenCalled();
+      expect(updateMany).not.toHaveBeenCalled();
+    });
   });
 
   it('rejects an unknown job name', async () => {

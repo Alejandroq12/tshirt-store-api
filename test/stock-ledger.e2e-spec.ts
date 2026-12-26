@@ -49,6 +49,7 @@ describe('Stock effects of a payment and a cancellation (e2e)', () => {
           .mockResolvedValue({ status: 'canceled' }),
         setPaymentLinkActive: jest.fn(),
         refundPaymentIntent,
+        retrieveRefund: jest.fn(),
       },
     })) as INestApplication<App>;
     prisma = app.get(PrismaService);
