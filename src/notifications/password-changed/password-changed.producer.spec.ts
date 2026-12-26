@@ -12,8 +12,12 @@ const USER_ID = '11111111-1111-4111-8111-111111111111';
 
 describe('PasswordChangedProducer', () => {
   const add = jest.fn();
-  const queue = { add } as unknown as Queue<PasswordChangedJob>;
-  const producer = new PasswordChangedProducer(queue);
+  const producerWith = (client: Promise<{ status: string }>) =>
+    new PasswordChangedProducer({
+      add,
+      client,
+    } as unknown as Queue<PasswordChangedJob>);
+  const producer = producerWith(Promise.resolve({ status: 'ready' }));
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -53,5 +57,36 @@ describe('PasswordChangedProducer', () => {
     await jest.advanceTimersByTimeAsync(ENQUEUE_TIMEOUT_MS);
 
     await enqueued;
+  });
+
+  it('rejects at once, adding nothing, while Redis is not connected', async () => {
+    const disconnected = producerWith(
+      Promise.resolve({ status: 'reconnecting' }),
+    );
+
+    await expect(disconnected.enqueue(USER_ID)).rejects.toThrow(
+      'Redis is not connected',
+    );
+    expect(add).not.toHaveBeenCalled();
+  });
+
+  it('adds nothing when the first connection arrives after the time limit', async () => {
+    jest.useFakeTimers();
+    let connect = (_client: { status: string }): void => undefined;
+    const waiting = producerWith(
+      new Promise((resolve) => {
+        connect = resolve;
+      }),
+    );
+
+    const enqueued = expect(waiting.enqueue(USER_ID)).rejects.toThrow(
+      'enqueue timed out',
+    );
+    await jest.advanceTimersByTimeAsync(ENQUEUE_TIMEOUT_MS);
+    await enqueued;
+    connect({ status: 'ready' });
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(add).not.toHaveBeenCalled();
   });
 });

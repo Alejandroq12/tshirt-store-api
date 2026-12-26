@@ -385,10 +385,11 @@ Editor.
   them and a second dyno would keep its own.
 - Change-password is not rate limited. It needs a valid session, and each
   attempt costs one Argon2id hash.
-- The password-changed email is a queued job with five attempts. When Redis
-  does not take the job within 2 s, it is sent once from memory, and a failed
-  send is logged by its SMTP code and lost. A job Redis adds after that
-  timeout sends the email a second time.
+- The password-changed email is a queued job with five attempts. When Redis is
+  not connected, or does not take the job within 2 s, it is sent once from
+  memory, and a failed send is logged by its SMTP code and lost. Only a
+  connection that is lost while the job is being added can still send the
+  email a second time.
 - The reset email carries the token, so it never enters Redis. It is sent
   once from memory, without a retry; a restart waits for it, but a crash or a
   failed send loses it, and the client asks for another.

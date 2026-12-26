@@ -21,6 +21,12 @@ export class PasswordChangedProducer {
   // the email itself. Each change is its own email, so the job id is not
   // fixed.
   async enqueue(userId: string): Promise<void> {
+    // BullMQ keeps a job in memory while Redis is away and adds it when Redis
+    // returns. The caller has sent the email by then, so it went out twice.
+    // Its own time limit: once this wait is given up, nothing is added later.
+    const { status } = await withEnqueueTimeout(this.queue.client);
+    if (status !== 'ready') throw new Error('Redis is not connected');
+
     await withEnqueueTimeout(
       this.queue.add(
         SEND_PASSWORD_CHANGED_JOB,
