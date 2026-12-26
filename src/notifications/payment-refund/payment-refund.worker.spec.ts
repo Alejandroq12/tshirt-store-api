@@ -9,6 +9,7 @@ import {
   REFUND_PAYMENT_JOB,
 } from './payment-refund.queue';
 import type { RefundEmailProducer } from '../refund-email/refund-email.producer';
+import type { ReviewAlertProducer } from '../review-alert/review-alert.producer';
 import { PaymentRefundWorker } from './payment-refund.worker';
 
 const EVENT_ID = '11111111-1111-4111-8111-111111111111';
@@ -44,11 +45,16 @@ describe('PaymentRefundWorker', () => {
   const emails = {
     enqueue: enqueueEmails,
   } as unknown as RefundEmailProducer;
-  const worker = new PaymentRefundWorker(prisma, stripe, emails);
+  const enqueueAlerts = jest.fn();
+  const alerts = {
+    enqueue: enqueueAlerts,
+  } as unknown as ReviewAlertProducer;
+  const worker = new PaymentRefundWorker(prisma, stripe, emails, alerts);
 
   beforeEach(() => {
     jest.clearAllMocks();
     enqueueEmails.mockResolvedValue(undefined);
+    enqueueAlerts.mockResolvedValue(undefined);
     findUnique.mockResolvedValue(storedEvent());
     updateMany.mockResolvedValue({ count: 1 });
     refundPaymentIntent.mockResolvedValue({ id: 're_1', status: 'succeeded' });
@@ -109,6 +115,7 @@ describe('PaymentRefundWorker', () => {
         where: { id: EVENT_ID, refundedAt: null, reviewRequiredAt: null },
         data: {
           reviewRequiredAt: expect.any(Date) as Date,
+          reviewAlertSettledAt: null,
           errorMessage: `Insufficient stock; Stripe refund re_1 ended as ${status}`,
         },
       });
@@ -116,8 +123,22 @@ describe('PaymentRefundWorker', () => {
         [{ eventId: EVENT_ID }, 'Payment refund needs review'],
       ]);
       expect(enqueueEmails).not.toHaveBeenCalled();
+      expect(enqueueAlerts.mock.calls).toEqual([[[EVENT_ID]]]);
     },
   );
+
+  it('leaves the alert to whoever sent the refund to review first', async () => {
+    const error = jest
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
+    refundPaymentIntent.mockResolvedValue({ id: 're_1', status: 'failed' });
+    updateMany.mockResolvedValue({ count: 0 });
+
+    await worker.process(job());
+
+    expect(error).not.toHaveBeenCalled();
+    expect(enqueueAlerts).not.toHaveBeenCalled();
+  });
 
   it('finishes a refund Stripe reports as pending', async () => {
     refundPaymentIntent.mockResolvedValue({ id: 're_1', status: 'pending' });

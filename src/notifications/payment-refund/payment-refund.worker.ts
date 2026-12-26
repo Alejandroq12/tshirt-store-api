@@ -11,6 +11,7 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { jobFailureLog } from '../queue/job-failure';
 import { RefundEmailProducer } from '../refund-email/refund-email.producer';
+import { ReviewAlertProducer } from '../review-alert/review-alert.producer';
 import {
   PAYMENT_REFUND_QUEUE,
   type PaymentRefundJob,
@@ -32,6 +33,7 @@ export class PaymentRefundWorker extends WorkerHost {
     private readonly prisma: PrismaService,
     private readonly stripe: StripeClient,
     private readonly refundEmails: RefundEmailProducer,
+    private readonly reviewAlerts: ReviewAlertProducer,
   ) {
     super();
   }
@@ -103,6 +105,7 @@ export class PaymentRefundWorker extends WorkerHost {
       where: { id: event.id, refundedAt: null, reviewRequiredAt: null },
       data: {
         reviewRequiredAt: new Date(),
+        reviewAlertSettledAt: null,
         errorMessage: event.errorMessage
           ? `${event.errorMessage}; ${outcome}`
           : outcome,
@@ -110,6 +113,7 @@ export class PaymentRefundWorker extends WorkerHost {
     });
     if (count === 1) {
       this.logger.error({ eventId: event.id }, 'Payment refund needs review');
+      await this.reviewAlerts.enqueue([event.id]);
     }
   }
 

@@ -2202,6 +2202,29 @@ describe('Checkout and Stripe payments (e2e)', () => {
       });
     });
 
+    it('tells the managers, not the buyer, that Stripe could not refund', async () => {
+      const { orderId } = await payOrderThatRanOutOfStock();
+      refundPaymentIntent.mockResolvedValue({
+        id: 're_failed',
+        status: 'failed',
+      });
+
+      await postWebhook(
+        paymentIntentEvent(orderId, 'pi_checkout', 3998),
+      ).expect(204);
+      await waitForAlerts(1);
+
+      expect(sendMail).toHaveBeenCalledWith({
+        to: 'leo@example.com, mia@example.com',
+        subject: 'A payment needs review',
+        text: expect.stringMatching(
+          new RegExp(
+            `Insufficient stock.*Stripe refund re_failed ended as failed[^]*Order: ${orderId}`,
+          ),
+        ) as string,
+      });
+    });
+
     it('goes out again when a payment handed back returns to review', async () => {
       await payTheWrongAmount();
       await waitForAlerts(1);
