@@ -133,7 +133,16 @@ dashboards, or tools such as Sentry or New Relic should cover:
 - Redis availability, queue depth, oldest job age, retries, and exhausted jobs.
 - Count and age of webhook events with `processed_at IS NULL` and notification
   rows neither sent nor dropped.
-- Webhook events with `review_required_at` set, which wait for a person.
+- Webhook events with `review_required_at` set, which wait for a person. The
+  managers get an email about each one; `review alert dropped` in the log means
+  nobody could be told.
+- Webhook events in review with `review_alert_settled_at IS NULL` for more than a
+  few minutes: the alert is not going out.
+- `Refund check jobs were not enqueued` and failed `check-refund` jobs, which
+  leave a refund that failed later unnoticed.
+- `shutdown did not finish in time` in the log: the process ended itself 25 s
+  after SIGTERM, before Heroku could kill it.
+- `queue connection error`, with the name of the queue that lost Redis.
 - Stripe signature/provider failures, Mailtrap delivery failures, and S3 upload
   failures.
 - Payment/order/stock mismatches and attempts to reduce stock below zero.

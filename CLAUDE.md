@@ -155,8 +155,9 @@ src/
   health/          GET /health, whether PostgreSQL answers
   payments/        Stripe: Payment Links and Intents, the signed webhook, the SDK façade
   notifications/   stock-cycle/, one folder per queue (delivery/ · payment-link-sync/ ·
-                   payment-refund/ · refund-email/ · password-changed/ ·
-                   reconciliation/) with its names in *.queue.ts, shared helpers in queue/
+                   payment-refund/ · refund-email/ · review-alert/ ·
+                   password-changed/ · reconciliation/) with its names in
+                   *.queue.ts, shared helpers in queue/
   common/          Problem Details filter, problem types, validation helpers
   config/          environment schema that fails the boot
   logging/         pino, redaction paths, secret scrubber

@@ -145,7 +145,7 @@ operation; it does not expose a DELETE unlike operation.
 - The email has its own queue and job, so a failed email never repeats the
   refund. The job carries only the event id. The reconciliation scan
   re-enqueues every email that is not settled.
-- A payment in review gets no email.
+- The buyer of a payment in review gets no email.
 
 ## Payments that need a person
 
@@ -163,9 +163,44 @@ operation; it does not expose a DELETE unlike operation.
   conflicts with a concurrent change.
 - A refund that Stripe returns as `failed` or `canceled` goes to review and is
   not marked as done. Stripe asks for the money to be returned another way.
-- An event in review leaves the reconciliation scan and writes one error line to
-  the log, with ids only. Clearing `review_required_at` hands it back to the
-  scan. There is no endpoint for this, because the contract has none.
+- An event in review is not processed again, writes one error line to the log,
+  with ids only, and is reported to the managers by email, as described below.
+  Clearing `review_required_at` hands it back to the scan. There is no endpoint
+  for this, because the contract has none.
+
+## The review alert
+
+- Every payment that goes to review sends one email to all users with the
+  `MANAGER` role. It gives the reason, the Stripe event, the order when the
+  event names one, and the id of the stored row.
+- It is a single message to every manager, so a retry never reaches some of them
+  twice. When the SMTP server refuses some addresses, the others still receive
+  it.
+- `review_alert_settled_at` is set when the email is sent. It is also set, with
+  an error line in the log, when the server refuses every manager for good or
+  when there are no managers, because a retry would change nothing. Any other
+  failure is retried.
+- The alert has its own queue and job, which carries only the event id. The
+  reconciliation scan re-enqueues every alert that is not settled, including
+  those of payments that were in review before alerts existed.
+- Sending an event to review clears `review_alert_settled_at`. A payment that was
+  handed back and returns to review is therefore reported again.
+
+## Refunds that fail later
+
+- Stripe can accept a refund and report it as `failed` or `canceled` days later:
+  a bank may return the money up to 30 days after, and Stripe cancels a refund
+  that stays pending for 45 days.
+- The reconciliation scan asks Stripe about each finished refund once a day,
+  for 46 days counted from `refunded_at`. `refund_checked_at` holds the last time
+  Stripe confirmed it. A refund with no Stripe id cannot be asked about.
+- One that no longer holds goes to review, with the refund id in the reason, and
+  the managers get the alert. It keeps `refunded_at`: `chk_webhook_refund`
+  requires it beside the refund id, and without it the money would be sent a
+  second time.
+- Clearing `review_required_at` does not refund it again. The next daily check
+  finds the same failed refund and sends it back to review, so the mark stays
+  once the buyer was paid another way.
 
 ## Payment Links
 

@@ -80,8 +80,8 @@ src/orders/            snapshots, history, and status changes
 src/payments/          Payment Links, Payment Intents, and the Stripe webhook
 src/notifications/     stock-cycle/, and queue/ for what every queue shares;
                        one folder per queue: delivery/, payment-link-sync/,
-                       payment-refund/, refund-email/, password-changed/,
-                       reconciliation/
+                       payment-refund/, refund-email/, review-alert/,
+                       password-changed/, reconciliation/
 src/health/            health check for an uptime monitor
 src/authorization/     CASL permissions
 src/security/          sign-in and password-reset rate limits
@@ -181,8 +181,9 @@ uses Mailtrap with the verified `quezadajulio.com` domain.
 Some paid events cannot be settled without a person: the reasons are listed in
 [`docs/data-lifecycle.md`](docs/data-lifecycle.md#payments-that-need-a-person).
 Each one writes a single error line, `Stripe payment needs review` or `Payment
-refund needs review`, and is not retried again. There is no endpoint for them.
-List them in PostgreSQL:
+refund needs review`, sends one email to every manager, and is not retried
+again. The email carries the reason, the Stripe event, the order and the id of
+the stored row. There is no endpoint for them. List them in PostgreSQL:
 
 ```sql
 SELECT id, stripe_event_id, event_type, order_id, refund_payment_intent_id,
@@ -201,7 +202,11 @@ SET review_required_at = NULL
 WHERE id = '<id from the list>';
 ```
 
-- If the cause is still there, the event goes back to review.
+- If the cause is still there, the event goes back to review and the managers
+  get another email.
+- When the reason names a Stripe refund and `refunded_at` is set, the refund
+  failed after it was accepted. Clearing the mark does not send the money again.
+  Pay the buyer another way and leave the mark.
 - Do not retry a payment that was already refunded by hand in Stripe: the retry
   could create a paid order for it.
 - Repeating a failed refund within 24 hours returns the same failed refund,
@@ -340,18 +345,23 @@ Editor.
   outage delays the refund, it never drops it. The Order shows `cancelled`,
   and the buyer gets one email once Stripe confirms the refund.
 - The refund email goes out when Stripe accepts the refund, which it can still
-  report as `pending`. If that refund fails days later, the buyer is not told.
-  An address the SMTP server refuses for good is not tried again.
+  report as `pending`. If that refund fails days later, the managers are told
+  and the buyer is not. An address the SMTP server refuses for good is not tried
+  again.
 - When Stripe answers `charge_already_refunded`, for example after its
   idempotency key expired, the refund is stored as finished without a Stripe
   refund id.
 - A payment the system cannot settle, such as one with another amount or a
   Payment Link buyer with no account after 24 hours, is not refunded
-  automatically. It waits in review for a person, and only an error line in the
-  log announces it. See [Payments in review](#payments-in-review).
+  automatically. It waits in review for a person, and the managers get one email
+  about it. When there are no managers, or the SMTP server refuses all of them
+  for good, only an error line in the log is left. See
+  [Payments in review](#payments-in-review).
 - A refund can fail at Stripe days after it was accepted. The contract accepts
-  two event types and `refund.failed` is not one of them, so only a refund that
-  Stripe returns as failed at once goes to review.
+  two event types and `refund.failed` is not one of them, so the API asks Stripe
+  about each refund once a day for 46 days, and the managers learn of a failure
+  up to a day late. A failure after those 46 days, or of a refund stored without
+  its Stripe id, is not noticed.
 - A succeeded Payment Intent that matches no local order — in practice the one
   Stripe emits alongside a Checkout Session — is marked processed, with the
   reason recorded. The scan pages through all pending rows, so events that keep
@@ -370,8 +380,8 @@ Editor.
 - Money conversion supports only currencies with two decimal places. The boot
   refuses a `STORE_CURRENCY` with zero or three, such as JPY or KWD.
 - Payment Link buyers are matched to a CLIENT by checkout email.
-- Delivery of the stock and refund emails is at least once, so a crash can cause
-  a duplicate.
+- Delivery of the stock, refund and review emails is at least once, so a crash
+  can cause a duplicate.
 - The five-minute spacing relies on the failed job still being in Redis. With
   more than 1,000 failed jobs in one queue, the oldest are trimmed and the next
   30 s scan adds them again at once.
@@ -418,18 +428,23 @@ Editor.
   server, so a request still in flight during a restart can lose its S3 client
   and answer 500. Nothing commits half-way: transactions roll back and pending
   events and notifications are recovered by the scan.
+- A shutdown that has not finished 25 s after SIGTERM ends with exit code 1 and
+  one line in the log, before Heroku kills the process at 30 s. It happens when
+  Redis is down, because the queues wait for it to close. The work cut short is
+  recovered as above, except a password email still being sent from memory.
 - `GET /v1/health` answers 200 while PostgreSQL answers within 2 s and 503
   otherwise. It does not check Redis, Stripe, S3 or SMTP, and nothing calls it
   until an uptime monitor is pointed at it.
 - There is no tracing. Heroku threshold alerts are not available on Basic
   dynos; metrics are in the Heroku dashboard.
-- `npm audit` is not clean. On 2026-12-01, after every in-range fix and the
-  move to nodemailer 10, production dependencies have 4 high advisories, all
-  in the Prisma CLI that runs migrations (`prisma`, `@prisma/config`,
-  `deepmerge-ts`, `effect`), fixed only in Prisma 7. Dev dependencies add 19
-  moderate ones that trace to a single `glob` advisory under Jest and
-  `@nestjs/cli`, fixed only in `@nestjs/cli` 12. Both majors need their own
-  migration and testing.
+- `npm audit` is not clean. On 2026-12-25 production dependencies have 4 high
+  advisories, all in the Prisma CLI that runs migrations (`prisma`,
+  `@prisma/config`, `deepmerge-ts`, `effect`), fixed only in Prisma 8, and 3
+  moderate ones in BullMQ (`bullmq`, `cron-parser`, `semver`), fixed only in
+  BullMQ 6. The `cron-parser` one needs a cron expression, and the only schedule
+  here is an interval. Dev dependencies add 19 moderate and 1 low, most of them
+  from `glob` and `minimatch` under Jest and `@nestjs/cli`. The major versions
+  need their own migration and testing.
 - Text fields that reach PostgreSQL refuse a NUL character or an unpaired
   surrogate with 422: names, emails, product text, the category filter and
   SKU code, size and color. PostgreSQL text cannot hold either, and the
