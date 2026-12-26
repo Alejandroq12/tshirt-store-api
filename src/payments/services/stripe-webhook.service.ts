@@ -6,6 +6,7 @@ import type Stripe from 'stripe';
 import type { EnvironmentVariables } from '../../config/env.validation';
 import { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
 import { PaymentRefundProducer } from '../../notifications/payment-refund/payment-refund.producer';
+import { ReviewAlertProducer } from '../../notifications/review-alert/review-alert.producer';
 import { isUniqueViolation } from '../../prisma/prisma-errors';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
@@ -35,6 +36,7 @@ export class StripeWebhookService {
     private readonly links: PaymentLinkSettlementService,
     private readonly notifications: StockNotificationProducer,
     private readonly refunds: PaymentRefundProducer,
+    private readonly reviewAlerts: ReviewAlertProducer,
     config: ConfigService<EnvironmentVariables, true>,
   ) {
     this.webhookSecret = config.get('STRIPE_WEBHOOK_SECRET', { infer: true });
@@ -171,7 +173,8 @@ export class StripeWebhookService {
   }
 
   // Ends the attempt without an error, so neither the webhook nor the queue
-  // reports or retries it. The log line is written once, by whoever marks it.
+  // reports or retries it. Whoever marks it writes the log line and alerts the
+  // managers, once. An event a person handed back starts a new alert.
   private async sendToReview(
     storedEventId: string,
     stripeEventId: string,
@@ -179,13 +182,18 @@ export class StripeWebhookService {
   ): Promise<void> {
     const { count } = await this.prisma.stripeWebhookEvent.updateMany({
       where: { id: storedEventId, processedAt: null, reviewRequiredAt: null },
-      data: { reviewRequiredAt: new Date(), errorMessage: reason },
+      data: {
+        reviewRequiredAt: new Date(),
+        reviewAlertSettledAt: null,
+        errorMessage: reason,
+      },
     });
     if (count === 1) {
       this.logger.error(
         { storedEventId, stripeEventId },
         'Stripe payment needs review',
       );
+      await this.reviewAlerts.enqueue([storedEventId]);
     }
   }
 }

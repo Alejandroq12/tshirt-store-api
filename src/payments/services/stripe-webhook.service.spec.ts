@@ -8,6 +8,7 @@ import type { StockCycleService } from '../../notifications/stock-cycle/stock-cy
 import { StockLedgerService } from '../../notifications/stock-cycle/stock-ledger.service';
 import type { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
 import type { PaymentRefundProducer } from '../../notifications/payment-refund/payment-refund.producer';
+import type { ReviewAlertProducer } from '../../notifications/review-alert/review-alert.producer';
 import type { PrismaService } from '../../prisma/prisma.service';
 import { PaidStockService } from './settlement/paid-stock.service';
 import { PaymentIntentSettlementService } from './settlement/payment-intent-settlement.service';
@@ -153,6 +154,7 @@ describe('StripeWebhookService', () => {
   const evaluateStockCycle = jest.fn();
   const enqueueNotifications = jest.fn();
   const enqueueRefunds = jest.fn();
+  const enqueueReviewAlerts = jest.fn();
   let lockedCartItems: LockedCartFixture[];
   let productTotals: Array<Array<{ productId: string; total: bigint }>>;
 
@@ -207,6 +209,9 @@ describe('StripeWebhookService', () => {
   const refunds = {
     enqueue: enqueueRefunds,
   } as unknown as PaymentRefundProducer;
+  const reviewAlerts = {
+    enqueue: enqueueReviewAlerts,
+  } as unknown as ReviewAlertProducer;
   const rawWrites = (table: string): Prisma.Sql[] =>
     executeRaw.mock.calls
       .map(([query]: [Prisma.Sql]) => query)
@@ -223,6 +228,7 @@ describe('StripeWebhookService', () => {
     new PaymentLinkSettlementService(paidStock, ledger, config),
     notifications,
     refunds,
+    reviewAlerts,
     config,
   );
 
@@ -239,8 +245,13 @@ describe('StripeWebhookService', () => {
     expect(eventUpdateOutside).toHaveBeenCalledTimes(1);
     expect(eventUpdateOutside).toHaveBeenCalledWith({
       where: { id: STORED_EVENT_ID, processedAt: null, reviewRequiredAt: null },
-      data: { reviewRequiredAt: expect.any(Date) as Date, errorMessage },
+      data: {
+        reviewRequiredAt: expect.any(Date) as Date,
+        reviewAlertSettledAt: null,
+        errorMessage,
+      },
     });
+    expect(enqueueReviewAlerts.mock.calls).toEqual([[[STORED_EVENT_ID]]]);
     expect(enqueueRefunds).not.toHaveBeenCalled();
   };
 
@@ -254,6 +265,7 @@ describe('StripeWebhookService', () => {
       where: { id: STORED_EVENT_ID, processedAt: null },
       data: { errorMessage },
     });
+    expect(enqueueReviewAlerts).not.toHaveBeenCalled();
   };
 
   afterEach(() => {
@@ -720,7 +732,7 @@ describe('StripeWebhookService', () => {
     expectPending('database unavailable');
   });
 
-  it('logs one error line, with ids only, for an event sent to review', async () => {
+  it('logs one error line, with ids only, and alerts once for an event sent to review', async () => {
     const error = jest
       .spyOn(Logger.prototype, 'error')
       .mockImplementation(() => undefined);
@@ -739,6 +751,7 @@ describe('StripeWebhookService', () => {
         'Stripe payment needs review',
       ],
     ]);
+    expect(enqueueReviewAlerts.mock.calls).toEqual([[[STORED_EVENT_ID]]]);
   });
 
   it('does no business work on an event that is in review', async () => {

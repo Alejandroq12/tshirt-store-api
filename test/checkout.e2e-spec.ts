@@ -12,6 +12,7 @@ import { STOCK_NOTIFICATION_QUEUE } from '../src/notifications/delivery/stock-no
 import { PAYMENT_LINK_SYNC_QUEUE } from '../src/notifications/payment-link-sync/payment-link-sync.queue';
 import { PAYMENT_REFUND_QUEUE } from '../src/notifications/payment-refund/payment-refund.queue';
 import { REFUND_EMAIL_QUEUE } from '../src/notifications/refund-email/refund-email.queue';
+import { REVIEW_ALERT_QUEUE } from '../src/notifications/review-alert/review-alert.queue';
 import {
   RECONCILIATION_QUEUE,
   SCAN_PENDING_JOB,
@@ -2133,6 +2134,83 @@ describe('Checkout and Stripe payments (e2e)', () => {
         expect.objectContaining({ to: 'missed@example.com' }),
       );
       expect(refundPaymentIntent).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('the review alert', () => {
+    const waitForAlerts = async (expected: number) => {
+      const alerts = app.get<Queue>(getQueueToken(REVIEW_ALERT_QUEUE));
+      for (let attempt = 0; attempt < 400; attempt += 1) {
+        const [unsettled, counts] = await Promise.all([
+          prisma.stripeWebhookEvent.count({
+            where: {
+              OR: [{ reviewRequiredAt: null }, { reviewAlertSettledAt: null }],
+            },
+          }),
+          alerts.getJobCounts('waiting', 'active', 'delayed'),
+        ]);
+        const idle = Object.values(counts).every((count) => count === 0);
+        if (unsettled === 0 && idle) {
+          expect(sendMail).toHaveBeenCalledTimes(expected);
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+
+      throw new Error('Expected every review alert to be settled');
+    };
+
+    const payTheWrongAmount = async () => {
+      const token = await login(await createClient(prisma));
+      const { sku } = await createProductWithSku(prisma, {
+        isActive: true,
+        stockQuantity: 5,
+      });
+      const orderId = await placeOrderWithIntent(token, sku.id);
+      const event = paymentIntentEvent(orderId, 'pi_checkout', 3997);
+      await postWebhook(event).expect(204);
+
+      return { event, orderId };
+    };
+
+    beforeEach(async () => {
+      await createManager(prisma, { email: 'leo@example.com' });
+      await createManager(prisma, { email: 'mia@example.com' });
+    });
+
+    it('reaches every manager in one email, across a replay and a scan', async () => {
+      const { event, orderId } = await payTheWrongAmount();
+      await waitForAlerts(1);
+      await postWebhook(event).expect(204);
+      await runScanAndSettle();
+      await waitForAlerts(1);
+
+      const stored = await prisma.stripeWebhookEvent.findUniqueOrThrow({
+        where: { stripeEventId: event.id },
+      });
+      expect(sendMail).toHaveBeenCalledWith({
+        to: 'leo@example.com, mia@example.com',
+        subject: 'A payment needs review',
+        text: [
+          'A payment could not be settled and is waiting for a person.',
+          '',
+          'Reason: Payment Intent amount is not the order total',
+          `Stripe event: ${event.id}`,
+          `Order: ${orderId}`,
+          `Stored event: ${stored.id}`,
+        ].join('\n'),
+      });
+    });
+
+    it('goes out again when a payment handed back returns to review', async () => {
+      await payTheWrongAmount();
+      await waitForAlerts(1);
+
+      await prisma.stripeWebhookEvent.updateMany({
+        data: { reviewRequiredAt: null },
+      });
+      await runScan();
+      await waitForAlerts(2);
     });
   });
 
