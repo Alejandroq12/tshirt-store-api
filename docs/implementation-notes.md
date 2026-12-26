@@ -83,6 +83,10 @@ already in review, because nobody was told about them.
 `stripe_webhook_events.refund_checked_at` and the thirteenth partial index,
 `idx_webhook_refund_check`.
 
+`20261226000000_order_cancellation_alert` adds
+`orders.cancellation_alert_due_at` and the fourteenth partial index,
+`idx_orders_cancellation_alert_due`.
+
 ### Composite foreign keys in Prisma
 
 `sku_image_assignments` and `order_items` use composite foreign keys. Prisma

@@ -12,6 +12,7 @@ import { PaymentIntentsController } from './payment-intents.controller';
 import { PaymentLinksController } from './payment-links.controller';
 import { PaymentLinkAvailabilityService } from './services/payment-link-availability.service';
 import { PaymentsService } from './services/payments.service';
+import { OrderRefundService } from './services/settlement/order-refund.service';
 import { PaidStockService } from './services/settlement/paid-stock.service';
 import { PaymentIntentSettlementService } from './services/settlement/payment-intent-settlement.service';
 import { PaymentLinkSettlementService } from './services/settlement/payment-link-settlement.service';
@@ -43,6 +44,7 @@ class PaymentsAbilityRegistrar implements OnModuleInit {
     PaymentLinkAvailabilityService,
     StripeWebhookService,
     PaidStockService,
+    OrderRefundService,
     PaymentIntentSettlementService,
     PaymentLinkSettlementService,
     StripeClient,
@@ -51,6 +53,6 @@ class PaymentsAbilityRegistrar implements OnModuleInit {
     PaymentRefundWorker,
     PaymentsAbilityRegistrar,
   ],
-  exports: [StripeClient, StripeWebhookService],
+  exports: [OrderRefundService, StripeClient, StripeWebhookService],
 })
 export class PaymentsModule {}

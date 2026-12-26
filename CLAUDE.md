@@ -50,20 +50,24 @@ Rules a user notices:
 - Carts reserve nothing, so stock is checked again at payment under locks.
 - Retired products stay stored, so past orders and SKU codes keep their meaning.
 - One low-stock email per client per restock cycle, so clients are not spammed.
-- A payment that can never become an order is refunded in full, so a buyer
-  never pays for nothing.
+- A payment that can never become an order is refunded in full, and so is a paid
+  order its client cancels, so a buyer never pays for nothing.
+- Cancelling an order a manager is preparing emails the managers, so it is not
+  shipped.
 
-Refunds are in scope for one case only (issue #21): a verified payment that
-cannot become an order because stock is insufficient, the product is inactive
-or retired, or the order was already cancelled. The webhook cancels the
-`pending` order, if there is one, and Stripe refunds the whole payment once.
+Refunds are in scope for two cases, always of the whole payment and once:
+
+- Issue #21: a verified payment that cannot become an order because stock is
+  insufficient, the product is inactive or retired, or the order was already
+  cancelled. The webhook cancels the `pending` order, if there is one.
+- Owner request: the client cancels an order that is `paid` or `processing`.
+
 Once Stripe confirms the refund, the buyer gets one email about it. Every other
 webhook failure (another amount or currency, a buyer with no account) stays
 pending for a person to review.
 
 Not done on purpose: category management, manager sign-up, `GET /skus`,
-refunds for cancelling a paid order (stock is restored; money goes back through
-Stripe by hand), image deletion or reassignment, `/docs`, admin pages.
+partial refunds, cancellation by a manager, image deletion or reassignment, `/docs`, admin pages.
 
 When in doubt, in this order:
 
@@ -156,8 +160,9 @@ src/
   payments/        Stripe: Payment Links and Intents, the signed webhook, the SDK façade
   notifications/   stock-cycle/, one folder per queue (delivery/ · payment-link-sync/ ·
                    payment-refund/ · refund-email/ · review-alert/ ·
-                   password-changed/ · reconciliation/) with its names in
-                   *.queue.ts, shared helpers in queue/
+                   cancellation-alert/ · password-changed/ ·
+                   reconciliation/) with its names in *.queue.ts, shared
+                   helpers in queue/ and manager-mail/
   common/          Problem Details filter, problem types, validation helpers
   config/          environment schema that fails the boot
   logging/         pino, redaction paths, secret scrubber

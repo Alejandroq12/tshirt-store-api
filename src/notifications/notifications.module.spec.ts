@@ -22,6 +22,10 @@ import {
   SEND_REFUND_EMAIL_JOB,
 } from './refund-email/refund-email.queue';
 import {
+  CANCELLATION_ALERT_QUEUE,
+  SEND_CANCELLATION_ALERT_JOB,
+} from './cancellation-alert/cancellation-alert.queue';
+import {
   REVIEW_ALERT_QUEUE,
   SEND_REVIEW_ALERT_JOB,
 } from './review-alert/review-alert.queue';
@@ -50,6 +54,7 @@ describe('names kept in Redis', () => {
       PAYMENT_REFUND_QUEUE,
       REFUND_EMAIL_QUEUE,
       REVIEW_ALERT_QUEUE,
+      CANCELLATION_ALERT_QUEUE,
       PASSWORD_CHANGED_QUEUE,
     }).toEqual({
       STOCK_NOTIFICATION_QUEUE: 'stock-notifications',
@@ -58,6 +63,7 @@ describe('names kept in Redis', () => {
       PAYMENT_REFUND_QUEUE: 'payment-refunds',
       REFUND_EMAIL_QUEUE: 'refund-emails',
       REVIEW_ALERT_QUEUE: 'review-alerts',
+      CANCELLATION_ALERT_QUEUE: 'cancellation-alerts',
       PASSWORD_CHANGED_QUEUE: 'password-changed-emails',
     });
   });
@@ -72,6 +78,7 @@ describe('names kept in Redis', () => {
       CHECK_REFUND_JOB,
       SEND_REFUND_EMAIL_JOB,
       SEND_REVIEW_ALERT_JOB,
+      SEND_CANCELLATION_ALERT_JOB,
       SEND_PASSWORD_CHANGED_JOB,
     }).toEqual({
       SEND_STOCK_NOTIFICATION_JOB: 'send-stock-notification',
@@ -82,6 +89,7 @@ describe('names kept in Redis', () => {
       CHECK_REFUND_JOB: 'check-refund',
       SEND_REFUND_EMAIL_JOB: 'send-refund-email',
       SEND_REVIEW_ALERT_JOB: 'send-review-alert',
+      SEND_CANCELLATION_ALERT_JOB: 'send-cancellation-alert',
       SEND_PASSWORD_CHANGED_JOB: 'send-password-changed',
     });
   });

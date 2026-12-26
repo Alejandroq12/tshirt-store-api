@@ -2,11 +2,14 @@ import { Injectable, Logger } from '@nestjs/common';
 import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import type { Prisma } from '@prisma/client';
 import type { Job } from 'bullmq';
-import type Stripe from 'stripe';
 
 import { fromMinorUnits } from '../../common/money/minor-units';
 import { type EmailMessage, MailService } from '../../mail/mail.service';
 import { isRecipientRefused } from '../../mail/recipient-refusal';
+import {
+  type PaidEvent,
+  paymentOf,
+} from '../../payments/services/settlement/event-payment';
 import { PrismaService } from '../../prisma/prisma.service';
 import { jobFailureLog } from '../queue/job-failure';
 import { retryWrite } from '../queue/retry-write';
@@ -22,31 +25,14 @@ const REFUND_SELECT = {
   reviewRequiredAt: true,
   refundEmailSettledAt: true,
   payload: true,
-  order: { select: { id: true, client: { select: { email: true } } } },
+  order: {
+    select: { id: true, paidAt: true, client: { select: { email: true } } },
+  },
 } satisfies Prisma.StripeWebhookEventSelect;
 
 type RefundedEvent = Prisma.StripeWebhookEventGetPayload<{
   select: typeof REFUND_SELECT;
 }>;
-
-type PaidEvent =
-  Stripe.CheckoutSessionCompletedEvent | Stripe.PaymentIntentSucceededEvent;
-
-// The refund is always the whole payment, so the amount Stripe reported as
-// charged is the amount returned.
-const paymentOf = (event: PaidEvent) => {
-  if (event.type === 'payment_intent.succeeded') {
-    const { amount_received, currency } = event.data.object;
-    return { cents: amount_received, currency, email: null };
-  }
-  const { amount_total, currency, customer_details, customer_email } =
-    event.data.object;
-  return {
-    cents: amount_total,
-    currency,
-    email: customer_details?.email ?? customer_email,
-  };
-};
 
 @Injectable()
 @Processor(REFUND_EMAIL_QUEUE, { concurrency: 5 })
@@ -92,6 +78,8 @@ export class RefundEmailWorker extends WorkerHost {
     await this.settle(event.id);
   }
 
+  // The refund is always the whole payment, so the amount Stripe reported as
+  // charged is the amount returned.
   private message({ payload, order }: RefundedEvent): EmailMessage {
     const { cents, currency, email } = paymentOf(
       payload as unknown as PaidEvent,
@@ -104,13 +92,15 @@ export class RefundEmailWorker extends WorkerHost {
     }
 
     const name = order ? `Your order ${order.id}` : 'Your order';
+    // Only an order that was served has paid_at, and only its client cancels it.
+    const outcome = order?.paidAt ? 'was cancelled' : 'could not be completed';
     const amount = `${fromMinorUnits(cents).toFixed(2)} ${currency.toUpperCase()}`;
 
     return {
       to,
       subject: 'Your payment was refunded',
       text:
-        `${name} could not be completed, so we refunded your payment of ${amount} in full. ` +
+        `${name} ${outcome}, so we refunded your payment of ${amount} in full. ` +
         'Your bank may take 5 to 10 business days to show it.',
     };
   }

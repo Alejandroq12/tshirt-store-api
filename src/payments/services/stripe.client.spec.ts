@@ -4,6 +4,7 @@ import Stripe from 'stripe';
 import type { EnvironmentVariables } from '../../config/env.validation';
 import {
   isAlreadyRefunded,
+  isRefusedByStripe,
   STRIPE_MAX_NETWORK_RETRIES,
   STRIPE_TIMEOUT_MS,
   StripeClient,
@@ -204,6 +205,45 @@ describe('StripeClient', () => {
       ['a value that is not an error', { code: 'charge_already_refunded' }],
     ])('does not treat %s as a finished refund', (_name, error) => {
       expect(isAlreadyRefunded(error)).toBe(false);
+    });
+  });
+
+  describe('isRefusedByStripe', () => {
+    it('recognises a request Stripe will never accept', () => {
+      const error = new Stripe.errors.StripeInvalidRequestError({
+        type: 'invalid_request_error',
+        code: 'charge_disputed',
+        message: 'Charge ch_1 has been charged back.',
+      });
+
+      expect(isRefusedByStripe(error)).toBe(true);
+    });
+
+    it.each([
+      [
+        'a lost connection',
+        new Stripe.errors.StripeConnectionError({
+          message: 'socket hang up',
+        }),
+      ],
+      [
+        'a rate limit',
+        new Stripe.errors.StripeRateLimitError({
+          type: 'invalid_request_error',
+          message: 'Too many requests',
+        }),
+      ],
+      [
+        'an outage',
+        new Stripe.errors.StripeAPIError({
+          type: 'api_error',
+          message: 'Stripe unavailable',
+        }),
+      ],
+      ['an error from elsewhere', new Error('boom')],
+      ['a value that is not an error', { type: 'StripeInvalidRequestError' }],
+    ])('leaves %s to a retry', (_name, error) => {
+      expect(isRefusedByStripe(error)).toBe(false);
     });
   });
 

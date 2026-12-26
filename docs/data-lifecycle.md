@@ -98,8 +98,32 @@ operation; it does not expose a DELETE unlike operation.
   Thus the webhook never removes more than the paid quantity. Payment Link
   purchases do not alter a cart.
 - Cancelling a paid or processing order returns its items' quantities to
-  stock. The money is refunded through Stripe outside this API and no field
-  represents it.
+  stock and refunds the payment, as described below. No field of the order
+  represents the refund.
+
+## The refund of a cancelled order
+
+- When the client cancels an order that has `paid_at`, the same transaction
+  that cancels it records the refund on the stored event that paid it. The
+  cancellation, the stock and the refund commit together or not at all.
+- The Payment Intent is read from the event, because a Payment Link order stores
+  none. When no stored event can give it, the order is still cancelled and an
+  error line, `cancelled order has no stored payment to refund`, asks for the
+  money to be returned by hand.
+- From there it is the refund described below: sent after the commit, whole, once per Payment Intent, and re-enqueued by the scan until it finishes.
+  A later event of the same payment finds the order paid and records nothing.
+- Orders cancelled before this existed are not refunded automatically.
+
+## The alert about a cancelled shipment
+
+- Cancelling a `processing` order sets `orders.cancellation_alert_due_at` in the
+  same transaction, because a manager may be packing it. One email to every
+  manager gives the order id and its lines and says not to ship it.
+- The mark is cleared when the email is sent. It is also cleared, with an error
+  line, when there are no managers or the server refuses every one for good. Any
+  other failure is retried, and the reconciliation scan re-enqueues every order
+  still marked.
+- The mark is cleared without changing `updated_at`, which the client can see.
 
 ## Refunds of payments that cannot become an order
 
@@ -113,8 +137,8 @@ operation; it does not expose a DELETE unlike operation.
 - Stripe is called after the commit, by a retried job on its own queue, with
   one idempotency key per Payment Intent. The reconciliation scan re-enqueues
   every recorded refund that has not finished.
-- A payment ends one way: an order or a refund, never both and never two
-  refunds. Stripe may report one payment with two events that have different
+- A payment ends as an order or as a refund, and never as two refunds. It is
+  both only when the client cancels the order it paid. Stripe may report one payment with two events that have different
   ids, so comparing event ids is not enough.
 - `uq_webhook_refund_intent` lets one event per Payment Intent record a refund.
   A Payment Link sale looks for its order and for a recorded refund again after
@@ -127,7 +151,7 @@ operation; it does not expose a DELETE unlike operation.
   The event stores the Stripe refund id, when Stripe returned one, and the time
   the refund finished. The API never returns them: the contract says "refund
   data is not returned".
-- No other failure is refunded automatically. It is retried or it goes to a
+- No other payment is refunded automatically. It is retried or it goes to a
   person, as described below.
 
 ## The refund email
@@ -137,8 +161,8 @@ operation; it does not expose a DELETE unlike operation.
   `refunded_at` is stored.
 - It goes to the order's client, or to the email of the Checkout Session when a
   Payment Link sale left no order. It gives the amount and the currency, says
-  that the order could not be completed and that the bank may take 5 to 10
-  business days, and names the order when there is one.
+  that the order was cancelled, if it had been paid, or that it could not be
+  completed, and that the bank may take 5 to 10 business days, and names the order when there is one.
 - `refund_email_settled_at` is set when the email is sent, or when the SMTP
   server refuses the recipient for good. Any other failure is retried,
   including a refusal of the sender.
@@ -163,6 +187,9 @@ operation; it does not expose a DELETE unlike operation.
   conflicts with a concurrent change.
 - A refund that Stripe returns as `failed` or `canceled` goes to review and is
   not marked as done. Stripe asks for the money to be returned another way.
+- A refund request that Stripe refuses goes to review at once with Stripe's code,
+  such as `charge_disputed`, because it would refuse it again. So does a finished
+  refund that Stripe cannot find when it is checked.
 - An event in review is not processed again, writes one error line to the log,
   with ids only, and is reported to the managers by email, as described below.
   Clearing `review_required_at` hands it back to the scan. There is no endpoint

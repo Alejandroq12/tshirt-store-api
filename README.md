@@ -32,9 +32,9 @@ Main features:
 - Strict validation, Problem Details errors, CASL permissions, and safe logs
 
 The API does not include category management, manager sign-up, `GET /skus`,
-refunds for cancelling a paid order, `/docs`, or admin pages. It
-refunds only a payment that can never become an order. The seed creates categories and the
-first manager. Product details include their SKUs.
+partial refunds, `/docs`, or admin pages. It refunds a payment that can never
+become an order and a paid order its client cancels, always in full. The seed
+creates categories and the first manager. Product details include their SKUs.
 
 ## Stack
 
@@ -78,10 +78,12 @@ src/images/            S3 image upload and assignments
 src/cart/              client cart
 src/orders/            snapshots, history, and status changes
 src/payments/          Payment Links, Payment Intents, and the Stripe webhook
-src/notifications/     stock-cycle/, and queue/ for what every queue shares;
+src/notifications/     stock-cycle/, queue/ for what every queue shares, and
+                       manager-mail/ for the emails to every manager;
                        one folder per queue: delivery/, payment-link-sync/,
                        payment-refund/, refund-email/, review-alert/,
-                       password-changed/, reconciliation/
+                       cancellation-alert/, password-changed/,
+                       reconciliation/
 src/health/            health check for an uptime monitor
 src/authorization/     CASL permissions
 src/security/          sign-in and password-reset rate limits
@@ -213,6 +215,31 @@ WHERE id = '<id from the list>';
   because Stripe keeps the idempotency key that long. Stripe asks for that money
   to be returned another way.
 
+### Cancelled orders with no refund
+
+The API refunds a paid order when its client cancels it. Orders cancelled before
+that change were not refunded, and nothing refunds them now: their money went
+back by hand or did not go back. This also lists an order whose cancellation
+logged `cancelled order has no stored payment to refund`:
+
+```sql
+SELECT o.id, o.cancelled_at, o.total_amount, o.stripe_payment_intent_id,
+       o.stripe_checkout_session_id
+FROM orders o
+WHERE o.status = 'CANCELLED'
+  AND o.paid_at IS NOT NULL
+  AND NOT EXISTS (
+    SELECT 1
+    FROM stripe_webhook_events e
+    WHERE e.order_id = o.id
+      AND e.refund_payment_intent_id IS NOT NULL
+  )
+ORDER BY o.cancelled_at;
+```
+
+Look each one up in Stripe by its Payment Intent or its Checkout Session, and
+refund it there if the money is still in the account.
+
 ## Local setup
 
 Requirements: Node.js 22 or newer and Docker with Compose.
@@ -270,7 +297,7 @@ are one supported source. Validation checks value shape, not provider access.
 ## Database and seed
 
 Prisma creates 16 models and 21 foreign keys. SQL migrations add 20 CHECK
-constraints, 13 partial indexes, and one trigger that blocks hard deletion of
+constraints, 14 partial indexes, and one trigger that blocks hard deletion of
 Products. Key rules include non-negative stock, correct line totals, one pending
 order per client, and one low-stock email per client, Product, and cycle.
 
@@ -335,8 +362,13 @@ Editor.
 - Cancelling a pending Order cancels its Stripe Payment Intent after the
   cancellation commits. If that call fails, it is logged and the intent stays
   open; a late payment of that intent is refunded in full by the webhook.
-  Cancelling a paid or processing Order restores stock but refunds nothing: the
-  money goes back through Stripe by hand.
+- Cancelling a paid or processing Order restores stock and refunds the whole
+  payment, as described below. There are no partial refunds. Orders
+  cancelled before this existed are listed by
+  [a query](#cancelled-orders-with-no-refund).
+- When the cancelled Order was `processing`, every manager gets one email that
+  says not to ship it. A parcel already handed to the carrier is not stopped,
+  and when no manager can be reached only an error line in the log is left.
 - A payment that can never become an order — stock insufficient, a product
   inactive or retired, or an Order already cancelled — is refunded in full
   automatically, and a pending Order is cancelled. The refund is sent after the
@@ -353,7 +385,8 @@ Editor.
   refund id.
 - A payment the system cannot settle, such as one with another amount or a
   Payment Link buyer with no account after 24 hours, is not refunded
-  automatically. It waits in review for a person, and the managers get one email
+  automatically. A refund that Stripe refuses, such as one of a disputed
+  payment, is not repeated either. It waits in review for a person, and the managers get one email
   about it. When there are no managers, or the SMTP server refuses all of them
   for good, only an error line in the log is left. See
   [Payments in review](#payments-in-review).
@@ -380,8 +413,8 @@ Editor.
 - Money conversion supports only currencies with two decimal places. The boot
   refuses a `STORE_CURRENCY` with zero or three, such as JPY or KWD.
 - Payment Link buyers are matched to a CLIENT by checkout email.
-- Delivery of the stock, refund and review emails is at least once, so a crash
-  can cause a duplicate.
+- Delivery of the stock, refund, review and cancellation emails is at least
+  once, so a crash can cause a duplicate.
 - The five-minute spacing relies on the failed job still being in Redis. With
   more than 1,000 failed jobs in one queue, the oldest are trimmed and the next
   30 s scan adds them again at once.

@@ -13,10 +13,7 @@ import { PAYMENT_LINK_SYNC_QUEUE } from '../src/notifications/payment-link-sync/
 import { PAYMENT_REFUND_QUEUE } from '../src/notifications/payment-refund/payment-refund.queue';
 import { REFUND_EMAIL_QUEUE } from '../src/notifications/refund-email/refund-email.queue';
 import { REVIEW_ALERT_QUEUE } from '../src/notifications/review-alert/review-alert.queue';
-import {
-  RECONCILIATION_QUEUE,
-  SCAN_PENDING_JOB,
-} from '../src/notifications/reconciliation/reconciliation.queue';
+import { RECONCILIATION_QUEUE } from '../src/notifications/reconciliation/reconciliation.queue';
 import { PaymentRefundProducer } from '../src/notifications/payment-refund/payment-refund.producer';
 import { ReconciliationProducer } from '../src/notifications/reconciliation/reconciliation.producer';
 import { SCAN_PAGE_SIZE } from '../src/notifications/reconciliation/reconciliation.worker';
@@ -30,7 +27,16 @@ import {
   createProductWithSku,
   KNOWN_PASSWORD,
 } from './support/fixtures';
+import { runScan, settleQueues } from './support/queues';
 import { resetRateLimit } from './support/rate-limit';
+import {
+  checkoutIntentEvent,
+  checkoutSessionEvent,
+  constructEvent,
+  paymentIntentEvent,
+  postStripeEvent,
+  repeatOf,
+} from './support/stripe-events';
 
 interface AuthSessionBody {
   accessToken: string;
@@ -49,7 +55,6 @@ interface CreatedIntentBody {
 }
 
 describe('Checkout and Stripe payments (e2e)', () => {
-  const signer = new Stripe('sk_test_signature_only');
   const createPaymentLink = jest.fn();
   const createPaymentIntent = jest.fn();
   const cancelPaymentIntent = jest.fn();
@@ -57,10 +62,6 @@ describe('Checkout and Stripe payments (e2e)', () => {
   const refundPaymentIntent = jest.fn();
   const retrieveRefund = jest.fn();
   const sendMail = jest.fn();
-  const constructEvent = jest.fn(
-    (payload: Buffer, signature: string, secret: string) =>
-      signer.webhooks.constructEvent(payload, signature, secret),
-  );
   let app: INestApplication<App>;
   let prisma: PrismaService;
 
@@ -125,42 +126,8 @@ describe('Checkout and Stripe payments (e2e)', () => {
     return (response.body as AuthSessionBody).accessToken;
   };
 
-  const postWebhook = (event: object, signature?: string) => {
-    const payload = JSON.stringify(event);
-    const header =
-      signature ??
-      signer.webhooks.generateTestHeaderString({
-        payload,
-        secret: process.env.STRIPE_WEBHOOK_SECRET!,
-      });
-
-    return request(app.getHttpServer())
-      .post('/v1/webhooks/stripe')
-      .set('Content-Type', 'application/json')
-      .set('Stripe-Signature', header)
-      .send(payload);
-  };
-
-  // amountReceived is in cents, as Stripe reports it. A null orderId leaves
-  // the metadata empty, so the order must be found by its stored intent id.
-  const paymentIntentEvent = (
-    orderId: string | null,
-    intentId: string,
-    amountReceived: number,
-  ) => ({
-    id: `evt_${randomUUID()}`,
-    type: 'payment_intent.succeeded',
-    created: Math.floor(Date.now() / 1000),
-    data: {
-      object: {
-        id: intentId,
-        status: 'succeeded',
-        amount_received: amountReceived,
-        currency: 'usd',
-        metadata: orderId ? { orderId } : {},
-      },
-    },
-  });
+  const postWebhook = (event: object, signature?: string) =>
+    postStripeEvent(app, event, signature);
 
   const waitForSentNotifications = async (expected: number) => {
     for (let attempt = 0; attempt < 100; attempt += 1) {
@@ -231,18 +198,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
     });
     expect(pending.processedAt).toBeNull();
 
-    const queue = app.get<Queue<Record<string, never>>>(
-      getQueueToken(RECONCILIATION_QUEUE),
-    );
-    await queue.add(
-      SCAN_PENDING_JOB,
-      {},
-      {
-        jobId: `scan-${randomUUID()}`,
-        removeOnComplete: true,
-        removeOnFail: true,
-      },
-    );
+    await runScan(app);
 
     const processed = await waitForProcessedEvent(event.id);
     expect(processed).toMatchObject({
@@ -320,18 +276,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
       },
     });
 
-    const queue = app.get<Queue<Record<string, never>>>(
-      getQueueToken(RECONCILIATION_QUEUE),
-    );
-    await queue.add(
-      SCAN_PENDING_JOB,
-      {},
-      {
-        jobId: `scan-${randomUUID()}`,
-        removeOnComplete: true,
-        removeOnFail: true,
-      },
-    );
+    await runScan(app);
 
     await waitForProcessedEvent(event.id);
     await expect(
@@ -340,6 +285,10 @@ describe('Checkout and Stripe payments (e2e)', () => {
     await expect(
       prisma.stripeWebhookEvent.count({ where: { processedAt: null } }),
     ).resolves.toBe(SCAN_PAGE_SIZE);
+    // The failing events are retried for minutes, and a retry could deadlock
+    // with the TRUNCATE of a later test. Without its row it touches nothing.
+    await prisma.stripeWebhookEvent.deleteMany();
+    await settleQueues(app, RECONCILIATION_QUEUE);
   });
 
   it('runs cart to order to Payment Intent to one idempotent stock decrement', async () => {
@@ -519,7 +468,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
       .set('Authorization', `Bearer ${buyerToken}`)
       .send({ status: 'cancelled' })
       .expect(200);
-    // A paid order's money goes back through Stripe by hand.
+    // The intent of a paid order is refunded, not cancelled.
     expect(cancelPaymentIntent).not.toHaveBeenCalled();
     await expect(
       prisma.product.findUniqueOrThrow({ where: { id: product.id } }),
@@ -543,9 +492,12 @@ describe('Checkout and Stripe payments (e2e)', () => {
         .sort()
         .map((clientId) => ({ clientId, lowStockCycle: 1 })),
     ]);
+    // The buyer also gets the refund email, which is not counted here.
     expect(
       sendMail.mock.calls
-        .map(([message]: [{ to: string }]) => message.to)
+        .map(([message]: [{ to: string; subject: string }]) => message)
+        .filter(({ subject }) => subject.endsWith(' is low in stock'))
+        .map(({ to }) => to)
         .sort(),
     ).toEqual([buyer.email, interested.email, interested.email].sort());
   });
@@ -696,21 +648,6 @@ describe('Checkout and Stripe payments (e2e)', () => {
       };
     };
 
-    const runScan = async () => {
-      const queue = app.get<Queue<Record<string, never>>>(
-        getQueueToken(RECONCILIATION_QUEUE),
-      );
-      await queue.add(
-        SCAN_PENDING_JOB,
-        {},
-        {
-          jobId: `scan-${randomUUID()}`,
-          removeOnComplete: true,
-          removeOnFail: true,
-        },
-      );
-    };
-
     const waitForSettled = async (id: string) => {
       for (let attempt = 0; attempt < 200; attempt += 1) {
         const row = await prisma.stockNotification.findUniqueOrThrow({
@@ -724,7 +661,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
     };
 
     const expectDropped = async (id: string, dropReason: string) => {
-      await runScan();
+      await runScan(app);
       const row = await waitForSettled(id);
 
       expect(row).toMatchObject({
@@ -821,7 +758,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
         }),
       );
 
-      await runScan();
+      await runScan(app);
       const row = await waitForSettled(notification.id);
 
       expect(row).toMatchObject({
@@ -831,7 +768,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
       expect(row.droppedAt).toBeInstanceOf(Date);
       expect(sendMail).toHaveBeenCalledTimes(1);
 
-      await runScan();
+      await runScan(app);
       await new Promise((resolve) => setTimeout(resolve, 250));
       expect(sendMail).toHaveBeenCalledTimes(1);
     });
@@ -847,7 +784,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
       );
       const queue = app.get<Queue>(getQueueToken(STOCK_NOTIFICATION_QUEUE));
 
-      await runScan();
+      await runScan(app);
       let state = 'unknown';
       for (
         let attempt = 0;
@@ -874,14 +811,14 @@ describe('Checkout and Stripe payments (e2e)', () => {
     it('sends it once when the audience still holds', async () => {
       const { interested, notification } = await setUpPendingWarning();
 
-      await runScan();
+      await runScan(app);
       const row = await waitForSettled(notification.id);
 
       expect(row).toMatchObject({ droppedAt: null, dropReason: null });
       expect(row.sentAt).toBeInstanceOf(Date);
       expect(row.stockAtSend).toBe(2);
 
-      await runScan();
+      await runScan(app);
       await new Promise((resolve) => setTimeout(resolve, 250));
       expect(sendMail).toHaveBeenCalledTimes(1);
       expect(sendMail).toHaveBeenCalledWith(
@@ -1001,21 +938,6 @@ describe('Checkout and Stripe payments (e2e)', () => {
     await expect(prisma.paymentLink.count()).resolves.toBe(0);
   });
 
-  const runScan = async () => {
-    const queue = app.get<Queue<Record<string, never>>>(
-      getQueueToken(RECONCILIATION_QUEUE),
-    );
-    await queue.add(
-      SCAN_PENDING_JOB,
-      {},
-      {
-        jobId: `scan-${randomUUID()}`,
-        removeOnComplete: true,
-        removeOnFail: true,
-      },
-    );
-  };
-
   const waitForLinkState = async (id: string, stripeActive: boolean) => {
     for (let attempt = 0; attempt < 400; attempt += 1) {
       const link = await prisma.paymentLink.findUniqueOrThrow({
@@ -1028,26 +950,9 @@ describe('Checkout and Stripe payments (e2e)', () => {
     throw new Error(`Expected Payment Link ${id} to be ${stripeActive}`);
   };
 
-  // Waits for a scan and the syncs it enqueued to finish, so a later
-  // assertion sees what they did. An event that keeps failing waits delayed for
-  // its next attempt, so delayed reconciliation jobs are not counted.
   const runScanAndSettle = async () => {
-    await runScan();
-    const reconciliation = app.get<Queue>(getQueueToken(RECONCILIATION_QUEUE));
-    const linkSync = app.get<Queue>(getQueueToken(PAYMENT_LINK_SYNC_QUEUE));
-    for (let attempt = 0; attempt < 400; attempt += 1) {
-      const [scans, syncs] = await Promise.all([
-        reconciliation.getJobCounts('waiting', 'active'),
-        linkSync.getJobCounts('waiting', 'active', 'delayed'),
-      ]);
-      const busy = [...Object.values(scans), ...Object.values(syncs)].some(
-        (count) => count > 0,
-      );
-      if (!busy) return;
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-
-    throw new Error('Expected the scan and the link sync to finish');
+    await runScan(app);
+    await settleQueues(app, RECONCILIATION_QUEUE, PAYMENT_LINK_SYNC_QUEUE);
   };
 
   const createLinkFor = async (skuId: string, quantity: number) => {
@@ -1100,7 +1005,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
       ).resolves.toMatchObject({ stripeActive: true });
 
       await makeUnpurchasable(product.id);
-      await runScan();
+      await runScan(app);
       await waitForLinkState(linkId, false);
       await runScanAndSettle();
 
@@ -1123,28 +1028,28 @@ describe('Checkout and Stripe payments (e2e)', () => {
       where: { id: product.id },
       data: { isActive: false },
     });
-    await runScan();
+    await runScan(app);
     await waitForLinkState(linkId, false);
 
     await prisma.product.update({
       where: { id: product.id },
       data: { isActive: true },
     });
-    await runScan();
+    await runScan(app);
     await waitForLinkState(linkId, true);
 
     await prisma.productSku.update({
       where: { id: sku.id },
       data: { stockQuantity: 1 },
     });
-    await runScan();
+    await runScan(app);
     await waitForLinkState(linkId, false);
 
     await prisma.productSku.update({
       where: { id: sku.id },
       data: { stockQuantity: 2 },
     });
-    await runScan();
+    await runScan(app);
     await waitForLinkState(linkId, true);
     await runScanAndSettle();
 
@@ -1168,7 +1073,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
     });
     setPaymentLinkActive.mockRejectedValue(new Error('Stripe unavailable'));
 
-    await runScan();
+    await runScan(app);
     for (let attempt = 0; attempt < 400; attempt += 1) {
       if (setPaymentLinkActive.mock.calls.length > 0) break;
       await new Promise((resolve) => setTimeout(resolve, 25));
@@ -1184,30 +1089,6 @@ describe('Checkout and Stripe payments (e2e)', () => {
       active: false,
     });
     await waitForLinkState(linkId, false);
-  });
-
-  const checkoutIntentEvent = (intentId: string) => ({
-    id: `evt_${randomUUID()}`,
-    type: 'payment_intent.succeeded',
-    created: Math.floor(Date.now() / 1000),
-    data: { object: { id: intentId, status: 'succeeded', metadata: {} } },
-  });
-
-  const checkoutSessionEvent = (email: string, intentId: string) => ({
-    id: `evt_${randomUUID()}`,
-    type: 'checkout.session.completed',
-    created: Math.floor(Date.now() / 1000),
-    data: {
-      object: {
-        id: `cs_${randomUUID()}`,
-        payment_link: 'plink_checkout',
-        payment_intent: intentId,
-        payment_status: 'paid',
-        amount_total: 5000,
-        currency: 'usd',
-        customer_details: { email },
-      },
-    },
   });
 
   const createPaymentLinkFor = async (skuId: string) => {
@@ -1520,19 +1401,6 @@ describe('Checkout and Stripe payments (e2e)', () => {
     throw new Error(`Expected the refund of Stripe event ${stripeEventId}`);
   };
 
-  // Waits for the refund queue to go idle, so a later assertion sees every
-  // Stripe call a replay or a scan could have caused.
-  const settleRefunds = async () => {
-    const refunds = app.get<Queue>(getQueueToken(PAYMENT_REFUND_QUEUE));
-    for (let attempt = 0; attempt < 400; attempt += 1) {
-      const counts = await refunds.getJobCounts('waiting', 'active', 'delayed');
-      if (Object.values(counts).every((count) => count === 0)) return;
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-
-    throw new Error('Expected the refund queue to finish');
-  };
-
   const payOrderThatRanOutOfStock = async () => {
     const client = await createClient(prisma);
     const token = await login(client);
@@ -1557,8 +1425,8 @@ describe('Checkout and Stripe payments (e2e)', () => {
     await postWebhook(event).expect(204);
     const refunded = await waitForRefund(event.id);
     await postWebhook(event).expect(204);
-    await runScan();
-    await settleRefunds();
+    await runScan(app);
+    await settleQueues(app, PAYMENT_REFUND_QUEUE);
 
     expect(refundPaymentIntent).toHaveBeenCalledTimes(1);
     expect(refundPaymentIntent).toHaveBeenCalledWith('pi_checkout');
@@ -1584,8 +1452,8 @@ describe('Checkout and Stripe payments (e2e)', () => {
     await postWebhook(event).expect(204);
     // The job's own backoff retries it 2 s later.
     const refunded = await waitForRefund(event.id);
-    await runScan();
-    await settleRefunds();
+    await runScan(app);
+    await settleQueues(app, PAYMENT_REFUND_QUEUE);
 
     expect(refundPaymentIntent.mock.calls).toEqual([
       ['pi_checkout'],
@@ -1625,7 +1493,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
     });
 
     await runScanAndSettle();
-    await settleRefunds();
+    await settleQueues(app, PAYMENT_REFUND_QUEUE);
     expect(enqueued.mock.calls.flat(2)).not.toContain(sale.id);
     expect(enqueuedRefunds.mock.calls.flat(2)).not.toContain(refund.id);
     expect(refundPaymentIntent).not.toHaveBeenCalled();
@@ -1634,9 +1502,9 @@ describe('Checkout and Stripe payments (e2e)', () => {
     await prisma.stripeWebhookEvent.updateMany({
       data: { reviewRequiredAt: null },
     });
-    await runScan();
+    await runScan(app);
     await waitForProcessedEvent(event.id);
-    await settleRefunds();
+    await settleQueues(app, PAYMENT_REFUND_QUEUE);
 
     await expect(prisma.order.count()).resolves.toBe(1);
     await expect(stockOf(sku.id)).resolves.toBe(0);
@@ -1654,7 +1522,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
     const event = paymentIntentEvent(orderId, 'pi_checkout', 3998);
 
     await postWebhook(event).expect(204);
-    await settleRefunds();
+    await settleQueues(app, PAYMENT_REFUND_QUEUE);
 
     const stored = await prisma.stripeWebhookEvent.findUniqueOrThrow({
       where: { stripeEventId: event.id },
@@ -1683,7 +1551,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
 
     await postWebhook(event).expect(204);
     const refunded = await waitForRefund(event.id);
-    await settleRefunds();
+    await settleQueues(app, PAYMENT_REFUND_QUEUE);
 
     expect(refundPaymentIntent).toHaveBeenCalledTimes(1);
     expect(refunded).toMatchObject({
@@ -1711,7 +1579,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
       },
     });
 
-    await runScan();
+    await runScan(app);
     await waitForRefund(event.id);
 
     expect(refundPaymentIntent).toHaveBeenCalledTimes(1);
@@ -1767,7 +1635,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
     await postWebhook(event).expect(204);
     const refunded = await waitForRefund(event.id);
     await postWebhook(event).expect(204);
-    await settleRefunds();
+    await settleQueues(app, PAYMENT_REFUND_QUEUE);
 
     expect(refundPaymentIntent).toHaveBeenCalledTimes(1);
     expect(refundPaymentIntent).toHaveBeenCalledWith(intentId);
@@ -1779,12 +1647,6 @@ describe('Checkout and Stripe payments (e2e)', () => {
     await expect(
       prisma.productSku.findUniqueOrThrow({ where: { id: sku.id } }),
     ).resolves.toMatchObject({ stockQuantity: 1 });
-  });
-
-  // Stripe may report one payment with two events, each with its own id.
-  const repeatOf = <Event extends { id: string }>(event: Event): Event => ({
-    ...event,
-    id: `evt_${randomUUID()}`,
   });
 
   const setStock = (skuId: string, stockQuantity: number) =>
@@ -1827,8 +1689,8 @@ describe('Checkout and Stripe payments (e2e)', () => {
     const repeated = repeatOf(event);
     await postWebhook(repeated).expect(204);
     const settled = await waitForProcessedEvent(repeated.id);
-    await runScan();
-    await settleRefunds();
+    await runScan(app);
+    await settleQueues(app, PAYMENT_REFUND_QUEUE);
 
     expect(settled).toMatchObject({
       orderId: null,
@@ -1849,10 +1711,10 @@ describe('Checkout and Stripe payments (e2e)', () => {
       postWebhook(event).expect(204),
       postWebhook(repeated).expect(204),
     ]);
-    await runScan();
+    await runScan(app);
     await waitForProcessedEvent(event.id);
     await waitForProcessedEvent(repeated.id);
-    await settleRefunds();
+    await settleQueues(app, PAYMENT_REFUND_QUEUE);
 
     await expect(prisma.order.count()).resolves.toBe(0);
     await expect(stockOf(sku.id)).resolves.toBe(1);
@@ -1868,10 +1730,10 @@ describe('Checkout and Stripe payments (e2e)', () => {
       postWebhook(event).expect(204),
       postWebhook(repeated).expect(204),
     ]);
-    await runScan();
+    await runScan(app);
     await waitForProcessedEvent(event.id);
     await waitForProcessedEvent(repeated.id);
-    await settleRefunds();
+    await settleQueues(app, PAYMENT_REFUND_QUEUE);
 
     await expect(prisma.order.count()).resolves.toBe(1);
     await expect(stockOf(sku.id)).resolves.toBe(0);
@@ -1889,8 +1751,8 @@ describe('Checkout and Stripe payments (e2e)', () => {
     const repeated = repeatOf(event);
     await postWebhook(repeated).expect(204);
     const settled = await waitForProcessedEvent(repeated.id);
-    await runScan();
-    await settleRefunds();
+    await runScan(app);
+    await settleQueues(app, PAYMENT_REFUND_QUEUE);
 
     expect(settled).toMatchObject({
       orderId,
@@ -2023,14 +1885,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
     // a second email if one was sent.
     const scanAndSettleEmails = async () => {
       await runScanAndSettle();
-      const emails = app.get<Queue>(getQueueToken(REFUND_EMAIL_QUEUE));
-      for (let attempt = 0; attempt < 400; attempt += 1) {
-        const counts = await emails.getJobCounts('waiting', 'active');
-        if (Object.values(counts).every((count) => count === 0)) return;
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-
-      throw new Error('Expected the refund email queue to finish');
+      await settleQueues(app, REFUND_EMAIL_QUEUE);
     };
 
     const refusal = (command: string) =>
@@ -2131,7 +1986,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
         ],
       });
 
-      await runScan();
+      await runScan(app);
       await waitForSettledEmail(missed.stripeEventId);
       await scanAndSettleEmails();
 
@@ -2242,7 +2097,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
         },
       });
 
-      await runScan();
+      await runScan(app);
       await waitForAlerts(1);
       await runScanAndSettle();
       await waitForAlerts(1);
@@ -2261,7 +2116,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
       await prisma.stripeWebhookEvent.updateMany({
         data: { reviewRequiredAt: null },
       });
-      await runScan();
+      await runScan(app);
       await waitForAlerts(2);
     });
   });
@@ -2286,15 +2141,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
     // The scan, then the checks it enqueued, then the alerts those enqueued.
     const scanAndSettleChecks = async () => {
       await runScanAndSettle();
-      await settleRefunds();
-      const alerts = app.get<Queue>(getQueueToken(REVIEW_ALERT_QUEUE));
-      for (let attempt = 0; attempt < 400; attempt += 1) {
-        const counts = await alerts.getJobCounts('waiting', 'active');
-        if (Object.values(counts).every((count) => count === 0)) return;
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-
-      throw new Error('Expected the review alert queue to finish');
+      await settleQueues(app, PAYMENT_REFUND_QUEUE, REVIEW_ALERT_QUEUE);
     };
 
     it('asks Stripe once a day, and only about refunds of the last 46 days', async () => {

@@ -4,6 +4,7 @@ import type { Job } from 'bullmq';
 
 import type { MailService } from '../../mail/mail.service';
 import type { PrismaService } from '../../prisma/prisma.service';
+import { ManagerMailService } from '../manager-mail/manager-mail.service';
 import {
   type ReviewAlertJob,
   SEND_REVIEW_ALERT_JOB,
@@ -46,12 +47,13 @@ describe('ReviewAlertWorker', () => {
   const updateMany = jest.fn();
   const findManagers = jest.fn();
   const send = jest.fn();
+  const prisma = {
+    stripeWebhookEvent: { findUnique, updateMany },
+    user: { findMany: findManagers },
+  } as unknown as PrismaService;
   const worker = new ReviewAlertWorker(
-    {
-      stripeWebhookEvent: { findUnique, updateMany },
-      user: { findMany: findManagers },
-    } as unknown as PrismaService,
-    { send } as unknown as MailService,
+    prisma,
+    new ManagerMailService(prisma, { send } as unknown as MailService),
   );
   let logged: jest.SpyInstance;
 

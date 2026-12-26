@@ -328,6 +328,7 @@ Table orders {
   stripe_payment_intent_id varchar(255) [unique]
   paid_at timestamptz
   cancelled_at timestamptz
+  cancellation_alert_due_at timestamptz
   created_at timestamptz [not null, default: `now()`]
   updated_at timestamptz [not null, default: `now()`]
 
@@ -342,7 +343,14 @@ Table orders {
   Note: '''
     ## History
 
-    Orders are never deleted. Cancellation is a terminal state.
+    Orders are never deleted. Cancellation is a terminal state. Cancelling an
+    order that has paid_at refunds it; the refund is stored on the Stripe event
+    that paid it.
+
+    cancellation_alert_due_at is set when a client cancels an order that was
+    PROCESSING, and cleared once the managers were told not to ship it. Partial
+    index idx_orders_cancellation_alert_due supports the scan that re-enqueues
+    the alerts still due. The API never returns it.
 
     ## Payment paths
 
@@ -476,7 +484,8 @@ Table stripe_webhook_events {
 
     refund_payment_intent_id is set, in the transaction that marks the event
     processed, when the payment can never become an order (insufficient stock,
-    an inactive or retired product, or an order already cancelled). A refund
+    an inactive or retired product, or an order already cancelled), or in the
+    transaction that cancels an order the event had paid. A refund
     job then calls Stripe and stores stripe_refund_id and refunded_at.
     stripe_refund_id stays null when Stripe reports the payment already
     refunded. CHECK chk_webhook_refund keeps that order of events, and partial

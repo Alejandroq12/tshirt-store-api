@@ -1,12 +1,12 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
-import { Prisma, UserRole } from '@prisma/client';
+import type { Prisma } from '@prisma/client';
 import type { Job } from 'bullmq';
 import type Stripe from 'stripe';
 
-import { type EmailMessage, MailService } from '../../mail/mail.service';
-import { isRecipientRefused } from '../../mail/recipient-refusal';
+import type { EmailMessage } from '../../mail/mail.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { ManagerMailService } from '../manager-mail/manager-mail.service';
 import { jobFailureLog } from '../queue/job-failure';
 import { retryWrite } from '../queue/retry-write';
 import {
@@ -56,7 +56,7 @@ export class ReviewAlertWorker extends WorkerHost {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly mail: MailService,
+    private readonly managers: ManagerMailService,
   ) {
     super();
   }
@@ -72,44 +72,19 @@ export class ReviewAlertWorker extends WorkerHost {
     });
     if (!event?.reviewRequiredAt || event.reviewAlertSettledAt) return;
 
-    await this.alertManagers(event);
+    const dropped = await this.managers.send(reviewAlert(event));
+    if (dropped) {
+      this.logger.error(
+        { eventId: event.id },
+        `review alert dropped: ${dropped}`,
+      );
+    }
     await retryWrite(() =>
       this.prisma.stripeWebhookEvent.updateMany({
         where: { id: event.id, reviewAlertSettledAt: null },
         data: { reviewAlertSettledAt: new Date() },
       }),
     );
-  }
-
-  // One email to every manager, so a retry cannot reach some of them twice. The
-  // server delivers it to the addresses it accepts. With nobody to write to, a
-  // retry changes nothing: the error line is what is left.
-  private async alertManagers(event: EventInReview): Promise<void> {
-    const managers = await this.prisma.user.findMany({
-      where: { role: UserRole.MANAGER },
-      select: { email: true },
-      orderBy: { email: 'asc' },
-    });
-    if (managers.length === 0) {
-      this.logger.error(
-        { eventId: event.id },
-        'review alert dropped: there are no managers',
-      );
-      return;
-    }
-
-    try {
-      await this.mail.send({
-        to: managers.map(({ email }) => email).join(', '),
-        ...reviewAlert(event),
-      });
-    } catch (error) {
-      if (!isRecipientRefused(error)) throw error;
-      this.logger.error(
-        { eventId: event.id },
-        'review alert dropped: every manager was refused',
-      );
-    }
   }
 
   @OnWorkerEvent('failed')
