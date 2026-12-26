@@ -289,6 +289,40 @@ describe('PaymentRefundWorker', () => {
       },
     );
 
+    it('sends one Stripe cannot find to review, still marked as refunded', async () => {
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      retrieveRefund.mockRejectedValue(
+        new Stripe.errors.StripeInvalidRequestError({
+          type: 'invalid_request_error',
+          code: 'resource_missing',
+          message: "No such refund: 're_1'",
+        }),
+      );
+
+      await expect(
+        worker.process(job(CHECK_REFUND_JOB)),
+      ).resolves.toBeUndefined();
+
+      expect(updateMany.mock.calls).toEqual([
+        [
+          {
+            where: {
+              id: EVENT_ID,
+              refundedAt: { not: null },
+              reviewRequiredAt: null,
+            },
+            data: {
+              reviewRequiredAt: expect.any(Date) as Date,
+              reviewAlertSettledAt: null,
+              errorMessage:
+                'Insufficient stock; Stripe could not find refund re_1: resource_missing',
+            },
+          },
+        ],
+      ]);
+      expect(enqueueAlerts.mock.calls).toEqual([[[EVENT_ID]]]);
+    });
+
     it('stores nothing and fails the job when Stripe does not answer', async () => {
       const failure = new Error('Stripe unavailable');
       retrieveRefund.mockRejectedValue(failure);

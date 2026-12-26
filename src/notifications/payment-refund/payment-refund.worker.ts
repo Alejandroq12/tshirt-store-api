@@ -137,11 +137,9 @@ export class PaymentRefundWorker extends WorkerHost {
     });
     if (!event?.stripeRefundId || event.reviewRequiredAt) return;
 
-    const refund = await this.stripe.retrieveRefund(event.stripeRefundId);
-    if (returnedNoMoney(refund)) {
-      await this.sendToReview(event, endedAs(refund), {
-        refundedAt: { not: null },
-      });
+    const problem = await this.problemWith(event.stripeRefundId);
+    if (problem) {
+      await this.sendToReview(event, problem, { refundedAt: { not: null } });
       return;
     }
 
@@ -149,6 +147,18 @@ export class PaymentRefundWorker extends WorkerHost {
       where: { id: event.id },
       data: { refundCheckedAt: new Date() },
     });
+  }
+
+  // Null while the refund still holds. One Stripe cannot find was not made with
+  // this account's key, and asking again every day would not change that.
+  private async problemWith(refundId: string): Promise<string | null> {
+    try {
+      const refund = await this.stripe.retrieveRefund(refundId);
+      return returnedNoMoney(refund) ? endedAs(refund) : null;
+    } catch (error) {
+      if (!isRefusedByStripe(error)) throw error;
+      return `Stripe could not find refund ${refundId}: ${error.code}`;
+    }
   }
 
   private async sendToReview(
