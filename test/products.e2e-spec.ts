@@ -182,6 +182,23 @@ describe('Products (e2e)', () => {
     });
   });
 
+  it('answers a larger limit with a page of 100 products', async () => {
+    const category = await createCategory();
+    await prisma.product.createMany({
+      data: Array.from({ length: 101 }, (_, index) => ({
+        categoryId: category.id,
+        name: `Product ${index}`,
+        isActive: true,
+      })),
+    });
+
+    const response = await list('limit=100000&offset=0').expect(200);
+    const body = response.body as ProductPageResponse;
+
+    expect(body.items).toHaveLength(100);
+    expect(body.pagination).toEqual({ limit: 100, offset: 0, total: 101 });
+  });
+
   it('shows active products to everyone and every state only to managers', async () => {
     const category = await createCategory();
     const active = await createProduct(category.id, { status: 'active' });

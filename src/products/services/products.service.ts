@@ -7,6 +7,7 @@ import { ConfigService } from '@nestjs/config';
 import { Prisma, type Product, UserRole } from '@prisma/client';
 
 import type { SessionPrincipal } from '../../auth/types/session-principal';
+import { pageSize } from '../../common/pagination/page-size';
 import type { EnvironmentVariables } from '../../config/env.validation';
 import { IMAGE_INCLUDE, imageResponse } from '../../images/image-response';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -112,12 +113,13 @@ export class ProductsService {
         ? {}
         : { category: { slug: query.category } }),
     };
+    const limit = pageSize(query.limit);
     const [products, total] = await this.prisma.$transaction([
       this.prisma.product.findMany({
         where,
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip: query.offset,
-        take: query.limit,
+        take: limit,
         include: PRODUCT_LIST_INCLUDE,
       }),
       this.prisma.product.count({ where }),
@@ -147,7 +149,7 @@ export class ProductsService {
         primaryImageUrl: product.images[0]?.url ?? null,
         liked: clientId ? likedIds.has(product.id) : null,
       })),
-      pagination: { limit: query.limit, offset: query.offset, total },
+      pagination: { limit, offset: query.offset, total },
     };
   }
 

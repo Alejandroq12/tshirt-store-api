@@ -254,6 +254,15 @@ describe('ProductsService', () => {
     expect(likeFindMany).not.toHaveBeenCalled();
   });
 
+  it('reads and reports at most 100 products, whatever the limit', async () => {
+    const response = await service.list({ limit: 100_000, offset: 0 });
+
+    expect(productFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({ take: 100 }),
+    );
+    expect(response.pagination.limit).toBe(100);
+  });
+
   it('returns an empty client page past the end without querying likes', async () => {
     const response = await service.list({ limit: 10, offset: 40 }, CLIENT);
 
