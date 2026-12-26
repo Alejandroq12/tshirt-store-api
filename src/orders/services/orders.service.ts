@@ -24,6 +24,7 @@ import {
 } from '../../common/problems';
 import { INT4_MAX } from '../../common/validation/int4';
 import type { EnvironmentVariables } from '../../config/env.validation';
+import { CancellationAlertProducer } from '../../notifications/cancellation-alert/cancellation-alert.producer';
 import { StockLedgerService } from '../../notifications/stock-cycle/stock-ledger.service';
 import { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
 import { PaymentRefundProducer } from '../../notifications/payment-refund/payment-refund.producer';
@@ -200,6 +201,7 @@ export class OrdersService {
     private readonly stripe: StripeClient,
     private readonly orderRefunds: OrderRefundService,
     private readonly refunds: PaymentRefundProducer,
+    private readonly cancellationAlerts: CancellationAlertProducer,
     config: ConfigService<EnvironmentVariables, true>,
   ) {
     this.currency = config.get('STORE_CURRENCY', { infer: true });
@@ -351,7 +353,13 @@ export class OrdersService {
           ? order.stripePaymentIntentId
           : null;
 
-      return { order, notificationIds, refundEventId, openIntentId };
+      return {
+        order,
+        notificationIds,
+        refundEventId,
+        alertManagers: order.cancellationAlertDueAt !== null,
+        openIntentId,
+      };
     });
 
     await this.notifications.enqueue(result.notificationIds);
@@ -360,6 +368,7 @@ export class OrdersService {
     if (result.refundEventId) {
       await this.refunds.enqueue([result.refundEventId]);
     }
+    if (result.alertManagers) await this.cancellationAlerts.enqueue([orderId]);
     if (result.openIntentId) {
       await this.cancelPaymentIntent(orderId, result.openIntentId);
     }
@@ -426,7 +435,7 @@ export class OrdersService {
         order.id,
         PrismaOrderStatus.PENDING,
         PrismaOrderStatus.CANCELLED,
-        new Date(),
+        { cancelledAt: new Date() },
       );
       return [];
     }
@@ -457,6 +466,7 @@ export class OrdersService {
       }
     }
 
+    const cancelledAt = new Date();
     const { transitions } = await this.ledger.measure(
       transaction,
       productIds,
@@ -466,7 +476,13 @@ export class OrdersService {
           order.id,
           order.status,
           PrismaOrderStatus.CANCELLED,
-          new Date(),
+          {
+            cancelledAt,
+            // A manager is already preparing it and has to be told to stop.
+            ...(order.status === PrismaOrderStatus.PROCESSING
+              ? { cancellationAlertDueAt: cancelledAt }
+              : {}),
+          },
         );
         await this.ledger.move(
           transaction,
@@ -483,11 +499,14 @@ export class OrdersService {
     orderId: string,
     from: PrismaOrderStatus,
     to: PrismaOrderStatus,
-    cancelledAt?: Date,
+    dates: Pick<
+      Prisma.OrderUpdateManyMutationInput,
+      'cancelledAt' | 'cancellationAlertDueAt'
+    > = {},
   ): Promise<void> {
     const result = await transaction.order.updateMany({
       where: { id: orderId, status: from },
-      data: { status: to, ...(cancelledAt ? { cancelledAt } : {}) },
+      data: { status: to, ...dates },
     });
 
     if (result.count !== 1) throw new ConflictException();

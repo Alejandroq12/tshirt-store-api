@@ -5,6 +5,7 @@ import { Test, type TestingModule } from '@nestjs/testing';
 import type { SessionPrincipal } from '../auth/types/session-principal';
 import { CartModule } from '../cart/cart.module';
 import { ImagesModule } from '../images/images.module';
+import { CancellationAlertProducer } from '../notifications/cancellation-alert/cancellation-alert.producer';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { PaymentLinkSyncProducer } from '../notifications/payment-link-sync/payment-link-sync.producer';
 import { PaymentRefundProducer } from '../notifications/payment-refund/payment-refund.producer';
@@ -47,6 +48,7 @@ class StubConfigModule {}
     { provide: PaymentRefundProducer, useValue: {} },
     { provide: RefundEmailProducer, useValue: {} },
     { provide: ReviewAlertProducer, useValue: {} },
+    { provide: CancellationAlertProducer, useValue: {} },
   ],
   exports: [
     StockLedgerService,
@@ -56,6 +58,7 @@ class StubConfigModule {}
     PaymentRefundProducer,
     RefundEmailProducer,
     ReviewAlertProducer,
+    CancellationAlertProducer,
   ],
 })
 class StubNotificationsModule {}

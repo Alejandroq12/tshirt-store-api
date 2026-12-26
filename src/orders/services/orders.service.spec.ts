@@ -19,6 +19,7 @@ import type { StockCycleService } from '../../notifications/stock-cycle/stock-cy
 import { StockLedgerService } from '../../notifications/stock-cycle/stock-ledger.service';
 import type { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
 import type { PaymentRefundProducer } from '../../notifications/payment-refund/payment-refund.producer';
+import type { CancellationAlertProducer } from '../../notifications/cancellation-alert/cancellation-alert.producer';
 import type { OrderRefundService } from '../../payments/services/settlement/order-refund.service';
 import type { StripeClient } from '../../payments/services/stripe.client';
 import type { PrismaService } from '../../prisma/prisma.service';
@@ -155,6 +156,7 @@ describe('OrdersService', () => {
   const cancelPaymentIntent = jest.fn<Promise<unknown>, [string]>();
   const recordRefund = jest.fn();
   const enqueueRefunds = jest.fn();
+  const enqueueAlerts = jest.fn();
   const transactionClient = {
     cart: { findUnique: cartFindUnique },
     cartItem: { update: cartItemUpdate, deleteMany: cartItemDeleteMany },
@@ -187,6 +189,7 @@ describe('OrdersService', () => {
     stripe,
     { record: recordRefund } as unknown as OrderRefundService,
     { enqueue: enqueueRefunds } as unknown as PaymentRefundProducer,
+    { enqueue: enqueueAlerts } as unknown as CancellationAlertProducer,
     {
       get: () => 'USD',
     } as unknown as ConfigService<EnvironmentVariables, true>,
@@ -226,6 +229,7 @@ describe('OrdersService', () => {
     cancelPaymentIntent.mockResolvedValue({ id: 'pi_pending' });
     recordRefund.mockResolvedValue(REFUND_EVENT_ID);
     enqueueRefunds.mockResolvedValue(undefined);
+    enqueueAlerts.mockResolvedValue(undefined);
   });
 
   afterEach(() => {
@@ -1008,6 +1012,64 @@ describe('OrdersService', () => {
 
       expect(recordRefund).not.toHaveBeenCalled();
     });
+  });
+
+  describe('the alert about an order being prepared', () => {
+    const cancel = () =>
+      service.updateStatus(
+        ORDER_ID,
+        { status: OrderStatusUpdate.CANCELLED },
+        CLIENT,
+      );
+
+    it('is marked due with the cancellation and enqueued after the commit', async () => {
+      const committed = jest.fn();
+      orderFindFirst.mockResolvedValue(
+        orderFixture(PrismaOrderStatus.PROCESSING),
+      );
+      orderFindUniqueOrThrow.mockResolvedValue(
+        orderFixture(PrismaOrderStatus.CANCELLED, {
+          paidAt: PAID_AT,
+          cancellationAlertDueAt: CANCELLED_AT,
+        }),
+      );
+      transaction.mockImplementationOnce(
+        async (callback: (client: Prisma.TransactionClient) => unknown) => {
+          const result = await callback(
+            transactionClient as unknown as Prisma.TransactionClient,
+          );
+          committed();
+          return result;
+        },
+      );
+
+      const response = await cancel();
+
+      const [{ data }] = orderUpdateMany.mock.calls[0];
+      expect(data.cancellationAlertDueAt).toBeInstanceOf(Date);
+      expect(data.cancellationAlertDueAt).toBe(data.cancelledAt);
+      expect(enqueueAlerts.mock.calls).toEqual([[[ORDER_ID]]]);
+      expect(committed.mock.invocationCallOrder[0]).toBeLessThan(
+        enqueueAlerts.mock.invocationCallOrder[0],
+      );
+      expect(response).not.toHaveProperty('cancellationAlertDueAt');
+    });
+
+    it.each([PrismaOrderStatus.PENDING, PrismaOrderStatus.PAID])(
+      'is not due for a %s order, which nobody prepares yet',
+      async (status) => {
+        orderFindFirst.mockResolvedValue(orderFixture(status));
+        orderFindUniqueOrThrow.mockResolvedValue(
+          orderFixture(PrismaOrderStatus.CANCELLED),
+        );
+
+        await cancel();
+
+        const [{ data }] = orderUpdateMany.mock.calls[0];
+        expect(data).not.toHaveProperty('cancellationAlertDueAt');
+        expect(enqueueAlerts).not.toHaveBeenCalled();
+      },
+    );
   });
 
   it('answers 409 without changing status or stock when a restored quantity would pass INT4_MAX', async () => {

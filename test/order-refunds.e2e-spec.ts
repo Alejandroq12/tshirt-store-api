@@ -4,6 +4,7 @@ import request from 'supertest';
 import type { App } from 'supertest/types';
 import Stripe from 'stripe';
 
+import { CANCELLATION_ALERT_QUEUE } from '../src/notifications/cancellation-alert/cancellation-alert.queue';
 import { PaymentRefundProducer } from '../src/notifications/payment-refund/payment-refund.producer';
 import { PAYMENT_REFUND_QUEUE } from '../src/notifications/payment-refund/payment-refund.queue';
 import { RECONCILIATION_QUEUE } from '../src/notifications/reconciliation/reconciliation.queue';
@@ -143,6 +144,7 @@ describe('The refund of an order (e2e)', () => {
       PAYMENT_REFUND_QUEUE,
       REFUND_EMAIL_QUEUE,
       REVIEW_ALERT_QUEUE,
+      CANCELLATION_ALERT_QUEUE,
     );
 
   it('tries to refund a disputed payment once and tells the managers', async () => {
@@ -318,5 +320,52 @@ describe('The refund of an order (e2e)', () => {
 
     expect(refundPaymentIntent.mock.calls).toEqual([['pi_order']]);
     expect(refundEmails()).toHaveLength(1);
+  });
+
+  const shipmentAlerts = () =>
+    sendMail.mock.calls
+      .map(
+        ([message]: [{ to: string; subject: string; text: string }]) => message,
+      )
+      .filter(({ subject }) => subject === 'Do not ship a cancelled order');
+
+  it('tells every manager once not to ship an order cancelled while it was prepared', async () => {
+    const manager = await createManager(prisma, { email: 'leo@example.com' });
+    await createManager(prisma, { email: 'mia@example.com' });
+    const { token, orderId } = await payOrder();
+    await moveTo('processing', await login(manager), orderId).expect(200);
+
+    const response = await moveTo('cancelled', token, orderId).expect(200);
+    await settleRefunds();
+    await runScan(app);
+    await settleRefunds();
+
+    expect(shipmentAlerts()).toEqual([
+      {
+        to: 'leo@example.com, mia@example.com',
+        subject: 'Do not ship a cancelled order',
+        text: expect.stringMatching(
+          new RegExp(`Do not ship it\\.\\n\\nOrder: ${orderId}\\n2 x `),
+        ) as string,
+      },
+    ]);
+    const stored = await prisma.order.findUniqueOrThrow({
+      where: { id: orderId },
+    });
+    expect(stored.cancellationAlertDueAt).toBeNull();
+    // Clearing the mark is not a change the client should see.
+    expect(stored.updatedAt.toISOString()).toBe(
+      (response.body as { updatedAt: string }).updatedAt,
+    );
+  });
+
+  it('says nothing about shipping when nobody was preparing the order', async () => {
+    await createManager(prisma);
+    const { token, orderId } = await payOrder();
+
+    await moveTo('cancelled', token, orderId).expect(200);
+    await settleRefunds();
+
+    expect(shipmentAlerts()).toEqual([]);
   });
 });
