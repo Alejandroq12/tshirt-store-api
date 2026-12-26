@@ -15,6 +15,7 @@ import { ReconciliationProducer } from '../notifications/reconciliation/reconcil
 import { StockLedgerService } from '../notifications/stock-cycle/stock-ledger.service';
 import { StockNotificationProducer } from '../notifications/delivery/stock-notification.producer';
 import { OrdersModule } from '../orders/orders.module';
+import { PaymentReviewsModule } from '../payment-reviews/payment-reviews.module';
 import { PaymentsModule } from '../payments/payments.module';
 import { StripeClient } from '../payments/services/stripe.client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -77,6 +78,7 @@ describe('the abilities each feature registers', () => {
         CartModule,
         OrdersModule,
         PaymentsModule,
+        PaymentReviewsModule,
       ],
     })
       .overrideModule(NotificationsModule)
@@ -109,6 +111,8 @@ describe('the abilities each feature registers', () => {
     ['create', 'ProductImage'],
     ['read', 'Order'],
     ['create', 'PaymentLink'],
+    ['read', 'StripeWebhookEvent'],
+    ['update', 'StripeWebhookEvent'],
   ];
   const CLIENT_ACTIONS: Array<[AppAction, AppSubjects]> = [
     ['update', 'ProductLike'],
@@ -153,7 +157,7 @@ describe('the abilities each feature registers', () => {
     expect(can(MANAGER, 'update', 'ProductLike')).toBe(false);
     expect(can(MANAGER, 'manage', 'Cart')).toBe(false);
     expect(can(MANAGER, 'create', 'Order')).toBe(false);
-    expect(abilities.createForUser(MANAGER).rules).toHaveLength(8);
+    expect(abilities.createForUser(MANAGER).rules).toHaveLength(10);
   });
 
   it('grants a client nothing beyond what a feature registered', () => {
