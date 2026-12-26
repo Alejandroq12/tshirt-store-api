@@ -1,0 +1,80 @@
+import type { ConfigService } from '@nestjs/config';
+
+import type { EnvironmentVariables } from '../../config/env.validation';
+import type { PrismaService } from '../../prisma/prisma.service';
+import {
+  PAYMENT_REVIEW_SELECT,
+  type StoredReview,
+} from './payment-review-response';
+import { PaymentReviewsService } from './payment-reviews.service';
+
+const REVIEW_ID = '11111111-1111-4111-8111-111111111111';
+
+const storedReview: StoredReview = {
+  id: REVIEW_ID,
+  stripeEventId: 'evt_1',
+  orderId: null,
+  payload: {
+    type: 'payment_intent.succeeded',
+    data: {
+      object: { id: 'pi_1', amount_received: 3998, currency: 'usd' },
+    },
+  },
+  errorMessage: 'Payment Intent amount is not the order total',
+  reviewRequiredAt: new Date('2026-08-26T15:00:00.000Z'),
+  reviewSettledAt: null,
+  reviewNote: null,
+};
+
+describe('PaymentReviewsService', () => {
+  const findMany = jest.fn();
+  const count = jest.fn();
+  const prisma = {
+    stripeWebhookEvent: { findMany, count },
+    $transaction: (queries: Promise<unknown>[]) => Promise.all(queries),
+  } as unknown as PrismaService;
+  const service = new PaymentReviewsService(prisma, {
+    get: () => 'USD',
+  } as unknown as ConfigService<EnvironmentVariables, true>);
+
+  beforeEach(() => {
+    jest.resetAllMocks();
+    findMany.mockResolvedValue([storedReview]);
+    count.mockResolvedValue(1);
+  });
+
+  describe('list', () => {
+    it('returns a page of the payments in review, newest first', async () => {
+      const page = await service.list({ limit: 20, offset: 40 });
+
+      const where = { reviewRequiredAt: { not: null } };
+      expect(findMany).toHaveBeenCalledWith({
+        where,
+        orderBy: [{ reviewRequiredAt: 'desc' }, { id: 'desc' }],
+        skip: 40,
+        take: 20,
+        select: PAYMENT_REVIEW_SELECT,
+      });
+      expect(count).toHaveBeenCalledWith({ where });
+      expect(page).toEqual({
+        items: [
+          expect.objectContaining({
+            id: REVIEW_ID,
+            status: 'open',
+            amount: '39.98',
+          }),
+        ],
+        pagination: { limit: 20, offset: 40, total: 1 },
+      });
+    });
+
+    it('shortens a page to 100 reviews', async () => {
+      const page = await service.list({ limit: 500, offset: 0 });
+
+      expect(findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ take: 100 }),
+      );
+      expect(page.pagination.limit).toBe(100);
+    });
+  });
+});

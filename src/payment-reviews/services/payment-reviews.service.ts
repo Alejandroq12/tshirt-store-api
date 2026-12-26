@@ -1,0 +1,54 @@
+import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import type { Prisma } from '@prisma/client';
+
+import { pageSize } from '../../common/pagination/page-size';
+import type { EnvironmentVariables } from '../../config/env.validation';
+import { PrismaService } from '../../prisma/prisma.service';
+import type { ListPaymentReviewsQuery } from '../payment-reviews.dto';
+import type { PaymentReviewPageResponse } from '../types/payment-reviews.types';
+import {
+  isInReview,
+  PAYMENT_REVIEW_SELECT,
+  paymentReviewResponse,
+} from './payment-review-response';
+
+const IN_REVIEW = {
+  reviewRequiredAt: { not: null },
+} satisfies Prisma.StripeWebhookEventWhereInput;
+
+@Injectable()
+export class PaymentReviewsService {
+  private readonly currency: string;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    config: ConfigService<EnvironmentVariables, true>,
+  ) {
+    this.currency = config.get('STORE_CURRENCY', { infer: true });
+  }
+
+  async list({
+    limit: requested,
+    offset,
+  }: ListPaymentReviewsQuery): Promise<PaymentReviewPageResponse> {
+    const limit = pageSize(requested);
+    const [events, total] = await this.prisma.$transaction([
+      this.prisma.stripeWebhookEvent.findMany({
+        where: IN_REVIEW,
+        orderBy: [{ reviewRequiredAt: 'desc' }, { id: 'desc' }],
+        skip: offset,
+        take: limit,
+        select: PAYMENT_REVIEW_SELECT,
+      }),
+      this.prisma.stripeWebhookEvent.count({ where: IN_REVIEW }),
+    ]);
+
+    return {
+      items: events
+        .filter(isInReview)
+        .map((review) => paymentReviewResponse(review, this.currency)),
+      pagination: { limit, offset, total },
+    };
+  }
+}

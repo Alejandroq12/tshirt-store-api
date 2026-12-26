@@ -11,3 +11,8 @@ export interface PaymentReviewResponse {
   settledAt: string | null;
   note: string | null;
 }
+
+export interface PaymentReviewPageResponse {
+  items: PaymentReviewResponse[];
+  pagination: { limit: number; offset: number; total: number };
+}
