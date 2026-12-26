@@ -444,6 +444,7 @@ Table stripe_webhook_events {
   refunded_at timestamptz
   review_required_at timestamptz
   refund_email_settled_at timestamptz
+  review_alert_settled_at timestamptz
 
   Indexes {
     event_type [name: 'idx_webhook_type']
@@ -490,6 +491,10 @@ Table stripe_webhook_events {
     refund_email_settled_at is set once the buyer's refund email is sent, or once
     the SMTP server refuses the recipient for good. Partial index
     idx_webhook_refund_email_pending supports the scan that re-enqueues the rest.
+
+    review_alert_settled_at is set once the managers were emailed about a payment
+    in review, or once the SMTP server refuses all of them for good. Partial index
+    idx_webhook_review_alert_pending supports the scan that re-enqueues the rest.
   '''
 }
 
