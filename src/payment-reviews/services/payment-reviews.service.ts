@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Prisma } from '@prisma/client';
 
@@ -9,7 +9,10 @@ import {
   type ListPaymentReviewsQuery,
   PaymentReviewStatus,
 } from '../payment-reviews.dto';
-import type { PaymentReviewPageResponse } from '../types/payment-reviews.types';
+import type {
+  PaymentReviewPageResponse,
+  PaymentReviewResponse,
+} from '../types/payment-reviews.types';
 import {
   isInReview,
   PAYMENT_REVIEW_SELECT,
@@ -68,5 +71,15 @@ export class PaymentReviewsService {
         .map((review) => paymentReviewResponse(review, this.currency)),
       pagination: { limit, offset, total },
     };
+  }
+
+  async get(id: string): Promise<PaymentReviewResponse> {
+    const review = await this.prisma.stripeWebhookEvent.findUnique({
+      where: { id },
+      select: PAYMENT_REVIEW_SELECT,
+    });
+    if (!isInReview(review)) throw new NotFoundException();
+
+    return paymentReviewResponse(review, this.currency);
   }
 }

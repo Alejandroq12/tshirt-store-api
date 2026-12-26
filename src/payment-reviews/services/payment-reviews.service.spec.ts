@@ -1,3 +1,4 @@
+import { NotFoundException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 
 import type { EnvironmentVariables } from '../../config/env.validation';
@@ -30,8 +31,9 @@ const storedReview: StoredReview = {
 describe('PaymentReviewsService', () => {
   const findMany = jest.fn();
   const count = jest.fn();
+  const findUnique = jest.fn();
   const prisma = {
-    stripeWebhookEvent: { findMany, count },
+    stripeWebhookEvent: { findMany, count, findUnique },
     $transaction: (queries: Promise<unknown>[]) => Promise.all(queries),
   } as unknown as PrismaService;
   const service = new PaymentReviewsService(prisma, {
@@ -42,6 +44,7 @@ describe('PaymentReviewsService', () => {
     jest.resetAllMocks();
     findMany.mockResolvedValue([storedReview]);
     count.mockResolvedValue(1);
+    findUnique.mockResolvedValue(storedReview);
   });
 
   describe('list', () => {
@@ -87,6 +90,33 @@ describe('PaymentReviewsService', () => {
         expect.objectContaining({ take: 100 }),
       );
       expect(page.pagination.limit).toBe(100);
+    });
+  });
+
+  describe('get', () => {
+    it('returns the review with that id', async () => {
+      await expect(service.get(REVIEW_ID)).resolves.toMatchObject({
+        id: REVIEW_ID,
+        stripeEventId: 'evt_1',
+        openedAt: '2026-08-26T15:00:00.000Z',
+      });
+
+      expect(findUnique).toHaveBeenCalledWith({
+        where: { id: REVIEW_ID },
+        select: PAYMENT_REVIEW_SELECT,
+      });
+    });
+
+    it.each([
+      ['an event that does not exist', null],
+      [
+        'an event that is not in review',
+        { ...storedReview, reviewRequiredAt: null },
+      ],
+    ])('answers 404 for %s', async (_case, stored) => {
+      findUnique.mockResolvedValue(stored);
+
+      await expect(service.get(REVIEW_ID)).rejects.toThrow(NotFoundException);
     });
   });
 });
