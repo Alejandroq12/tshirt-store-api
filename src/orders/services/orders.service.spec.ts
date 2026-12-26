@@ -478,6 +478,21 @@ describe('OrdersService', () => {
     expect(orderCount).toHaveBeenCalledWith({ where: undefined });
   });
 
+  it.each([
+    ['every order', () => service.list({ limit: 100_000, offset: 0 })],
+    [
+      'the orders of a client',
+      () => service.listMine(historyQuery({ limit: 100_000 }), CLIENT),
+    ],
+  ])('reads and reports at most 100 of %s', async (_list, read) => {
+    const { pagination } = await read();
+
+    expect(orderFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({ take: 100 }),
+    );
+    expect(pagination.limit).toBe(100);
+  });
+
   it('lists every owned status in newest-first order and counts that page', async () => {
     orderFindMany.mockResolvedValue([
       orderFixture(PrismaOrderStatus.PENDING),

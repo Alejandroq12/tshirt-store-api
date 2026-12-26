@@ -16,6 +16,7 @@ import {
 
 import type { SessionPrincipal } from '../../auth/types/session-principal';
 import { exceedsMaxAmount, MAX_AMOUNT } from '../../common/money/max-amount';
+import { pageSize } from '../../common/pagination/page-size';
 import {
   PROBLEM_TYPE,
   ProblemException,
@@ -348,9 +349,10 @@ export class OrdersService {
   }
 
   private async page(
-    { limit, offset }: ListOrdersQuery,
+    { limit: requested, offset }: ListOrdersQuery,
     where?: Prisma.OrderWhereInput,
   ): Promise<OrderPageResponse> {
+    const limit = pageSize(requested);
     const [orders, total] = await this.prisma.$transaction([
       this.prisma.order.findMany({
         where,
