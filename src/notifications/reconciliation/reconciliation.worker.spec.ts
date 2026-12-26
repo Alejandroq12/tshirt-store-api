@@ -15,6 +15,7 @@ import type { StockNotificationProducer } from '../delivery/stock-notification.p
 import type { PaymentLinkSyncProducer } from '../payment-link-sync/payment-link-sync.producer';
 import type { PaymentRefundProducer } from '../payment-refund/payment-refund.producer';
 import type { RefundEmailProducer } from '../refund-email/refund-email.producer';
+import type { ReviewAlertProducer } from '../review-alert/review-alert.producer';
 import { ReconciliationWorker, SCAN_PAGE_SIZE } from './reconciliation.worker';
 
 const EVENT_ID = '11111111-1111-4111-8111-111111111111';
@@ -58,6 +59,10 @@ describe('ReconciliationWorker', () => {
   const refundEmails = {
     enqueue: enqueueRefundEmails,
   } as unknown as RefundEmailProducer;
+  const enqueueReviewAlerts = jest.fn();
+  const reviewAlerts = {
+    enqueue: enqueueReviewAlerts,
+  } as unknown as ReviewAlertProducer;
   const worker = new ReconciliationWorker(
     prisma,
     webhooks,
@@ -67,6 +72,7 @@ describe('ReconciliationWorker', () => {
     linkSync,
     refunds,
     refundEmails,
+    reviewAlerts,
   );
   const scan = () =>
     worker.process({
@@ -83,6 +89,7 @@ describe('ReconciliationWorker', () => {
     enqueueLinks.mockResolvedValue(undefined);
     enqueueRefunds.mockResolvedValue(undefined);
     enqueueRefundEmails.mockResolvedValue(undefined);
+    enqueueReviewAlerts.mockResolvedValue(undefined);
     queryRaw.mockResolvedValue([]);
   });
 
@@ -96,7 +103,7 @@ describe('ReconciliationWorker', () => {
     const [events, stock, refundRows] = queryRaw.mock.calls.map(
       ([query]: [Prisma.Sql]) => sqlText(query),
     );
-    expect(queryRaw).toHaveBeenCalledTimes(4);
+    expect(queryRaw).toHaveBeenCalledTimes(5);
     expect(events).toContain('FROM stripe_webhook_events');
     expect(events).toContain('processed_at IS NULL');
     expect(events).toContain('AND review_required_at IS NULL');
@@ -130,7 +137,7 @@ describe('ReconciliationWorker', () => {
 
     await scan();
 
-    expect(queryRaw).toHaveBeenCalledTimes(5);
+    expect(queryRaw).toHaveBeenCalledTimes(6);
     const [second] = queryRaw.mock.calls[3] as [Prisma.Sql];
     expect(sqlText(second)).toContain('refunded_at IS NULL');
     expect(sqlText(second)).toContain('AND (created_at, id) > (');
@@ -168,6 +175,32 @@ describe('ReconciliationWorker', () => {
     expect(enqueueRefunds).toHaveBeenCalledWith([]);
   });
 
+  it('enqueues the review alerts that are not settled, paging by keyset', async () => {
+    const firstPage = pageOf(SCAN_PAGE_SIZE);
+    const secondPage = pageOf(1, SCAN_PAGE_SIZE);
+    queryRaw
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce(firstPage)
+      .mockResolvedValueOnce(secondPage);
+
+    await scan();
+
+    const [first] = queryRaw.mock.calls[4] as [Prisma.Sql];
+    const [second] = queryRaw.mock.calls[5] as [Prisma.Sql];
+    expect(sqlText(first)).toContain('review_required_at IS NOT NULL');
+    expect(sqlText(first)).toContain('AND review_alert_settled_at IS NULL');
+    expect(sqlText(first)).toContain('FOR UPDATE SKIP LOCKED');
+    expect(sqlText(second)).toContain('AND (created_at, id) > (');
+    expect(second.values).toEqual([firstPage.at(-1)!.id, SCAN_PAGE_SIZE]);
+    expect(enqueueReviewAlerts.mock.calls).toEqual([
+      [firstPage.map(({ id }) => id)],
+      [secondPage.map(({ id }) => id)],
+    ]);
+  });
+
   it('pages past a full page of Stripe events by keyset until a short page', async () => {
     const firstPage = pageOf(SCAN_PAGE_SIZE);
     const secondPage = pageOf(1, SCAN_PAGE_SIZE);
@@ -178,7 +211,7 @@ describe('ReconciliationWorker', () => {
 
     await scan();
 
-    expect(queryRaw).toHaveBeenCalledTimes(5);
+    expect(queryRaw).toHaveBeenCalledTimes(6);
     const [first] = queryRaw.mock.calls[0] as [Prisma.Sql];
     const [second] = queryRaw.mock.calls[1] as [Prisma.Sql];
     expect(first.values).toEqual([SCAN_PAGE_SIZE]);
@@ -201,7 +234,7 @@ describe('ReconciliationWorker', () => {
 
     await scan();
 
-    expect(queryRaw).toHaveBeenCalledTimes(5);
+    expect(queryRaw).toHaveBeenCalledTimes(6);
     const [second] = queryRaw.mock.calls[2] as [Prisma.Sql];
     expect(sqlText(second)).toContain('FROM stock_notifications');
     expect(sqlText(second)).toContain('AND id >');
@@ -261,6 +294,7 @@ describe('ReconciliationWorker', () => {
         outOfSyncPaymentLinks: 0,
         unfinishedRefunds: 0,
         unsentRefundEmails: 0,
+        unsentReviewAlerts: 0,
       },
       'reconciliation scan completed',
     );

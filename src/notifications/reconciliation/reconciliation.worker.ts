@@ -10,6 +10,7 @@ import { jobFailureLog } from '../queue/job-failure';
 import { PaymentLinkSyncProducer } from '../payment-link-sync/payment-link-sync.producer';
 import { PaymentRefundProducer } from '../payment-refund/payment-refund.producer';
 import { RefundEmailProducer } from '../refund-email/refund-email.producer';
+import { ReviewAlertProducer } from '../review-alert/review-alert.producer';
 import { ReconciliationProducer } from './reconciliation.producer';
 import {
   PROCESS_STRIPE_EVENT_JOB,
@@ -39,6 +40,7 @@ export class ReconciliationWorker extends WorkerHost {
     private readonly linkSync: PaymentLinkSyncProducer,
     private readonly refunds: PaymentRefundProducer,
     private readonly refundEmails: RefundEmailProducer,
+    private readonly reviewAlerts: ReviewAlertProducer,
   ) {
     super();
   }
@@ -108,6 +110,15 @@ export class ReconciliationWorker extends WorkerHost {
         ),
       (ids) => this.refundEmails.enqueue(ids),
     );
+    const unsentReviewAlerts = await this.claimAll(
+      (after) =>
+        this.stripeEventPage(
+          Prisma.sql`review_required_at IS NOT NULL
+              AND review_alert_settled_at IS NULL`,
+          after,
+        ),
+      (ids) => this.reviewAlerts.enqueue(ids),
+    );
 
     // The scan runs every 30 s; an idle one would log 2,880 lines a day.
     if (
@@ -115,7 +126,8 @@ export class ReconciliationWorker extends WorkerHost {
       pendingStockNotifications > 0 ||
       outOfSyncPaymentLinks > 0 ||
       unfinishedRefunds > 0 ||
-      unsentRefundEmails > 0
+      unsentRefundEmails > 0 ||
+      unsentReviewAlerts > 0
     ) {
       this.logger.log(
         {
@@ -124,6 +136,7 @@ export class ReconciliationWorker extends WorkerHost {
           outOfSyncPaymentLinks,
           unfinishedRefunds,
           unsentRefundEmails,
+          unsentReviewAlerts,
         },
         'reconciliation scan completed',
       );

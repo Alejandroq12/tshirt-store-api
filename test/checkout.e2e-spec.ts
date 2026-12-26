@@ -2225,6 +2225,29 @@ describe('Checkout and Stripe payments (e2e)', () => {
       });
     });
 
+    it('is sent once by the scan for a payment nobody was told about', async () => {
+      await prisma.stripeWebhookEvent.create({
+        data: {
+          stripeEventId: 'evt_before_alerts',
+          eventType: 'payment_intent.succeeded',
+          payload: {},
+          errorMessage: 'Payment Intent amount is not the order total',
+          reviewRequiredAt: new Date(),
+        },
+      });
+
+      await runScan();
+      await waitForAlerts(1);
+      await runScanAndSettle();
+      await waitForAlerts(1);
+
+      expect(sendMail).toHaveBeenCalledWith(
+        expect.objectContaining({
+          text: expect.stringContaining('evt_before_alerts') as string,
+        }),
+      );
+    });
+
     it('goes out again when a payment handed back returns to review', async () => {
       await payTheWrongAmount();
       await waitForAlerts(1);
