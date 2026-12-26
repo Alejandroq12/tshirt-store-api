@@ -1,4 +1,9 @@
-import { type PaidEvent, paymentOf, referencedId } from './event-payment';
+import {
+  orderIdOf,
+  type PaidEvent,
+  paymentOf,
+  referencedId,
+} from './event-payment';
 
 const intentEvent = {
   type: 'payment_intent.succeeded',
@@ -49,6 +54,28 @@ describe('paymentOf', () => {
         }),
       ).email,
     ).toBe('session@example.com');
+  });
+});
+
+describe('orderIdOf', () => {
+  const ORDER_ID = '22222222-2222-4222-8222-222222222222';
+  const eventWith = (metadata: object | null) =>
+    ({
+      type: 'payment_intent.succeeded',
+      data: { object: { id: 'pi_1', metadata } },
+    }) as PaidEvent;
+
+  it('reads the order this API wrote on the intent', () => {
+    expect(orderIdOf(eventWith({ orderId: ORDER_ID }))).toBe(ORDER_ID);
+  });
+
+  it.each([
+    ['a value another integration wrote', eventWith({ orderId: 'A-1001' })],
+    ['metadata without an order', eventWith({})],
+    ['no metadata', eventWith(null)],
+    ['an event stored without its data', {} as PaidEvent],
+  ])('answers null for %s', (_case, event) => {
+    expect(orderIdOf(event)).toBeNull();
   });
 });
 

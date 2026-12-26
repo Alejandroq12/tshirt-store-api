@@ -130,6 +130,10 @@ describe('ReviewAlertWorker', () => {
 
   it.each([
     ['a Payment Link sale', { data: { object: { id: 'cs_1' } } }],
+    [
+      'an order id another integration wrote',
+      { data: { object: { metadata: { orderId: 'A-1001' } } } },
+    ],
     ['an event stored without its data', {}],
   ])('says there is no order for %s', async (_case, payload) => {
     findUnique.mockResolvedValue({ ...inReview, payload });

@@ -2,9 +2,12 @@ import { Injectable, Logger } from '@nestjs/common';
 import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import type { Prisma } from '@prisma/client';
 import type { Job } from 'bullmq';
-import type Stripe from 'stripe';
 
 import type { EmailMessage } from '../../mail/mail.service';
+import {
+  orderIdOf,
+  type PaidEvent,
+} from '../../payments/services/settlement/event-payment';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ManagerMailService } from '../manager-mail/manager-mail.service';
 import { jobFailureLog } from '../queue/job-failure';
@@ -31,11 +34,8 @@ type EventInReview = Prisma.StripeWebhookEventGetPayload<{
 
 // The webhook links an event to its order only when it settles the payment, so
 // one that went to review names its order in the metadata of the intent.
-const orderOf = ({ orderId, payload }: EventInReview): string | undefined => {
-  if (orderId) return orderId;
-  const event = payload as unknown as Stripe.PaymentIntentSucceededEvent;
-  return event.data?.object.metadata?.orderId;
-};
+const orderOf = ({ orderId, payload }: EventInReview): string | null =>
+  orderId ?? orderIdOf(payload as unknown as PaidEvent);
 
 const reviewAlert = (event: EventInReview): Omit<EmailMessage, 'to'> => ({
   subject: 'A payment needs review',
