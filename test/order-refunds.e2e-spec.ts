@@ -4,6 +4,7 @@ import request from 'supertest';
 import type { App } from 'supertest/types';
 import Stripe from 'stripe';
 
+import { PaymentRefundProducer } from '../src/notifications/payment-refund/payment-refund.producer';
 import { PAYMENT_REFUND_QUEUE } from '../src/notifications/payment-refund/payment-refund.queue';
 import { RECONCILIATION_QUEUE } from '../src/notifications/reconciliation/reconciliation.queue';
 import { REFUND_EMAIL_QUEUE } from '../src/notifications/refund-email/refund-email.queue';
@@ -269,5 +270,53 @@ describe('The refund of an order (e2e)', () => {
       }),
     ]);
     await expect(stockOf(sku.id)).resolves.toBe(5);
+  });
+
+  it('refunds once when cancellations and repeated events arrive at the same time', async () => {
+    const { token, sku, orderId, event } = await payOrder();
+    const five = Array.from({ length: 5 });
+
+    const [cancellations] = await Promise.all([
+      Promise.all(five.map(() => moveTo('cancelled', token, orderId))),
+      Promise.all(
+        five.map(() => postStripeEvent(app, repeatOf(event)).expect(204)),
+      ),
+    ]);
+    await runScan(app);
+    await settleRefunds();
+
+    expect(cancellations.map(({ status }) => status).sort()).toEqual([
+      200, 409, 409, 409, 409,
+    ]);
+    expect(refundPaymentIntent.mock.calls).toEqual([['pi_order']]);
+    expect(refundEmails()).toHaveLength(1);
+    await expect(
+      prisma.stripeWebhookEvent.count({
+        where: { refundPaymentIntentId: { not: null } },
+      }),
+    ).resolves.toBe(1);
+    await expect(
+      prisma.stripeWebhookEvent.count({ where: { processedAt: null } }),
+    ).resolves.toBe(0);
+    await expect(stockOf(sku.id)).resolves.toBe(10);
+  });
+
+  it('is sent by the scan when the job of the cancellation was never enqueued', async () => {
+    const { token, orderId } = await payOrder();
+    const enqueue = jest
+      .spyOn(app.get(PaymentRefundProducer), 'enqueue')
+      .mockResolvedValueOnce(undefined);
+
+    await moveTo('cancelled', token, orderId).expect(200);
+    await settleRefunds();
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(refundPaymentIntent).not.toHaveBeenCalled();
+    enqueue.mockRestore();
+
+    await runScan(app);
+    await settleRefunds();
+
+    expect(refundPaymentIntent.mock.calls).toEqual([['pi_order']]);
+    expect(refundEmails()).toHaveLength(1);
   });
 });
