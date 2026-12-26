@@ -1,10 +1,16 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  BadGatewayException,
+  ConflictException,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 
 import type { SessionPrincipal } from '../../auth/types/session-principal';
 import type { EnvironmentVariables } from '../../config/env.validation';
 import type { PaymentRefundProducer } from '../../notifications/payment-refund/payment-refund.producer';
 import type { ReconciliationProducer } from '../../notifications/reconciliation/reconciliation.producer';
+import type { StripeClient } from '../../payments/services/stripe.client';
 import type { PrismaService } from '../../prisma/prisma.service';
 import { PaymentReviewStatus } from '../payment-reviews.dto';
 import {
@@ -44,6 +50,7 @@ describe('PaymentReviewsService', () => {
   const updateMany = jest.fn();
   const enqueuePayments = jest.fn();
   const enqueueRefunds = jest.fn();
+  const isPaymentRefunded = jest.fn();
   const prisma = {
     stripeWebhookEvent: { findMany, count, findUnique, updateMany },
     $transaction: (queries: Promise<unknown>[]) => Promise.all(queries),
@@ -54,6 +61,7 @@ describe('PaymentReviewsService', () => {
       enqueueStripeEvents: enqueuePayments,
     } as unknown as ReconciliationProducer,
     { enqueue: enqueueRefunds } as unknown as PaymentRefundProducer,
+    { isPaymentRefunded } as unknown as StripeClient,
     { get: () => 'USD' } as unknown as ConfigService<
       EnvironmentVariables,
       true
@@ -189,11 +197,16 @@ describe('PaymentReviewsService', () => {
   });
 
   describe('retry', () => {
-    const payment = { ...storedReview, processedAt: null as Date | null };
+    const payment = {
+      ...storedReview,
+      processedAt: null as Date | null,
+      refundedAt: null as Date | null,
+    };
     const refund = { ...payment, processedAt: new Date() };
 
     beforeEach(() => {
       findUnique.mockResolvedValue(payment);
+      isPaymentRefunded.mockResolvedValue(false);
     });
 
     const expectNothingEnqueued = () => {
@@ -204,6 +217,10 @@ describe('PaymentReviewsService', () => {
     it('takes the payment out of review and then enqueues it', async () => {
       await expect(service.retry(REVIEW_ID)).resolves.toBeUndefined();
 
+      expect(isPaymentRefunded.mock.calls).toEqual([['pi_1']]);
+      expect(isPaymentRefunded.mock.invocationCallOrder[0]).toBeLessThan(
+        updateMany.mock.invocationCallOrder[0],
+      );
       expect(updateMany.mock.calls).toEqual([
         [
           {
@@ -229,6 +246,7 @@ describe('PaymentReviewsService', () => {
       await service.retry(REVIEW_ID);
 
       expect(enqueueRefunds.mock.calls).toEqual([[[REVIEW_ID]]]);
+      expect(isPaymentRefunded).not.toHaveBeenCalled();
       expect(enqueuePayments).not.toHaveBeenCalled();
     });
 
@@ -262,6 +280,62 @@ describe('PaymentReviewsService', () => {
       await expect(service.retry(REVIEW_ID)).rejects.toThrow(exception);
 
       expectNothingEnqueued();
+    });
+
+    it('refuses a payment Stripe already returned', async () => {
+      isPaymentRefunded.mockResolvedValue(true);
+
+      await expect(service.retry(REVIEW_ID)).rejects.toThrow(ConflictException);
+
+      expect(updateMany).not.toHaveBeenCalled();
+      expectNothingEnqueued();
+    });
+
+    it.each([
+      ['a review already settled', { ...payment, reviewSettledAt: new Date() }],
+      ['a refund the bank sent back', { ...refund, refundedAt: new Date() }],
+    ])('refuses %s without asking Stripe', async (_case, stored) => {
+      findUnique.mockResolvedValue(stored);
+
+      await expect(service.retry(REVIEW_ID)).rejects.toThrow(ConflictException);
+
+      expect(isPaymentRefunded).not.toHaveBeenCalled();
+      expect(updateMany).not.toHaveBeenCalled();
+      expectNothingEnqueued();
+    });
+
+    it('answers 502 and changes nothing when Stripe does not answer', async () => {
+      const warn = jest
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => undefined);
+      isPaymentRefunded.mockRejectedValue(new Error('pi_1_secret_x timed out'));
+
+      await expect(service.retry(REVIEW_ID)).rejects.toThrow(
+        BadGatewayException,
+      );
+
+      expect(warn).toHaveBeenCalledWith(
+        { eventId: REVIEW_ID, error: 'Error' },
+        'Stripe did not say whether the payment was refunded',
+      );
+      expect(updateMany).not.toHaveBeenCalled();
+      expectNothingEnqueued();
+      warn.mockRestore();
+    });
+
+    it('does not ask about a sale Stripe reported without an intent', async () => {
+      findUnique.mockResolvedValue({
+        ...payment,
+        payload: {
+          type: 'checkout.session.completed',
+          data: { object: { id: 'cs_1', payment_intent: null } },
+        },
+      });
+
+      await service.retry(REVIEW_ID);
+
+      expect(isPaymentRefunded).not.toHaveBeenCalled();
+      expect(enqueuePayments).toHaveBeenCalledWith([REVIEW_ID]);
     });
   });
 });

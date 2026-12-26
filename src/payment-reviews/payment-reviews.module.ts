@@ -4,6 +4,7 @@ import { UserRole } from '@prisma/client';
 import { AuthorizationModule } from '../authorization/authorization.module';
 import { CaslAbilityFactory } from '../authorization/casl-ability.factory';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { PaymentsModule } from '../payments/payments.module';
 import { PrismaModule } from '../prisma/prisma.module';
 import { PaymentReviewsController } from './payment-reviews.controller';
 import { PaymentReviewsService } from './services/payment-reviews.service';
@@ -23,7 +24,12 @@ class PaymentReviewsAbilityRegistrar implements OnModuleInit {
 }
 
 @Module({
-  imports: [AuthorizationModule, NotificationsModule, PrismaModule],
+  imports: [
+    AuthorizationModule,
+    NotificationsModule,
+    PaymentsModule,
+    PrismaModule,
+  ],
   controllers: [PaymentReviewsController],
   providers: [PaymentReviewsService, PaymentReviewsAbilityRegistrar],
 })
