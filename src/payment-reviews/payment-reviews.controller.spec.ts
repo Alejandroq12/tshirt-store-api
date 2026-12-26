@@ -1,6 +1,7 @@
-import { RequestMethod } from '@nestjs/common';
+import { HttpStatus, RequestMethod } from '@nestjs/common';
 import {
   GUARDS_METADATA,
+  HTTP_CODE_METADATA,
   METHOD_METADATA,
   PATH_METADATA,
 } from '@nestjs/common/constants';
@@ -13,7 +14,10 @@ import type { PaymentReviewsService } from './services/payment-reviews.service';
 
 type MethodName = keyof Pick<
   PaymentReviewsController,
-  'getPaymentReview' | 'listPaymentReviews' | 'settlePaymentReview'
+  | 'getPaymentReview'
+  | 'listPaymentReviews'
+  | 'retryPaymentReview'
+  | 'settlePaymentReview'
 >;
 
 const paymentReviewId = '11111111-1111-4111-8111-111111111111';
@@ -32,7 +36,12 @@ const metadataFor = (key: string, method: MethodName): unknown =>
   ) as unknown;
 
 describe('PaymentReviewsController', () => {
-  const reviews = { get: jest.fn(), list: jest.fn(), settle: jest.fn() };
+  const reviews = {
+    get: jest.fn(),
+    list: jest.fn(),
+    retry: jest.fn(),
+    settle: jest.fn(),
+  };
   const controller = new PaymentReviewsController(
     reviews as unknown as PaymentReviewsService,
   );
@@ -67,6 +76,19 @@ describe('PaymentReviewsController', () => {
     );
   });
 
+  it('accepts a retry without a body', async () => {
+    reviews.retry.mockResolvedValue(undefined);
+
+    await expect(
+      controller.retryPaymentReview({ paymentReviewId }),
+    ).resolves.toBeUndefined();
+
+    expect(reviews.retry).toHaveBeenCalledWith(paymentReviewId);
+    expect(metadataFor(HTTP_CODE_METADATA, 'retryPaymentReview')).toBe(
+      HttpStatus.ACCEPTED,
+    );
+  });
+
   it('uses the payment reviews prefix', () => {
     expect(Reflect.getMetadata(PATH_METADATA, PaymentReviewsController)).toBe(
       'payment-reviews',
@@ -77,6 +99,12 @@ describe('PaymentReviewsController', () => {
     ['listPaymentReviews', '/', RequestMethod.GET, 'read'],
     ['getPaymentReview', ':paymentReviewId', RequestMethod.GET, 'read'],
     ['settlePaymentReview', ':paymentReviewId', RequestMethod.PATCH, 'update'],
+    [
+      'retryPaymentReview',
+      ':paymentReviewId/retry',
+      RequestMethod.POST,
+      'update',
+    ],
   ] as const)(
     'serves %s at its contract path, for managers only',
     (method, path, verb, action) => {

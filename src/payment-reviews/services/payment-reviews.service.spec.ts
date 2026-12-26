@@ -3,6 +3,8 @@ import type { ConfigService } from '@nestjs/config';
 
 import type { SessionPrincipal } from '../../auth/types/session-principal';
 import type { EnvironmentVariables } from '../../config/env.validation';
+import type { PaymentRefundProducer } from '../../notifications/payment-refund/payment-refund.producer';
+import type { ReconciliationProducer } from '../../notifications/reconciliation/reconciliation.producer';
 import type { PrismaService } from '../../prisma/prisma.service';
 import { PaymentReviewStatus } from '../payment-reviews.dto';
 import {
@@ -40,13 +42,23 @@ describe('PaymentReviewsService', () => {
   const count = jest.fn();
   const findUnique = jest.fn();
   const updateMany = jest.fn();
+  const enqueuePayments = jest.fn();
+  const enqueueRefunds = jest.fn();
   const prisma = {
     stripeWebhookEvent: { findMany, count, findUnique, updateMany },
     $transaction: (queries: Promise<unknown>[]) => Promise.all(queries),
   } as unknown as PrismaService;
-  const service = new PaymentReviewsService(prisma, {
-    get: () => 'USD',
-  } as unknown as ConfigService<EnvironmentVariables, true>);
+  const service = new PaymentReviewsService(
+    prisma,
+    {
+      enqueueStripeEvents: enqueuePayments,
+    } as unknown as ReconciliationProducer,
+    { enqueue: enqueueRefunds } as unknown as PaymentRefundProducer,
+    { get: () => 'USD' } as unknown as ConfigService<
+      EnvironmentVariables,
+      true
+    >,
+  );
 
   beforeEach(() => {
     jest.resetAllMocks();
@@ -173,6 +185,83 @@ describe('PaymentReviewsService', () => {
       findUnique.mockResolvedValue(stored);
 
       await expect(settle()).rejects.toThrow(exception);
+    });
+  });
+
+  describe('retry', () => {
+    const payment = { ...storedReview, processedAt: null as Date | null };
+    const refund = { ...payment, processedAt: new Date() };
+
+    beforeEach(() => {
+      findUnique.mockResolvedValue(payment);
+    });
+
+    const expectNothingEnqueued = () => {
+      expect(enqueuePayments).not.toHaveBeenCalled();
+      expect(enqueueRefunds).not.toHaveBeenCalled();
+    };
+
+    it('takes the payment out of review and then enqueues it', async () => {
+      await expect(service.retry(REVIEW_ID)).resolves.toBeUndefined();
+
+      expect(updateMany.mock.calls).toEqual([
+        [
+          {
+            where: {
+              id: REVIEW_ID,
+              reviewRequiredAt: { not: null },
+              reviewSettledAt: null,
+            },
+            data: { reviewRequiredAt: null },
+          },
+        ],
+      ]);
+      expect(enqueuePayments.mock.calls).toEqual([[[REVIEW_ID]]]);
+      expect(enqueueRefunds).not.toHaveBeenCalled();
+      expect(updateMany.mock.invocationCallOrder[0]).toBeLessThan(
+        enqueuePayments.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('enqueues the refund when that is what failed', async () => {
+      findUnique.mockResolvedValue(refund);
+
+      await service.retry(REVIEW_ID);
+
+      expect(enqueueRefunds.mock.calls).toEqual([[[REVIEW_ID]]]);
+      expect(enqueuePayments).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['an event that does not exist', null],
+      ['an event out of review', { ...payment, reviewRequiredAt: null }],
+    ])('answers 404 for %s', async (_case, stored) => {
+      findUnique.mockResolvedValue(stored);
+
+      await expect(service.retry(REVIEW_ID)).rejects.toThrow(NotFoundException);
+
+      expect(updateMany).not.toHaveBeenCalled();
+      expectNothingEnqueued();
+    });
+
+    it.each([
+      [
+        '409 when a settlement won',
+        { ...payment, reviewSettledAt: new Date() },
+        ConflictException,
+      ],
+      [
+        '404 when another retry won',
+        { ...payment, reviewRequiredAt: null },
+        NotFoundException,
+      ],
+    ])('answers %s', async (_case, changed, exception) => {
+      updateMany.mockResolvedValue({ count: 0 });
+      findUnique.mockResolvedValueOnce(payment).mockResolvedValueOnce(changed);
+
+      await expect(service.retry(REVIEW_ID)).rejects.toThrow(exception);
+
+      expectNothingEnqueued();
     });
   });
 });

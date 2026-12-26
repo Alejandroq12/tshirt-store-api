@@ -1,4 +1,14 @@
-import { Body, Controller, Get, Param, Patch, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
 
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import type { SessionPrincipal } from '../auth/types/session-principal';
@@ -42,5 +52,14 @@ export class PaymentReviewsController {
     @CurrentUser() user: SessionPrincipal,
   ): Promise<PaymentReviewResponse> {
     return this.reviews.settle(paymentReviewId, input, user);
+  }
+
+  @Post(':paymentReviewId/retry')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @CheckAbilities({ action: 'update', subject: 'StripeWebhookEvent' })
+  retryPaymentReview(
+    @Param() { paymentReviewId }: PaymentReviewIdParams,
+  ): Promise<void> {
+    return this.reviews.retry(paymentReviewId);
   }
 }

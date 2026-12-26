@@ -9,6 +9,8 @@ import type { Prisma } from '@prisma/client';
 import type { SessionPrincipal } from '../../auth/types/session-principal';
 import { pageSize } from '../../common/pagination/page-size';
 import type { EnvironmentVariables } from '../../config/env.validation';
+import { PaymentRefundProducer } from '../../notifications/payment-refund/payment-refund.producer';
+import { ReconciliationProducer } from '../../notifications/reconciliation/reconciliation.producer';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   type ListPaymentReviewsQuery,
@@ -34,6 +36,11 @@ const OPEN_REVIEW = {
   reviewSettledAt: null,
 } satisfies Prisma.StripeWebhookEventWhereInput;
 
+const RETRY_SELECT = {
+  processedAt: true,
+  reviewRequiredAt: true,
+} satisfies Prisma.StripeWebhookEventSelect;
+
 const REVIEWS_WITH = {
   [PaymentReviewStatus.OPEN]: OPEN_REVIEW,
   [PaymentReviewStatus.SETTLED]: {
@@ -48,6 +55,8 @@ export class PaymentReviewsService {
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly payments: ReconciliationProducer,
+    private readonly refunds: PaymentRefundProducer,
     config: ConfigService<EnvironmentVariables, true>,
   ) {
     this.currency = config.get('STORE_CURRENCY', { infer: true });
@@ -107,5 +116,30 @@ export class PaymentReviewsService {
     if (count === 0) throw new ConflictException();
 
     return review;
+  }
+
+  // Clears the mark in one guarded write, so a settlement and a retry never both
+  // win. The scan enqueues the event again if the job added here is lost.
+  async retry(id: string): Promise<void> {
+    const event = await this.prisma.stripeWebhookEvent.findUnique({
+      where: { id },
+      select: RETRY_SELECT,
+    });
+    if (!isInReview(event)) throw new NotFoundException();
+
+    const { count } = await this.prisma.stripeWebhookEvent.updateMany({
+      where: { id, ...OPEN_REVIEW },
+      data: { reviewRequiredAt: null },
+    });
+    if (count === 0) {
+      // Not found when another retry took it out of review meanwhile.
+      await this.get(id);
+      throw new ConflictException();
+    }
+
+    // A payment is marked processed when it is settled, so what failed on a
+    // processed event is its refund.
+    if (event.processedAt) await this.refunds.enqueue([id]);
+    else await this.payments.enqueueStripeEvents([id]);
   }
 }
