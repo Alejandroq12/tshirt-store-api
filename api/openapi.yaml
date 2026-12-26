@@ -1264,7 +1264,8 @@ paths:
       description: |
         Managers advance `paid` to `processing` and `processing` to `shipped`.
         Clients may cancel their own order before `shipped`. `paid` is webhook-only.
-        Cancelling a paid order restores stock; refund data is not returned.
+        Cancelling a paid order restores stock and refunds the whole payment
+        through Stripe; refund data is not returned.
       operationId: updateOrderStatus
       x-requirement: Manager status flow; client cancellation before shipped
       x-contract-status: ready-to-implement
