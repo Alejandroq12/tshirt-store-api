@@ -6,6 +6,7 @@ import { configureApp } from './bootstrap';
 import type { AppConfigService } from './config/config.module';
 import { SECRET_VARIABLES } from './logging/redaction';
 import { createSecretScrubber } from './logging/secret-scrubber';
+import { enforceShutdownDeadline } from './shutdown-deadline';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule, {
@@ -20,6 +21,7 @@ async function bootstrap(): Promise<void> {
   app.flushLogs();
 
   app.enableShutdownHooks();
+  enforceShutdownDeadline();
 
   const config = app.get<AppConfigService>(ConfigService);
   await app.listen(config.get('PORT', { infer: true }));
