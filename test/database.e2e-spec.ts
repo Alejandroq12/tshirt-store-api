@@ -48,6 +48,12 @@ describe('Database (e2e)', () => {
     });
   });
 
+  it('gives every query of the API 10 s', async () => {
+    await expect(prisma.$queryRaw`SHOW statement_timeout`).resolves.toEqual([
+      { statement_timeout: '10s' },
+    ]);
+  });
+
   describe('the guard on truncation', () => {
     it('refuses a database that is not the end-to-end one', async () => {
       const elsewhere = new URL(process.env.DATABASE_URL!);

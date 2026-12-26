@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { PrismaClient } from '@prisma/client';
 
 import type { EnvironmentVariables } from '../config/env.validation';
+import { withQueryTimeout } from './query-timeout';
 
 @Injectable()
 export class PrismaService
@@ -14,7 +15,9 @@ export class PrismaService
     // email or a password hash included, into the error message, and the
     // problem filter logs that message for every 500.
     super({
-      datasourceUrl: config.get('DATABASE_URL', { infer: true }),
+      datasourceUrl: withQueryTimeout(
+        config.get('DATABASE_URL', { infer: true }),
+      ),
       errorFormat: 'minimal',
     });
   }
