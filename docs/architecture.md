@@ -136,6 +136,11 @@ dashboards, or tools such as Sentry or New Relic should cover:
 - Webhook events with `review_required_at` set, which wait for a person. The
   managers get an email about each one; `review alert dropped` in the log means
   nobody could be told.
+- Orders with `cancellation_alert_due_at` set for more than a few minutes: a
+  manager may ship a cancelled order. `cancellation alert dropped` in the log
+  means nobody could be told.
+- `cancelled order has no stored payment to refund` in the log: the money has to
+  go back by hand.
 - Webhook events in review with `review_alert_settled_at IS NULL` for more than a
   few minutes: the alert is not going out.
 - `Refund check jobs were not enqueued` and failed `check-refund` jobs, which
