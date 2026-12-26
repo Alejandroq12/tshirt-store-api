@@ -1,8 +1,11 @@
-import { Module } from '@nestjs/common';
+import { Logger, Module, type OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { BullModule } from '@nestjs/bullmq';
+import { ModuleRef } from '@nestjs/core';
+import { BullModule, getQueueToken } from '@nestjs/bullmq';
+import type { Queue } from 'bullmq';
 
 import type { EnvironmentVariables } from '../config/env.validation';
+import { providerErrorLog } from '../logging/provider-error';
 import { MailModule } from '../mail/mail.module';
 import { PrismaModule } from '../prisma/prisma.module';
 import { PasswordChangedProducer } from './password-changed/password-changed.producer';
@@ -23,6 +26,15 @@ import { StockLedgerService } from './stock-cycle/stock-ledger.service';
 import { StockNotificationProducer } from './delivery/stock-notification.producer';
 import { StockNotificationWorker } from './delivery/stock-notification.worker';
 
+export const QUEUE_NAMES = [
+  STOCK_NOTIFICATION_QUEUE,
+  RECONCILIATION_QUEUE,
+  PAYMENT_LINK_SYNC_QUEUE,
+  PAYMENT_REFUND_QUEUE,
+  REFUND_EMAIL_QUEUE,
+  PASSWORD_CHANGED_QUEUE,
+] as const;
+
 @Module({
   imports: [
     BullModule.forRootAsync({
@@ -41,14 +53,7 @@ import { StockNotificationWorker } from './delivery/stock-notification.worker';
         };
       },
     }),
-    BullModule.registerQueue(
-      { name: STOCK_NOTIFICATION_QUEUE },
-      { name: RECONCILIATION_QUEUE },
-      { name: PAYMENT_LINK_SYNC_QUEUE },
-      { name: PAYMENT_REFUND_QUEUE },
-      { name: REFUND_EMAIL_QUEUE },
-      { name: PASSWORD_CHANGED_QUEUE },
-    ),
+    BullModule.registerQueue(...QUEUE_NAMES.map((name) => ({ name }))),
     PrismaModule,
     MailModule,
   ],
@@ -77,4 +82,23 @@ import { StockNotificationWorker } from './delivery/stock-notification.worker';
     PasswordChangedProducer,
   ],
 })
-export class NotificationsModule {}
+export class NotificationsModule implements OnModuleInit {
+  private readonly logger = new Logger(NotificationsModule.name);
+
+  constructor(private readonly modules: ModuleRef) {}
+
+  // Without a listener, BullMQ writes a queue's connection errors to
+  // console.error, outside the redacting logger. Each worker has its own.
+  onModuleInit(): void {
+    for (const name of QUEUE_NAMES) {
+      this.modules
+        .get<Queue>(getQueueToken(name), { strict: false })
+        .on('error', (error) => {
+          this.logger.error(
+            { queue: name, ...providerErrorLog(error) },
+            'queue connection error',
+          );
+        });
+    }
+  }
+}

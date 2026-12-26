@@ -1,3 +1,9 @@
+import { EventEmitter } from 'node:events';
+
+import { getQueueToken } from '@nestjs/bullmq';
+import { Logger } from '@nestjs/common';
+import type { ModuleRef } from '@nestjs/core';
+
 import {
   SEND_STOCK_NOTIFICATION_JOB,
   STOCK_NOTIFICATION_QUEUE,
@@ -24,6 +30,7 @@ import {
   RECONCILIATION_SCHEDULER_ID,
   SCAN_PENDING_JOB,
 } from './reconciliation/reconciliation.queue';
+import { NotificationsModule, QUEUE_NAMES } from './notifications.module';
 
 // Redis keeps jobs under these names across a deploy. A renamed queue leaves
 // its waiting jobs with no worker, a renamed job is rejected by its worker, and
@@ -70,5 +77,38 @@ describe('names kept in Redis', () => {
 
   it('keeps the id of the scheduled scan', () => {
     expect(RECONCILIATION_SCHEDULER_ID).toBe('pending-reconciliation');
+  });
+});
+
+describe('the connection errors of the queues', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it.each(QUEUE_NAMES)('logs the ones of %s with its name', (name) => {
+    const error = jest
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
+    const queues = new Map(
+      QUEUE_NAMES.map((queue) => [getQueueToken(queue), new EventEmitter()]),
+    );
+    const modules = {
+      get: (token: string) => queues.get(token),
+    } as unknown as ModuleRef;
+    new NotificationsModule(modules).onModuleInit();
+
+    queues.get(getQueueToken(name))!.emit(
+      'error',
+      Object.assign(new Error('connect redis://:secret@host'), {
+        code: 'ECONNREFUSED',
+      }),
+    );
+
+    expect(error.mock.calls).toEqual([
+      [
+        { queue: name, error: 'Error', code: 'ECONNREFUSED' },
+        'queue connection error',
+      ],
+    ]);
   });
 });
