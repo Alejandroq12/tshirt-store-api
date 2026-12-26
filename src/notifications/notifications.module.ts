@@ -18,6 +18,7 @@ import { CancellationAlertProducer } from './cancellation-alert/cancellation-ale
 import { ReviewAlertProducer } from './review-alert/review-alert.producer';
 import { ReviewAlertWorker } from './review-alert/review-alert.worker';
 import { ReconciliationProducer } from './reconciliation/reconciliation.producer';
+import { CancellationAlertWorker } from './cancellation-alert/cancellation-alert.worker';
 import { ManagerMailService } from './manager-mail/manager-mail.service';
 import { STOCK_NOTIFICATION_QUEUE } from './delivery/stock-notification.queue';
 import { PAYMENT_LINK_SYNC_QUEUE } from './payment-link-sync/payment-link-sync.queue';
@@ -81,6 +82,7 @@ export const QUEUE_NAMES = [
     RefundEmailWorker,
     ManagerMailService,
     ReviewAlertWorker,
+    CancellationAlertWorker,
   ],
   exports: [
     BullModule,
