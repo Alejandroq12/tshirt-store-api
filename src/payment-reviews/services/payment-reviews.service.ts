@@ -5,7 +5,10 @@ import type { Prisma } from '@prisma/client';
 import { pageSize } from '../../common/pagination/page-size';
 import type { EnvironmentVariables } from '../../config/env.validation';
 import { PrismaService } from '../../prisma/prisma.service';
-import type { ListPaymentReviewsQuery } from '../payment-reviews.dto';
+import {
+  type ListPaymentReviewsQuery,
+  PaymentReviewStatus,
+} from '../payment-reviews.dto';
 import type { PaymentReviewPageResponse } from '../types/payment-reviews.types';
 import {
   isInReview,
@@ -16,6 +19,19 @@ import {
 const IN_REVIEW = {
   reviewRequiredAt: { not: null },
 } satisfies Prisma.StripeWebhookEventWhereInput;
+
+const OPEN_REVIEW = {
+  ...IN_REVIEW,
+  reviewSettledAt: null,
+} satisfies Prisma.StripeWebhookEventWhereInput;
+
+const REVIEWS_WITH = {
+  [PaymentReviewStatus.OPEN]: OPEN_REVIEW,
+  [PaymentReviewStatus.SETTLED]: {
+    ...IN_REVIEW,
+    reviewSettledAt: { not: null },
+  },
+} satisfies Record<PaymentReviewStatus, Prisma.StripeWebhookEventWhereInput>;
 
 @Injectable()
 export class PaymentReviewsService {
@@ -31,17 +47,19 @@ export class PaymentReviewsService {
   async list({
     limit: requested,
     offset,
+    status,
   }: ListPaymentReviewsQuery): Promise<PaymentReviewPageResponse> {
     const limit = pageSize(requested);
+    const where = status ? REVIEWS_WITH[status] : IN_REVIEW;
     const [events, total] = await this.prisma.$transaction([
       this.prisma.stripeWebhookEvent.findMany({
-        where: IN_REVIEW,
+        where,
         orderBy: [{ reviewRequiredAt: 'desc' }, { id: 'desc' }],
         skip: offset,
         take: limit,
         select: PAYMENT_REVIEW_SELECT,
       }),
-      this.prisma.stripeWebhookEvent.count({ where: IN_REVIEW }),
+      this.prisma.stripeWebhookEvent.count({ where }),
     ]);
 
     return {

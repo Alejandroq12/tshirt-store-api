@@ -2,6 +2,7 @@ import type { ConfigService } from '@nestjs/config';
 
 import type { EnvironmentVariables } from '../../config/env.validation';
 import type { PrismaService } from '../../prisma/prisma.service';
+import { PaymentReviewStatus } from '../payment-reviews.dto';
 import {
   PAYMENT_REVIEW_SELECT,
   type StoredReview,
@@ -66,6 +67,17 @@ describe('PaymentReviewsService', () => {
         ],
         pagination: { limit: 20, offset: 40, total: 1 },
       });
+    });
+
+    it.each([
+      [PaymentReviewStatus.OPEN, null],
+      [PaymentReviewStatus.SETTLED, { not: null }],
+    ])('returns only the %s reviews', async (status, reviewSettledAt) => {
+      await service.list({ limit: 20, offset: 0, status });
+
+      const where = { reviewRequiredAt: { not: null }, reviewSettledAt };
+      expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where }));
+      expect(count).toHaveBeenCalledWith({ where });
     });
 
     it('shortens a page to 100 reviews', async () => {

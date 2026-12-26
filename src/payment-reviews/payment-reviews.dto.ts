@@ -1,6 +1,11 @@
-import { Min } from 'class-validator';
+import { IsEnum, IsOptional, Min } from 'class-validator';
 
 import { IntegerQuery } from '../common/validation/integer-query.decorator';
+
+export enum PaymentReviewStatus {
+  OPEN = 'open',
+  SETTLED = 'settled',
+}
 
 export class ListPaymentReviewsQuery {
   @IntegerQuery()
@@ -10,4 +15,8 @@ export class ListPaymentReviewsQuery {
   @IntegerQuery()
   @Min(0)
   offset!: number;
+
+  @IsOptional()
+  @IsEnum(PaymentReviewStatus)
+  status?: PaymentReviewStatus;
 }
