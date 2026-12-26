@@ -5,7 +5,7 @@ description: How this repository changes the database — the Prisma schema, the
 
 # Changing the database
 
-The schema is not only `prisma/schema.prisma`. Twenty CHECK constraints, fourteen
+The schema is not only `prisma/schema.prisma`. Twenty-one CHECK constraints, fifteen
 partial indexes and one trigger live in SQL, because Prisma cannot express any
 of them. A change that ignores the SQL half will pass `prisma validate` and fail
 at runtime.
@@ -16,20 +16,21 @@ it needs a migration.
 
 ## What lives where
 
-| Object                                                                                                 | Where                                                                       |
-| ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
-| Models, columns, relations, unique indexes                                                             | `prisma/schema.prisma`                                                      |
-| CHECK constraints (18)                                                                                 | `prisma/migrations/20260828002527_constraints/migration.sql`                |
-| Partial and supporting indexes (7)                                                                     | same file                                                                   |
-| The one trigger                                                                                        | same file                                                                   |
-| The eighth partial index (`idx_stock_notice_pending`), first version                                   | `prisma/migrations/20260905000000_stock_notification_outbox/migration.sql`  |
-| The nineteenth CHECK (`chk_webhook_refund`) and the ninth partial index (`idx_webhook_refund_pending`) | `prisma/migrations/20261222000000_stripe_event_refund/migration.sql`        |
-| The twentieth CHECK (`chk_stock_notice_outcome`) and the current `idx_stock_notice_pending`            | `prisma/migrations/20261223000000_stock_notification_drop/migration.sql`    |
-| The tenth partial index (`uq_webhook_refund_intent`), unique                                           | `prisma/migrations/20261224000000_stripe_event_single_refund/migration.sql` |
-| The eleventh partial index (`idx_webhook_refund_email_pending`)                                        | `prisma/migrations/20261224020000_stripe_event_refund_email/migration.sql`  |
-| The twelfth partial index (`idx_webhook_review_alert_pending`)                                         | `prisma/migrations/20261225000000_stripe_event_review_alert/migration.sql`  |
-| The thirteenth partial index (`idx_webhook_refund_check`)                                              | `prisma/migrations/20261225010000_stripe_event_refund_check/migration.sql`  |
-| The fourteenth partial index (`idx_orders_cancellation_alert_due`)                                     | `prisma/migrations/20261226000000_order_cancellation_alert/migration.sql`   |
+| Object                                                                                                 | Where                                                                           |
+| ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
+| Models, columns, relations, unique indexes                                                             | `prisma/schema.prisma`                                                          |
+| CHECK constraints (18)                                                                                 | `prisma/migrations/20260828002527_constraints/migration.sql`                    |
+| Partial and supporting indexes (7)                                                                     | same file                                                                       |
+| The one trigger                                                                                        | same file                                                                       |
+| The eighth partial index (`idx_stock_notice_pending`), first version                                   | `prisma/migrations/20260905000000_stock_notification_outbox/migration.sql`      |
+| The nineteenth CHECK (`chk_webhook_refund`) and the ninth partial index (`idx_webhook_refund_pending`) | `prisma/migrations/20261222000000_stripe_event_refund/migration.sql`            |
+| The twentieth CHECK (`chk_stock_notice_outcome`) and the current `idx_stock_notice_pending`            | `prisma/migrations/20261223000000_stock_notification_drop/migration.sql`        |
+| The tenth partial index (`uq_webhook_refund_intent`), unique                                           | `prisma/migrations/20261224000000_stripe_event_single_refund/migration.sql`     |
+| The eleventh partial index (`idx_webhook_refund_email_pending`)                                        | `prisma/migrations/20261224020000_stripe_event_refund_email/migration.sql`      |
+| The twelfth partial index (`idx_webhook_review_alert_pending`)                                         | `prisma/migrations/20261225000000_stripe_event_review_alert/migration.sql`      |
+| The thirteenth partial index (`idx_webhook_refund_check`)                                              | `prisma/migrations/20261225010000_stripe_event_refund_check/migration.sql`      |
+| The fourteenth partial index (`idx_orders_cancellation_alert_due`)                                     | `prisma/migrations/20261226000000_order_cancellation_alert/migration.sql`       |
+| The twenty-first CHECK (`chk_webhook_review`) and the fifteenth partial index (`idx_webhook_review`)   | `prisma/migrations/20261226010000_stripe_event_review_settlement/migration.sql` |
 
 The directory timestamps guarantee order: `..._init` applies, then
 `..._constraints`, then `..._stock_notification_outbox`, then
@@ -39,7 +40,8 @@ drops and recreates `idx_stock_notice_pending`, then
 `..._stripe_event_single_refund`, then `..._stripe_event_review`, which adds a
 column and no SQL-only object, then `..._stripe_event_refund_email`, then
 `..._stripe_event_review_alert`, then `..._stripe_event_refund_check`,
-then `..._order_cancellation_alert`.
+then `..._order_cancellation_alert`, then
+`..._stripe_event_review_settlement`.
 `prisma migrate deploy` follows that order in CI and in production.
 
 ## Two things that must not be broken

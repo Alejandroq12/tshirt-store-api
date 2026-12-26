@@ -296,8 +296,8 @@ are one supported source. Validation checks value shape, not provider access.
 
 ## Database and seed
 
-Prisma creates 16 models and 21 foreign keys. SQL migrations add 20 CHECK
-constraints, 14 partial indexes, and one trigger that blocks hard deletion of
+Prisma creates 16 models and 22 foreign keys. SQL migrations add 21 CHECK
+constraints, 15 partial indexes, and one trigger that blocks hard deletion of
 Products. Key rules include non-negative stock, correct line totals, one pending
 order per client, and one low-stock email per client, Product, and cycle.
 

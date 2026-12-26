@@ -6,6 +6,7 @@ import { createTestApp } from './support/create-test-app';
 import { truncateAll } from './support/database';
 import {
   createClient,
+  createManager,
   createProductWithSku,
   KNOWN_PASSWORD,
 } from './support/fixtures';
@@ -192,6 +193,42 @@ describe('Database (e2e)', () => {
           data: refunded('evt_second', 'pi_twice'),
         }),
       ).rejects.toThrow(/uq_webhook_refund_intent|Unique constraint/i);
+    });
+
+    it('keeps when, who and the note of a settled review together, and only in review', async () => {
+      const manager = await createManager(prisma);
+      const settlement = {
+        reviewSettledAt: new Date(),
+        reviewSettledBy: manager.id,
+        reviewNote: 'Refunded by hand',
+      };
+      const store = (stripeEventId: string, review: object) =>
+        prisma.stripeWebhookEvent.create({
+          data: {
+            stripeEventId,
+            eventType: 'payment_intent.succeeded',
+            payload: {},
+            ...review,
+          },
+        });
+
+      await store('evt_settled', {
+        reviewRequiredAt: new Date(),
+        ...settlement,
+      });
+
+      await expect(store('evt_not_in_review', settlement)).rejects.toThrow(
+        /chk_webhook_review/,
+      );
+      for (const missing of Object.keys(settlement)) {
+        await expect(
+          store(`evt_without_${missing}`, {
+            reviewRequiredAt: new Date(),
+            ...settlement,
+            [missing]: null,
+          }),
+        ).rejects.toThrow(/chk_webhook_review/);
+      }
     });
   });
 });

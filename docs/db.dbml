@@ -454,6 +454,9 @@ Table stripe_webhook_events {
   review_required_at timestamptz
   refund_email_settled_at timestamptz
   review_alert_settled_at timestamptz
+  review_settled_at timestamptz
+  review_settled_by uuid
+  review_note varchar(500)
 
   Indexes {
     event_type [name: 'idx_webhook_type']
@@ -509,6 +512,11 @@ Table stripe_webhook_events {
     review_alert_settled_at is set once the managers were emailed about a payment
     in review, or once the SMTP server refuses all of them for good. Partial index
     idx_webhook_review_alert_pending supports the scan that re-enqueues the rest.
+
+    review_settled_at, review_settled_by and review_note say when a manager
+    settled the review, which one, and what they did. CHECK chk_webhook_review
+    keeps the three together and only on an event in review. Partial index
+    idx_webhook_review supports the list of reviews, newest first.
   '''
 }
 
@@ -581,6 +589,7 @@ Ref: order_items.(product_id, sku_id) > product_skus.(product_id, id) [delete: r
 Ref: payment_links.sku_id > product_skus.id [delete: restrict]
 Ref: payment_links.created_by > users.id [delete: restrict]
 Ref: stripe_webhook_events.order_id >? orders.id [delete: restrict]
+Ref: stripe_webhook_events.review_settled_by >? users.id [delete: restrict]
 
 Ref: stock_notifications.client_id > users.id [delete: cascade]
 Ref: stock_notifications.product_id > products.id [delete: cascade]

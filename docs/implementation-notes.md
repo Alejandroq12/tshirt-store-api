@@ -87,6 +87,10 @@ already in review, because nobody was told about them.
 `orders.cancellation_alert_due_at` and the fourteenth partial index,
 `idx_orders_cancellation_alert_due`.
 
+`20261226010000_stripe_event_review_settlement` adds the three settlement
+columns of `stripe_webhook_events`, the twenty-first CHECK constraint,
+`chk_webhook_review`, and the fifteenth partial index, `idx_webhook_review`.
+
 ### Composite foreign keys in Prisma
 
 `sku_image_assignments` and `order_items` use composite foreign keys. Prisma
