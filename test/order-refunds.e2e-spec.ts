@@ -20,6 +20,7 @@ import {
 import { runScan, settleQueues } from './support/queues';
 import { resetRateLimit } from './support/rate-limit';
 import {
+  checkoutSessionEvent,
   constructEvent,
   paymentIntentEvent,
   postStripeEvent,
@@ -229,4 +230,44 @@ describe('The refund of an order (e2e)', () => {
       });
     },
   );
+
+  it('returns the money of a cancelled Payment Link sale through the intent of its session', async () => {
+    const client = await createClient(prisma);
+    const token = await login(client);
+    const managerToken = await login(await createManager(prisma));
+    const { sku } = await createProductWithSku(prisma, {
+      isActive: true,
+      price: '25.00',
+      stockQuantity: 5,
+    });
+    createPaymentLink.mockResolvedValue({
+      id: 'plink_checkout',
+      url: 'https://buy.stripe.com/test_checkout',
+    });
+    await request(app.getHttpServer())
+      .post('/v1/payment-links')
+      .set('Authorization', `Bearer ${managerToken}`)
+      .send({ skuId: sku.id, quantity: 2 })
+      .expect(201);
+    await postStripeEvent(
+      app,
+      checkoutSessionEvent(client.email, 'pi_session'),
+    ).expect(204);
+    const order = await prisma.order.findFirstOrThrow();
+    expect(order.stripePaymentIntentId).toBeNull();
+
+    await moveTo('cancelled', token, order.id).expect(200);
+    await settleRefunds();
+
+    expect(refundPaymentIntent.mock.calls).toEqual([['pi_session']]);
+    expect(refundEmails()).toEqual([
+      expect.objectContaining({
+        to: client.email,
+        text: expect.stringContaining(
+          `Your order ${order.id} was cancelled, so we refunded your payment of 50.00 USD in full.`,
+        ) as string,
+      }),
+    ]);
+    await expect(stockOf(sku.id)).resolves.toBe(5);
+  });
 });
