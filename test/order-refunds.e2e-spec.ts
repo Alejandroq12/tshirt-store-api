@@ -1,5 +1,5 @@
 import type { INestApplication } from '@nestjs/common';
-import type { User } from '@prisma/client';
+import { OrderStatus, type User } from '@prisma/client';
 import request from 'supertest';
 import type { App } from 'supertest/types';
 import Stripe from 'stripe';
@@ -23,6 +23,7 @@ import {
   constructEvent,
   paymentIntentEvent,
   postStripeEvent,
+  repeatOf,
 } from './support/stripe-events';
 
 describe('The refund of an order (e2e)', () => {
@@ -108,6 +109,31 @@ describe('The refund of an order (e2e)', () => {
     return { client, token, sku, orderId };
   };
 
+  const payOrder = async () => {
+    const order = await placeOrder();
+    const event = paymentIntentEvent(order.orderId, 'pi_order', 3998);
+    await postStripeEvent(app, event).expect(204);
+
+    return { ...order, event };
+  };
+
+  const moveTo = (status: string, token: string, orderId: string) =>
+    request(app.getHttpServer())
+      .patch(`/v1/orders/${orderId}/status`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ status });
+
+  const stockOf = async (skuId: string) =>
+    (await prisma.productSku.findUniqueOrThrow({ where: { id: skuId } }))
+      .stockQuantity;
+
+  const refundEmails = () =>
+    sendMail.mock.calls
+      .map(
+        ([message]: [{ to: string; subject: string; text: string }]) => message,
+      )
+      .filter(({ subject }) => subject === 'Your payment was refunded');
+
   const settleRefunds = () =>
     settleQueues(
       app,
@@ -158,4 +184,49 @@ describe('The refund of an order (e2e)', () => {
       }),
     );
   });
+
+  it.each([OrderStatus.PAID, OrderStatus.PROCESSING])(
+    'returns the money of a cancelled %s order once, across a replay, a scan and a second cancellation',
+    async (status) => {
+      const { client, token, sku, orderId, event } = await payOrder();
+      if (status === OrderStatus.PROCESSING) {
+        const managerToken = await login(await createManager(prisma));
+        await moveTo('processing', managerToken, orderId).expect(200);
+      }
+      await expect(stockOf(sku.id)).resolves.toBe(8);
+
+      await moveTo('cancelled', token, orderId).expect(200);
+      await settleRefunds();
+      await postStripeEvent(app, event).expect(204);
+      await postStripeEvent(app, repeatOf(event)).expect(204);
+      await moveTo('cancelled', token, orderId).expect(409);
+      await runScan(app);
+      await settleRefunds();
+
+      expect(refundPaymentIntent.mock.calls).toEqual([['pi_order']]);
+      expect(cancelPaymentIntent).not.toHaveBeenCalled();
+      expect(refundEmails()).toEqual([
+        {
+          to: client.email,
+          subject: 'Your payment was refunded',
+          text: expect.stringContaining(
+            `Your order ${orderId} was cancelled, so we refunded your payment of 39.98 USD in full.`,
+          ) as string,
+        },
+      ]);
+      await expect(stockOf(sku.id)).resolves.toBe(10);
+      await expect(
+        prisma.stripeWebhookEvent.findUniqueOrThrow({
+          where: { stripeEventId: event.id },
+        }),
+      ).resolves.toMatchObject({
+        orderId,
+        refundPaymentIntentId: 'pi_order',
+        stripeRefundId: 're_order',
+        refundedAt: expect.any(Date) as Date,
+        errorMessage:
+          'The client cancelled the paid order; the payment is refunded',
+      });
+    },
+  );
 });
