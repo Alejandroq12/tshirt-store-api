@@ -26,6 +26,7 @@ import { INT4_MAX } from '../../common/validation/int4';
 import type { EnvironmentVariables } from '../../config/env.validation';
 import { StockLedgerService } from '../../notifications/stock-cycle/stock-ledger.service';
 import { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
+import { OrderRefundService } from '../../payments/services/settlement/order-refund.service';
 import { StripeClient } from '../../payments/services/stripe.client';
 import { isUniqueViolation } from '../../prisma/prisma-errors';
 import { providerErrorLog } from '../../logging/provider-error';
@@ -196,6 +197,7 @@ export class OrdersService {
     private readonly ledger: StockLedgerService,
     private readonly notifications: StockNotificationProducer,
     private readonly stripe: StripeClient,
+    private readonly orderRefunds: OrderRefundService,
     config: ConfigService<EnvironmentVariables, true>,
   ) {
     this.currency = config.get('STORE_CURRENCY', { infer: true });
@@ -316,6 +318,15 @@ export class OrdersService {
       let notificationIds: string[] = [];
       if (input.status === OrderStatusUpdate.CANCELLED) {
         notificationIds = await this.cancel(transaction, current);
+        // In this transaction, so a cancellation and its refund are stored
+        // together or not at all.
+        if (current.paidAt) {
+          await this.orderRefunds.record(
+            transaction,
+            orderId,
+            'The client cancelled the paid order; the payment is refunded',
+          );
+        }
       } else {
         const { from, to } = STATUS_MOVES[input.status];
         if (current.status !== from) throw new ConflictException();
@@ -327,11 +338,10 @@ export class OrdersService {
         include: ORDER_INCLUDE,
       });
 
-      // Only a pending order's intent can still take a payment; a paid one is
-      // refunded by hand. A payment that still lands is refunded by the
-      // webhook. The id comes from the row read after the status
-      // update, which holds its lock, so an intent claimed while this request
-      // ran is not missed.
+      // Only a pending order's intent can still take a payment. One that still
+      // lands is refunded by the webhook. The id comes from the row read after
+      // the status update, which holds its lock, so an intent claimed while
+      // this request ran is not missed.
       const openIntentId =
         input.status === OrderStatusUpdate.CANCELLED &&
         current.status === PrismaOrderStatus.PENDING

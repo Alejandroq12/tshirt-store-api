@@ -18,6 +18,7 @@ import type { EnvironmentVariables } from '../../config/env.validation';
 import type { StockCycleService } from '../../notifications/stock-cycle/stock-cycle.service';
 import { StockLedgerService } from '../../notifications/stock-cycle/stock-ledger.service';
 import type { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
+import type { OrderRefundService } from '../../payments/services/settlement/order-refund.service';
 import type { StripeClient } from '../../payments/services/stripe.client';
 import type { PrismaService } from '../../prisma/prisma.service';
 import {
@@ -37,6 +38,8 @@ const PRODUCT_A_ID = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 const PRODUCT_B_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const SKU_A_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const SKU_B_ID = '99999999-9999-4999-8999-999999999999';
+
+const REFUND_EVENT_ID = '66666666-6666-4666-8666-666666666666';
 
 const CLIENT: SessionPrincipal = {
   id: CLIENT_ID,
@@ -148,6 +151,7 @@ describe('OrdersService', () => {
   const evaluateStockCycle = jest.fn();
   const enqueueNotifications = jest.fn();
   const cancelPaymentIntent = jest.fn<Promise<unknown>, [string]>();
+  const recordRefund = jest.fn();
   const transactionClient = {
     cart: { findUnique: cartFindUnique },
     cartItem: { update: cartItemUpdate, deleteMany: cartItemDeleteMany },
@@ -178,6 +182,7 @@ describe('OrdersService', () => {
     new StockLedgerService(stockCycle),
     notifications,
     stripe,
+    { record: recordRefund } as unknown as OrderRefundService,
     {
       get: () => 'USD',
     } as unknown as ConfigService<EnvironmentVariables, true>,
@@ -215,6 +220,7 @@ describe('OrdersService', () => {
     evaluateStockCycle.mockResolvedValue([]);
     enqueueNotifications.mockResolvedValue(undefined);
     cancelPaymentIntent.mockResolvedValue({ id: 'pi_pending' });
+    recordRefund.mockResolvedValue(REFUND_EVENT_ID);
   });
 
   afterEach(() => {
@@ -901,6 +907,71 @@ describe('OrdersService', () => {
       );
     },
   );
+
+  describe('the refund of a cancelled order', () => {
+    const cancel = () =>
+      service.updateStatus(
+        ORDER_ID,
+        { status: OrderStatusUpdate.CANCELLED },
+        CLIENT,
+      );
+
+    beforeEach(() => {
+      orderFindUniqueOrThrow.mockResolvedValue(
+        orderFixture(PrismaOrderStatus.CANCELLED, { paidAt: PAID_AT }),
+      );
+    });
+
+    it.each([PrismaOrderStatus.PAID, PrismaOrderStatus.PROCESSING])(
+      'is recorded in the transaction that cancels a %s order',
+      async (status) => {
+        orderFindFirst.mockResolvedValue(orderFixture(status));
+
+        await cancel();
+
+        expect(recordRefund.mock.calls).toEqual([
+          [
+            transactionClient,
+            ORDER_ID,
+            'The client cancelled the paid order; the payment is refunded',
+          ],
+        ]);
+        expect(orderUpdateMany.mock.invocationCallOrder[0]).toBeLessThan(
+          recordRefund.mock.invocationCallOrder[0],
+        );
+      },
+    );
+
+    it('undoes the cancellation when it cannot be recorded', async () => {
+      const failure = new Error('database unavailable');
+      orderFindFirst.mockResolvedValue(orderFixture(PrismaOrderStatus.PAID));
+      recordRefund.mockRejectedValue(failure);
+
+      await expect(cancel()).rejects.toBe(failure);
+
+      expect(enqueueNotifications).not.toHaveBeenCalled();
+    });
+
+    it('is not recorded for an order nobody paid', async () => {
+      orderFindFirst.mockResolvedValue(orderFixture(PrismaOrderStatus.PENDING));
+
+      await cancel();
+
+      expect(recordRefund).not.toHaveBeenCalled();
+    });
+
+    it('is not recorded for a move that is not a cancellation', async () => {
+      orderFindFirst.mockResolvedValue(orderFixture(PrismaOrderStatus.PAID));
+
+      await service.updateStatus(
+        ORDER_ID,
+        { status: OrderStatusUpdate.PROCESSING },
+        MANAGER,
+      );
+
+      expect(recordRefund).not.toHaveBeenCalled();
+    });
+  });
 
   it('answers 409 without changing status or stock when a restored quantity would pass INT4_MAX', async () => {
     orderFindFirst.mockResolvedValue(orderFixture(PrismaOrderStatus.PAID));
