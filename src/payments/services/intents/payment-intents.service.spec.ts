@@ -348,8 +348,8 @@ describe('PaymentIntentsService', () => {
       },
     );
 
-    it.each(['succeeded', 'canceled'])(
-      'refuses one that Stripe reports as %s',
+    it.each(['processing', 'succeeded', 'a_new_status'])(
+      'says that the payment is in progress when Stripe reports %s',
       async (status) => {
         retrievePaymentIntent.mockResolvedValue({
           id: 'pi_1',
@@ -359,10 +359,29 @@ describe('PaymentIntentsService', () => {
 
         await expect(
           service.create({ orderId: ORDER_ID }, CLIENT),
-        ).rejects.toThrow(ConflictException);
+        ).rejects.toMatchObject({
+          problem: {
+            type: 'urn:tshirt-store:problem:payment-in-progress',
+            title: 'Payment already in progress',
+            status: 409,
+          },
+        });
         expect(createPaymentIntent).not.toHaveBeenCalled();
       },
     );
+
+    it('refuses one that Stripe cancelled', async () => {
+      retrievePaymentIntent.mockResolvedValue({
+        id: 'pi_1',
+        status: 'canceled',
+        client_secret: 'pi_1_secret_safe',
+      });
+
+      await expect(
+        service.create({ orderId: ORDER_ID }, CLIENT),
+      ).rejects.toThrow(ConflictException);
+      expect(createPaymentIntent).not.toHaveBeenCalled();
+    });
 
     it('answers 502 without detail when Stripe does not return it', async () => {
       const logWarn = jest

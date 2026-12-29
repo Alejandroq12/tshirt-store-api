@@ -71,6 +71,15 @@ const stockConflict = (items: InsufficientStockItem[]): ProblemException => {
   return new ProblemException(problem);
 };
 
+// The order is still pending because its webhook has not arrived, so the client
+// is told to wait for it instead of paying again.
+const paymentInProgress = (): ProblemException =>
+  new ProblemException({
+    type: PROBLEM_TYPE.PAYMENT_IN_PROGRESS,
+    title: 'Payment already in progress',
+    status: 409,
+  });
+
 // created is false for an intent the order already had.
 export interface PaymentIntentResult {
   intent: PaymentIntentResponse;
@@ -120,11 +129,14 @@ export class PaymentIntentsService {
     paymentIntentId: string,
   ): Promise<PaymentIntentResult> {
     const intent = await this.retrieveStripeIntent(order.id, paymentIntentId);
-    if (paymentIntentState(intent.status) !== 'open') {
-      throw new ConflictException();
+    switch (paymentIntentState(intent.status)) {
+      case 'open':
+        return { intent: this.intentResponse(order, intent), created: false };
+      case 'taken':
+        throw paymentInProgress();
+      case 'cancelled':
+        throw new ConflictException();
     }
-
-    return { intent: this.intentResponse(order, intent), created: false };
   }
 
   private intentResponse(

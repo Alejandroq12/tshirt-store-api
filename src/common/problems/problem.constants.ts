@@ -2,6 +2,7 @@ export const PROBLEM_TYPE = {
   BLANK: 'about:blank',
   EMPTY_CART: 'urn:tshirt-store:problem:empty-cart',
   PENDING_ORDER_EXISTS: 'urn:tshirt-store:problem:pending-order-exists',
+  PAYMENT_IN_PROGRESS: 'urn:tshirt-store:problem:payment-in-progress',
 } as const;
 
 export type ProblemType = (typeof PROBLEM_TYPE)[keyof typeof PROBLEM_TYPE];

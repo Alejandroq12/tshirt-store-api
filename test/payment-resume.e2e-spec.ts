@@ -120,6 +120,25 @@ describe('Paying an order after losing the first answer (e2e)', () => {
     expect(retrievePaymentIntent).not.toHaveBeenCalled();
   });
 
+  it.each(['processing', 'succeeded'])(
+    'says that the payment is in progress while Stripe reports %s',
+    async (status) => {
+      const { token, orderId } = await placeOrder();
+      await pay(token, orderId).expect(201);
+      retrievePaymentIntent.mockResolvedValue(stripeIntent('pi_first', status));
+
+      const response = await pay(token, orderId).expect(409);
+
+      expect(response.body).toEqual({
+        type: 'urn:tshirt-store:problem:payment-in-progress',
+        title: 'Payment already in progress',
+        status: 409,
+        instance: '/v1/payment-intents',
+      });
+      expect(createPaymentIntent).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it('answers 502 when Stripe does not return the payment, and works later', async () => {
     const { token, orderId } = await placeOrder();
     await pay(token, orderId).expect(201);
