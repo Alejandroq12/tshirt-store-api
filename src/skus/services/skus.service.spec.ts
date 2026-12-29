@@ -7,6 +7,7 @@ import type { EnvironmentVariables } from '../../config/env.validation';
 import type { StockCycleService } from '../../notifications/stock-cycle/stock-cycle.service';
 import { StockLedgerService } from '../../notifications/stock-cycle/stock-ledger.service';
 import type { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
+import type { PaymentLinkRefreshService } from '../../payments/services/links/payment-link-refresh.service';
 import type { PrismaService } from '../../prisma/prisma.service';
 import { SkusService } from './skus.service';
 
@@ -45,6 +46,7 @@ describe('SkusService', () => {
   const transaction = jest.fn();
   const evaluateStockCycle = jest.fn();
   const enqueueNotifications = jest.fn();
+  const refreshPaymentLinks = jest.fn();
   let lockedProducts: Array<{ id: string }>;
   let productTotals: number[];
   const transactionClient = {
@@ -71,6 +73,9 @@ describe('SkusService', () => {
     prisma,
     new StockLedgerService(stockCycle),
     notifications,
+    {
+      refresh: refreshPaymentLinks,
+    } as unknown as PaymentLinkRefreshService,
     {
       get: () => 'USD',
     } as unknown as ConfigService<EnvironmentVariables, true>,
@@ -598,5 +603,23 @@ describe('SkusService', () => {
     expect(skuUpdate).toHaveBeenCalledTimes(1);
     expect(evaluateStockCycle).not.toHaveBeenCalled();
     expect(enqueueNotifications).not.toHaveBeenCalled();
+  });
+
+  it.each([{ price: '40.00' }, { stockQuantity: 0 }])(
+    'refreshes the Payment Links of the product after storing %j',
+    async (change) => {
+      await service.update(SKU.id, change);
+
+      expect(refreshPaymentLinks.mock.calls).toEqual([[SKU.productId]]);
+      expect(skuUpdate.mock.invocationCallOrder[0]).toBeLessThan(
+        refreshPaymentLinks.mock.invocationCallOrder[0],
+      );
+    },
+  );
+
+  it('leaves the Payment Links alone when neither price nor stock is sent', async () => {
+    await service.update(SKU.id, { color: 'Red' });
+
+    expect(refreshPaymentLinks).not.toHaveBeenCalled();
   });
 });
