@@ -1,3 +1,5 @@
+import type { StockMovementReason } from '@prisma/client';
+
 import type { ImageAssetResponse } from '../../images/types/images.types';
 
 export interface SkuSummaryResponse {
@@ -26,4 +28,19 @@ export interface SkuDetailResponse extends SkuResponse {
   images: ImageAssetResponse[];
   primaryImageId: SkuImages['primaryImageId'];
   imageSource: SkuImages['imageSource'];
+}
+
+export interface StockMovementResponse {
+  id: string;
+  reason: Lowercase<StockMovementReason>;
+  quantity: number;
+  stockAfter: number;
+  orderId: string | null;
+  changedBy: string | null;
+  createdAt: string;
+}
+
+export interface StockMovementPageResponse {
+  items: StockMovementResponse[];
+  pagination: { limit: number; offset: number; total: number };
 }

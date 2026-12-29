@@ -43,4 +43,10 @@ describe('paymentLinkResponse', () => {
       disabledAt: NOW.toISOString(),
     });
   });
+
+  it('returns a link as active until Stripe confirms that it is off', () => {
+    expect(
+      paymentLinkResponse({ ...LINK, disabledAt: NOW }, 'USD'),
+    ).toMatchObject({ active: true, disabledAt: NOW.toISOString() });
+  });
 });

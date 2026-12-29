@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, StockMovementReason } from '@prisma/client';
 
 import {
   StockLedgerService,
@@ -31,11 +31,6 @@ export interface StockLine {
   quantity: number;
 }
 
-export interface StockMutation {
-  inventory: Map<string, InventorySku>;
-  transitions: StockTransition[];
-}
-
 // The stock a payment takes: every line of it, or none.
 @Injectable()
 export class PaidStockService {
@@ -56,12 +51,12 @@ export class PaidStockService {
     );
   }
 
-  // Expects the lines to be locked by lock().
-  async take(
+  // Expects the lines to be locked by lock(). Refuses the whole payment when
+  // one line cannot be served, and changes nothing.
+  async check(
     transaction: Prisma.TransactionClient,
     lines: StockLine[],
-  ): Promise<StockMutation> {
-    const productIds = lines.map(({ productId }) => productId);
+  ): Promise<Map<string, InventorySku>> {
     const inventory = await transaction.productSku.findMany({
       where: { id: { in: lines.map(({ skuId }) => skuId) } },
       select: INVENTORY_SELECT,
@@ -81,16 +76,26 @@ export class PaidStockService {
       }
     }
 
+    return bySku;
+  }
+
+  // Expects the lines to have passed check() under the same lock.
+  async take(
+    transaction: Prisma.TransactionClient,
+    lines: StockLine[],
+    orderId: string,
+  ): Promise<StockTransition[]> {
     const { transitions } = await this.ledger.measure(
       transaction,
-      productIds,
+      lines.map(({ productId }) => productId),
       () =>
         this.ledger.move(
           transaction,
           lines.map(({ skuId, quantity }) => ({ skuId, quantity: -quantity })),
+          { reason: StockMovementReason.SALE, orderId },
         ),
     );
 
-    return { inventory: bySku, transitions };
+    return transitions;
   }
 }

@@ -38,7 +38,8 @@ Manager flow:
 2. Add SKUs: size, color, price, stock and a unique code.
 3. Upload images: a product fallback, or one image shared by several SKUs.
 4. Activate the product (needs a fallback primary image), deactivate or retire it.
-5. Change price or stock by updating a SKU.
+5. Change price or stock by updating a SKU. A count can name the stock the
+   manager saw, so it never erases a sale. The history says why stock moved.
 6. Read all orders and move them `paid` → `processing` → `shipped`.
 7. Create a Payment Link for one SKU and quantity. The order exists only after
    Stripe reports payment; the buyer is matched to a client by checkout email.
@@ -179,7 +180,7 @@ src/
   bootstrap.ts     configureApp() — shared by main.ts and the e2e harness
   main.ts          NestFactory, listen, and a startup-failure handler
 test/              *.e2e-spec.ts plus support/ helpers
-api/openapi.yaml   the contract — 35 operations
+api/openapi.yaml   the contract — 36 operations
 docs/              architecture, data lifecycle, implementation notes, DBML
 mcp/               the contract MCP server used by this repository's tooling
 ```

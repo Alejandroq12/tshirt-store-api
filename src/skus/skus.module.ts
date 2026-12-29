@@ -8,6 +8,7 @@ import { PaymentsModule } from '../payments/payments.module';
 import { PrismaModule } from '../prisma/prisma.module';
 import { SkusController } from './skus.controller';
 import { SkusService } from './services/skus.service';
+import { StockMovementsService } from './services/stock-movements.service';
 
 @Injectable()
 class SkusAbilityRegistrar implements OnModuleInit {
@@ -18,6 +19,7 @@ class SkusAbilityRegistrar implements OnModuleInit {
       if (user.role !== UserRole.MANAGER) return;
       can('create', 'ProductSku');
       can('update', 'ProductSku');
+      can('read', 'StockMovement');
     });
   }
 }
@@ -30,6 +32,6 @@ class SkusAbilityRegistrar implements OnModuleInit {
     PrismaModule,
   ],
   controllers: [SkusController],
-  providers: [SkusService, SkusAbilityRegistrar],
+  providers: [SkusService, StockMovementsService, SkusAbilityRegistrar],
 })
 export class SkusModule {}

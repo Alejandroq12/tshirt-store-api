@@ -910,7 +910,15 @@ describe('OrdersService', () => {
       expect(executeRaw).toHaveBeenCalledTimes(1);
       const [stockUpdate] = executeRaw.mock.calls[0];
       expect(stockUpdate.strings.join('')).toContain('UPDATE product_skus');
-      expect(stockUpdate.values).toEqual([SKU_B_ID, 3, SKU_A_ID, 2]);
+      expect(stockUpdate.values).toEqual([
+        SKU_B_ID,
+        3,
+        SKU_A_ID,
+        2,
+        'CANCELLATION',
+        ORDER_ID,
+        null,
+      ]);
       expect(orderUpdateMany.mock.invocationCallOrder[0]).toBeLessThan(
         executeRaw.mock.invocationCallOrder[0],
       );

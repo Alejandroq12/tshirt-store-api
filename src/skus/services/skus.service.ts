@@ -4,12 +4,25 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Prisma, type ProductSku, UserRole } from '@prisma/client';
+import {
+  Prisma,
+  type ProductSku,
+  StockMovementReason,
+  UserRole,
+} from '@prisma/client';
 
 import type { SessionPrincipal } from '../../auth/types/session-principal';
+import {
+  PROBLEM_TYPE,
+  type ProblemDetail,
+  ProblemException,
+} from '../../common/problems';
 import type { EnvironmentVariables } from '../../config/env.validation';
 import { IMAGE_INCLUDE, imageResponse } from '../../images/image-response';
-import { StockLedgerService } from '../../notifications/stock-cycle/stock-ledger.service';
+import {
+  initialStock,
+  StockLedgerService,
+} from '../../notifications/stock-cycle/stock-ledger.service';
 import { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
 import { PaymentLinkRefreshService } from '../../payments/services/links/payment-link-refresh.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -49,6 +62,21 @@ type SkuCore = Pick<
   | 'updatedAt'
 >;
 
+interface StockChangedDetail extends ProblemDetail {
+  currentStockQuantity: number;
+}
+
+const stockChanged = (currentStockQuantity: number): ProblemException => {
+  const problem: StockChangedDetail = {
+    type: PROBLEM_TYPE.STOCK_CHANGED,
+    title: 'Stock changed since it was counted',
+    status: 409,
+    currentStockQuantity,
+  };
+
+  return new ProblemException(problem);
+};
+
 const visibleSkuWhere = (
   user?: SessionPrincipal,
 ): Prisma.ProductSkuWhereInput =>
@@ -68,7 +96,10 @@ export class SkusService {
     this.currency = config.get('STORE_CURRENCY', { infer: true });
   }
 
-  async create(input: CreateSkuRequest): Promise<SkuResponse> {
+  async create(
+    input: CreateSkuRequest,
+    user: SessionPrincipal,
+  ): Promise<SkuResponse> {
     const sku = await this.prisma.$transaction(async (transaction) => {
       // A new SKU adds to the product's total stock, so it takes the same
       // product lock as every other stock change and can start a new cycle.
@@ -89,6 +120,7 @@ export class SkusService {
               color: input.color,
               price: input.price,
               stockQuantity: input.stockQuantity,
+              stockMovements: initialStock(input.stockQuantity, user.id),
             },
           }),
       );
@@ -130,7 +162,11 @@ export class SkusService {
     };
   }
 
-  async update(skuId: string, input: UpdateSkuRequest): Promise<SkuResponse> {
+  async update(
+    skuId: string,
+    input: UpdateSkuRequest,
+    user: SessionPrincipal,
+  ): Promise<SkuResponse> {
     const result = await this.prisma.$transaction(async (transaction) => {
       const existing = await transaction.productSku.findUnique({
         where: { id: skuId },
@@ -138,7 +174,21 @@ export class SkusService {
       });
       if (!existing) throw new NotFoundException();
 
-      await this.ledger.lock(transaction, [existing.productId], [skuId]);
+      const { skus } = await this.ledger.lock(
+        transaction,
+        [existing.productId],
+        [skuId],
+      );
+      const locked = skus.get(skuId);
+      if (!locked) throw new NotFoundException();
+      // Compared under the lock, so a sale stored after the manager counted
+      // refuses the count instead of being erased by it.
+      if (
+        input.expectedStockQuantity !== undefined &&
+        input.expectedStockQuantity !== locked.stockQuantity
+      ) {
+        throw stockChanged(locked.stockQuantity);
+      }
       if (input.skuCode !== undefined) {
         // The code and the retirement are both read under the product lock: a
         // rename committed before the lock would otherwise make a change look
@@ -159,17 +209,30 @@ export class SkusService {
       const { result: sku, transitions } = await this.ledger.measure(
         transaction,
         [existing.productId],
-        () =>
-          transaction.productSku.update({
+        async () => {
+          if (input.stockQuantity !== undefined) {
+            await this.ledger.move(
+              transaction,
+              [
+                {
+                  skuId,
+                  quantity: input.stockQuantity - locked.stockQuantity,
+                },
+              ],
+              { reason: StockMovementReason.COUNT, changedBy: user.id },
+            );
+          }
+
+          return transaction.productSku.update({
             where: { id: skuId },
             data: {
               skuCode: input.skuCode,
               size: input.size,
               color: input.color,
               price: input.price,
-              stockQuantity: input.stockQuantity,
             },
-          }),
+          });
+        },
       );
       const notificationIds = await this.ledger.evaluate(
         transaction,

@@ -108,6 +108,7 @@ describe('the abilities each feature registers', () => {
     ['update', 'Product'],
     ['create', 'ProductSku'],
     ['update', 'ProductSku'],
+    ['read', 'StockMovement'],
     ['create', 'ProductImage'],
     ['read', 'Order'],
     ['create', 'PaymentLink'],
@@ -159,7 +160,7 @@ describe('the abilities each feature registers', () => {
     expect(can(MANAGER, 'update', 'ProductLike')).toBe(false);
     expect(can(MANAGER, 'manage', 'Cart')).toBe(false);
     expect(can(MANAGER, 'create', 'Order')).toBe(false);
-    expect(abilities.createForUser(MANAGER).rules).toHaveLength(12);
+    expect(abilities.createForUser(MANAGER).rules).toHaveLength(13);
   });
 
   it('grants a client nothing beyond what a feature registered', () => {

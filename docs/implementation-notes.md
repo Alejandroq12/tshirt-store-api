@@ -7,10 +7,10 @@ translating them into code.
 
 ## 1. Before writing the first line
 
-### NestJS's default `ValidationPipe` breaks 30 of the 35 operations
+### NestJS's default `ValidationPipe` breaks 31 of the 36 operations
 
 NestJS returns `400` when validation fails. The contract documents `422` for
-30 of the 35 operations. Without this configuration, almost the entire contract
+31 of the 36 operations. Without this configuration, almost the entire contract
 is contradicted by the first request with an invalid payload.
 
 ```ts
@@ -96,6 +96,10 @@ columns of `stripe_webhook_events`, the twenty-first CHECK constraint,
 `20261229010000_payment_link_switch` adds only the nullable
 `payment_links.disabled_at` column.
 
+`20261229020000_stock_movements` creates the `stock_movements` table with the
+twenty-second CHECK constraint, `chk_stock_movement`, and writes one `INITIAL`
+row for each SKU that has stock.
+
 ### Composite foreign keys in Prisma
 
 `sku_image_assignments` and `order_items` use composite foreign keys. Prisma
@@ -118,6 +122,7 @@ or `422` documented by the contract.
 | One low-stock email per client, product, and cycle          | `uq_stock_notice_cycle`                                |
 | One item per SKU in a cart                                  | `uq_cart_sku`                                          |
 | One line per SKU in an order                                | `uq_order_sku`                                         |
+| An order takes and returns the stock of a SKU once each     | `uq_stock_movement_order`                              |
 | One primary product image and one primary image per SKU     | `uq_one_product_primary_image`, `uq_one_sku_primary_image` |
 | Stock is never negative                                     | `chk_skus_stock`                                       |
 | `low_stock_cycle` is never negative                       | `chk_products_low_stock_cycle`, `chk_stock_notice_cycle` |

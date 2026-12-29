@@ -5,7 +5,7 @@ description: How this repository changes the database — the Prisma schema, the
 
 # Changing the database
 
-The schema is not only `prisma/schema.prisma`. Twenty-one CHECK constraints, fifteen
+The schema is not only `prisma/schema.prisma`. Twenty-two CHECK constraints, fifteen
 partial indexes and one trigger live in SQL, because Prisma cannot express any
 of them. A change that ignores the SQL half will pass `prisma validate` and fail
 at runtime.
@@ -31,6 +31,7 @@ it needs a migration.
 | The thirteenth partial index (`idx_webhook_refund_check`)                                              | `prisma/migrations/20261225010000_stripe_event_refund_check/migration.sql`      |
 | The fourteenth partial index (`idx_orders_cancellation_alert_due`)                                     | `prisma/migrations/20261226000000_order_cancellation_alert/migration.sql`       |
 | The twenty-first CHECK (`chk_webhook_review`) and the fifteenth partial index (`idx_webhook_review`)   | `prisma/migrations/20261226010000_stripe_event_review_settlement/migration.sql` |
+| The twenty-second CHECK (`chk_stock_movement`)                                                         | `prisma/migrations/20261229020000_stock_movements/migration.sql`                |
 
 The directory timestamps guarantee order: `..._init` applies, then
 `..._constraints`, then `..._stock_notification_outbox`, then
@@ -42,7 +43,8 @@ column and no SQL-only object, then `..._stripe_event_refund_email`, then
 `..._stripe_event_review_alert`, then `..._stripe_event_refund_check`,
 then `..._order_cancellation_alert`, then
 `..._stripe_event_review_settlement`, then `..._payment_link_price` and
-`..._payment_link_switch`, which add one column each and no SQL-only object.
+`..._payment_link_switch`, which add one column each and no SQL-only object,
+then `..._stock_movements`.
 `prisma migrate deploy` follows that order in CI and in production.
 
 ## Two things that must not be broken

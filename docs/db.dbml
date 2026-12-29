@@ -29,6 +29,13 @@ Enum PaymentMethod {
   PAYMENT_INTENT
 }
 
+Enum StockMovementReason {
+  INITIAL
+  SALE
+  CANCELLATION
+  COUNT
+}
+
 Enum StockNotificationDropReason {
   PRODUCT_UNAVAILABLE
   NOT_LIKED
@@ -220,7 +227,7 @@ Table product_skus {
 
     ## Stock
 
-    This version stores the current stock quantity, not stock movement history.
+    stock_quantity is the current stock; stock_movements says how it got there.
     CHECK chk_skus_stock prevents stock from becoming negative. A paid order
     locks every affected Product and SKU in stable ID order, validates every
     line, and decrements all ordered quantities in one transaction. Partial
@@ -232,6 +239,34 @@ Table product_skus {
 
     Partial index idx_skus_purchasable and CHECKs chk_skus_price,
     chk_skus_stock are in constraints.sql.
+  '''
+}
+
+Table stock_movements {
+  id uuid [pk, default: `gen_random_uuid()`]
+  sku_id uuid [not null]
+  reason StockMovementReason [not null]
+  quantity int [not null]
+  stock_after int [not null]
+  order_id uuid
+  changed_by uuid
+  created_at timestamptz [not null, default: `now()`]
+
+  Indexes {
+    (order_id, sku_id, reason) [unique, name: 'uq_stock_movement_order']
+    (sku_id, created_at) [name: 'idx_stock_movements_sku']
+  }
+
+  Note: '''
+    One row for every change of a SKU's stock. quantity is signed and
+    stock_after is what was left, so the sum of a SKU's rows is its stock.
+    SKUs older than this table start with one INITIAL row for the stock they
+    had.
+
+    CHECK chk_stock_movement refuses a change of zero units and requires
+    order_id for SALE and CANCELLATION, and only for them. changed_by is the
+    manager who counted the stock or created the SKU. uq_stock_movement_order
+    lets an order take and return the stock of a SKU once each.
   '''
 }
 
@@ -431,9 +466,9 @@ Table payment_links {
     Each link represents one SKU and a fixed quantity.
     sku_id uses RESTRICT, so a linked SKU cannot be hard-deleted.
     stripe_active is the last state Stripe confirmed for the link. The
-    reconciliation scan compares it with the rule in data-lifecycle.md (product
-    active, not retired, SKU stock covers the quantity) and a sync job sets the
-    link at Stripe before storing the new value. The webhook still revalidates
+    reconciliation scan compares it with the rule in data-lifecycle.md (not
+    switched off, product active and not retired, SKU stock covers the quantity,
+    SKU price is unit_price) and a sync job sets the link at Stripe before storing the new value. The webhook still revalidates
     the product and the stock when the payment completes.
     unit_price is the price Stripe charges per unit. It is null for links made
     before the column existed. disabled_at is when a manager switched the link
@@ -576,6 +611,9 @@ Ref: password_reset_tokens.user_id > users.id [delete: cascade]
 Ref: products.category_id > categories.id [delete: restrict]
 Ref: product_images.product_id > products.id [delete: cascade]
 Ref: product_skus.product_id > products.id [delete: restrict]
+Ref: stock_movements.sku_id > product_skus.id [delete: restrict]
+Ref: stock_movements.order_id >? orders.id [delete: restrict]
+Ref: stock_movements.changed_by >? users.id [delete: restrict]
 Ref: sku_image_assignments.(product_id, sku_id) > product_skus.(product_id, id) [delete: cascade]
 Ref: sku_image_assignments.(product_id, image_id) > product_images.(product_id, id) [delete: cascade]
 Ref: product_likes.client_id > users.id [delete: cascade]
@@ -610,6 +648,7 @@ TableGroup catalog {
   products
   product_images
   product_skus
+  stock_movements
   sku_image_assignments
   product_likes
 }

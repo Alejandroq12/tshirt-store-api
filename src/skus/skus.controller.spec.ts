@@ -8,10 +8,11 @@ import { ValidationProblemException } from '../common/problems';
 import { SkusController } from './skus.controller';
 import { UpdateSkuRequest } from './skus.dto';
 import type { SkusService } from './services/skus.service';
+import type { StockMovementsService } from './services/stock-movements.service';
 
 type MethodName = keyof Pick<
   SkusController,
-  'createSku' | 'getSku' | 'updateSku'
+  'createSku' | 'getSku' | 'updateSku' | 'listStockMovements'
 >;
 
 const metadataFor = (key: string, method: MethodName): unknown => {
@@ -43,7 +44,11 @@ describe('SkusController', () => {
     get: jest.fn(),
     update: jest.fn(),
   };
-  const controller = new SkusController(skus as unknown as SkusService);
+  const movements = { list: jest.fn() };
+  const controller = new SkusController(
+    skus as unknown as SkusService,
+    movements as unknown as StockMovementsService,
+  );
   const manager: SessionPrincipal = {
     id: '11111111-1111-4111-8111-111111111111',
     role: 'MANAGER',
@@ -67,14 +72,36 @@ describe('SkusController', () => {
     const update = { stockQuantity: 8 };
     const response = { location: jest.fn() };
 
-    await controller.createSku(create, response as never);
+    await controller.createSku(create, manager, response as never);
     await controller.getSku({ skuId: SKU.id }, manager);
-    await controller.updateSku({ skuId: SKU.id }, update);
+    await controller.updateSku({ skuId: SKU.id }, update, manager);
 
-    expect(skus.create).toHaveBeenCalledWith(create);
+    expect(skus.create).toHaveBeenCalledWith(create, manager);
     expect(response.location).toHaveBeenCalledWith(`/v1/skus/${SKU.id}`);
     expect(skus.get).toHaveBeenCalledWith(SKU.id, manager);
-    expect(skus.update).toHaveBeenCalledWith(SKU.id, update);
+    expect(skus.update).toHaveBeenCalledWith(SKU.id, update, manager);
+  });
+
+  it('delegates the stock history to its own service, for managers', async () => {
+    const page = { items: [], pagination: { limit: 20, offset: 0, total: 0 } };
+    movements.list.mockResolvedValue(page);
+
+    await expect(
+      controller.listStockMovements(
+        { skuId: SKU.id },
+        { limit: 20, offset: 0 },
+      ),
+    ).resolves.toBe(page);
+    expect(movements.list).toHaveBeenCalledWith(SKU.id, {
+      limit: 20,
+      offset: 0,
+    });
+    expect(metadataFor(REQUIRED_ABILITIES, 'listStockMovements')).toEqual([
+      { action: 'read', subject: 'StockMovement' },
+    ]);
+    expect(metadataFor(GUARDS_METADATA, 'listStockMovements')).toContain(
+      AbilitiesGuard,
+    );
   });
 
   it('marks only the read as optional authentication', () => {
@@ -97,9 +124,28 @@ describe('SkusController', () => {
   it('rejects an empty transformed update before calling the service', () => {
     const input = new UpdateSkuRequest();
 
-    expect(() => controller.updateSku({ skuId: SKU.id }, input)).toThrow(
-      ValidationProblemException,
-    );
+    expect(() =>
+      controller.updateSku({ skuId: SKU.id }, input, manager),
+    ).toThrow(ValidationProblemException);
+    expect(skus.update).not.toHaveBeenCalled();
+  });
+
+  it('rejects an expected stock without the stock that was counted', () => {
+    let problem: unknown;
+    try {
+      void controller.updateSku(
+        { skuId: SKU.id },
+        { price: '0.01', expectedStockQuantity: 4 },
+        manager,
+      );
+    } catch (error) {
+      problem = (error as ValidationProblemException).problem;
+    }
+
+    expect(problem).toMatchObject({
+      status: 422,
+      errors: [{ field: 'expectedStockQuantity' }],
+    });
     expect(skus.update).not.toHaveBeenCalled();
   });
 
@@ -109,9 +155,10 @@ describe('SkusController', () => {
     { color: SKU.color },
     { price: '0.01' },
     { stockQuantity: 0 },
-  ])('accepts a single-field update as non-empty: %p', async (update) => {
-    await controller.updateSku({ skuId: SKU.id }, update);
+    { stockQuantity: 0, expectedStockQuantity: 0 },
+  ])('accepts an update as non-empty: %p', async (update) => {
+    await controller.updateSku({ skuId: SKU.id }, update, manager);
 
-    expect(skus.update).toHaveBeenCalledWith(SKU.id, update);
+    expect(skus.update).toHaveBeenCalledWith(SKU.id, update, manager);
   });
 });

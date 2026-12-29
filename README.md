@@ -5,7 +5,7 @@ buy and pay for them, and track their orders. Managers run the catalogue,
 stock and shipping, and send Payment Links. See the
 [Product section in CLAUDE.md](CLAUDE.md#product) for the flows and rules.
 
-A NestJS API for a T-shirt store. It implements all 35 operations in
+A NestJS API for a T-shirt store. It implements all 36 operations in
 [`api/openapi.yaml`](api/openapi.yaml), including authentication, catalog,
 carts, orders, Stripe payments, signed webhooks, and low-stock email jobs.
 
@@ -303,7 +303,7 @@ are one supported source. Validation checks value shape, not provider access.
 
 ## Database and seed
 
-Prisma creates 16 models and 22 foreign keys. SQL migrations add 21 CHECK
+Prisma creates 17 models and 25 foreign keys. SQL migrations add 22 CHECK
 constraints, 15 partial indexes, and one trigger that blocks hard deletion of
 Products. Key rules include non-negative stock, correct line totals, one pending
 order per client, and one low-stock email per client, Product, and cycle.
@@ -505,11 +505,23 @@ Editor.
   answers 404 for a product the caller cannot see, in either direction. The
   like stays, so if the product returns to active and runs low the client is
   in the low-stock audience.
-- `stockQuantity` on `PATCH /v1/skus/{skuId}` replaces the stock; it is not a
-  delta and carries no version. A manager who counted stock before a sale
-  committed and sends that count afterwards erases the sale's decrement. The
-  product lock orders the two writes but cannot tell which value the manager
-  meant.
+- `stockQuantity` on `PATCH /v1/skus/{skuId}` replaces the stock. Send
+  `expectedStockQuantity` with it, or a sale stored after the count is erased.
+  The field is optional, so callers that do not send it keep working.
+- The application writes every stock change with its reason, but the database
+  does not refuse an `UPDATE` made by hand. This query returns the SKUs whose
+  stock is not the sum of their history. It should return none; a sale made by
+  the previous version while the deploy that adds the table runs would appear:
+
+  ```sql
+  SELECT s.id, s.sku_code, s.stock_quantity,
+         COALESCE(SUM(m.quantity), 0) AS recorded
+  FROM product_skus s
+  LEFT JOIN stock_movements m ON m.sku_id = s.id
+  GROUP BY s.id
+  HAVING s.stock_quantity <> COALESCE(SUM(m.quantity), 0);
+  ```
+
 - A cart's `updatedAt` is the cart row's own timestamp. Adding, changing, or
   removing an item writes only `cart_items`, so it does not move; the contract
   does not say what the field tracks.

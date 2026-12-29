@@ -11,6 +11,7 @@ import {
   OrderStatus as PrismaOrderStatus,
   PaymentMethod as PrismaPaymentMethod,
   Prisma,
+  StockMovementReason,
   UserRole,
 } from '@prisma/client';
 
@@ -487,6 +488,7 @@ export class OrdersService {
         await this.ledger.move(
           transaction,
           order.items.map(({ skuId, quantity }) => ({ skuId, quantity })),
+          { reason: StockMovementReason.CANCELLATION, orderId: order.id },
         );
       },
     );

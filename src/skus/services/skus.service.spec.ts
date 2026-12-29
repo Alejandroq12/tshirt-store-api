@@ -9,6 +9,7 @@ import { StockLedgerService } from '../../notifications/stock-cycle/stock-ledger
 import type { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
 import type { PaymentLinkRefreshService } from '../../payments/services/links/payment-link-refresh.service';
 import type { PrismaService } from '../../prisma/prisma.service';
+import type { CreateSkuRequest, UpdateSkuRequest } from '../skus.dto';
 import { SkusService } from './skus.service';
 
 const NOW = new Date('2026-08-28T12:00:00.000Z');
@@ -43,11 +44,17 @@ describe('SkusService', () => {
   const skuFindUniqueOrThrow = jest.fn();
   const skuUpdate = jest.fn();
   const queryRaw = jest.fn();
+  const executeRaw = jest.fn();
   const transaction = jest.fn();
   const evaluateStockCycle = jest.fn();
   const enqueueNotifications = jest.fn();
   const refreshPaymentLinks = jest.fn();
   let lockedProducts: Array<{ id: string }>;
+  let lockedSkus: Array<{
+    id: string;
+    productId: string;
+    stockQuantity: number;
+  }>;
   let productTotals: number[];
   const transactionClient = {
     product: { findUnique: productFindUnique },
@@ -58,6 +65,7 @@ describe('SkusService', () => {
       update: skuUpdate,
     },
     $queryRaw: queryRaw,
+    $executeRaw: executeRaw,
   };
   const prisma = {
     productSku: { findFirst: skuFindFirst },
@@ -80,6 +88,9 @@ describe('SkusService', () => {
       get: () => 'USD',
     } as unknown as ConfigService<EnvironmentVariables, true>,
   );
+  const create = (input: CreateSkuRequest) => service.create(input, MANAGER);
+  const update = (input: UpdateSkuRequest) =>
+    service.update(SKU.id, input, MANAGER);
   const queryText = (call: number): string =>
     (queryRaw.mock.calls[call] as [Prisma.Sql])[0].strings.join('');
   // Invocation order of each grouped totals read, before and after.
@@ -99,6 +110,7 @@ describe('SkusService', () => {
     skuFindUniqueOrThrow.mockResolvedValue({ skuCode: SKU.skuCode });
     skuUpdate.mockResolvedValue(SKU);
     lockedProducts = [{ id: SKU.productId }];
+    lockedSkus = [{ id: SKU.id, productId: SKU.productId, stockQuantity: 4 }];
     productTotals = [];
     queryRaw.mockImplementation((query: Prisma.Sql) => {
       const text = query.strings.join('');
@@ -111,7 +123,7 @@ describe('SkusService', () => {
       if (text.includes('FROM products')) {
         return Promise.resolve(lockedProducts);
       }
-      return Promise.resolve([]);
+      return Promise.resolve(lockedSkus);
     });
     transaction.mockImplementation(
       (work: (client: Prisma.TransactionClient) => Promise<unknown>) =>
@@ -131,9 +143,21 @@ describe('SkusService', () => {
       stockQuantity: 4,
     };
 
-    const response = await service.create(input);
+    const response = await create(input);
 
-    expect(skuCreate).toHaveBeenCalledWith({ data: input });
+    expect(skuCreate).toHaveBeenCalledWith({
+      data: {
+        ...input,
+        stockMovements: {
+          create: {
+            reason: 'INITIAL',
+            quantity: 4,
+            stockAfter: 4,
+            changedBy: MANAGER.id,
+          },
+        },
+      },
+    });
     expect(response).toEqual({
       id: SKU.id,
       productId: SKU.productId,
@@ -152,7 +176,7 @@ describe('SkusService', () => {
     lockedProducts = [];
 
     await expect(
-      service.create({
+      create({
         productId: SKU.productId,
         skuCode: SKU.skuCode,
         size: SKU.size,
@@ -168,7 +192,7 @@ describe('SkusService', () => {
   it('locks the product and evaluates the stock a new SKU adds in one transaction', async () => {
     productTotals = [2, 22];
 
-    await service.create({
+    await create({
       productId: SKU.productId,
       skuCode: 'CREW-RED-M',
       size: 'M',
@@ -201,7 +225,7 @@ describe('SkusService', () => {
     skuCreate.mockRejectedValue(duplicate);
 
     await expect(
-      service.create({
+      create({
         productId: SKU.productId,
         skuCode: SKU.skuCode,
         size: SKU.size,
@@ -437,12 +461,19 @@ describe('SkusService', () => {
       stockQuantity: 0,
     };
 
-    const response = await service.update(SKU.id, input);
+    const response = await update(input);
 
     expect(skuUpdate).toHaveBeenCalledWith({
       where: { id: SKU.id },
-      data: input,
+      data: {
+        skuCode: input.skuCode,
+        size: input.size,
+        color: input.color,
+        price: input.price,
+      },
     });
+    const [movement] = executeRaw.mock.calls[0] as [Prisma.Sql];
+    expect(movement.values).toEqual([SKU.id, -4, 'COUNT', null, MANAGER.id]);
     expect(response).toMatchObject({
       skuCode: input.skuCode,
       size: input.size,
@@ -456,7 +487,7 @@ describe('SkusService', () => {
   it('updates only the price as a decimal string and leaves other fields untouched', async () => {
     skuUpdate.mockResolvedValue({ ...SKU, price: new Prisma.Decimal('21.00') });
 
-    const response = await service.update(SKU.id, { price: '21.00' });
+    const response = await update({ price: '21.00' });
 
     expect(skuUpdate).toHaveBeenCalledWith({
       where: { id: SKU.id },
@@ -465,19 +496,17 @@ describe('SkusService', () => {
         size: undefined,
         color: undefined,
         price: '21.00',
-        stockQuantity: undefined,
       },
     });
     expect(response.price).toBe('21.00');
+    expect(executeRaw).not.toHaveBeenCalled();
   });
 
   it('propagates a duplicate skuCode or size/color on update for the global 409 mapping', async () => {
     const duplicate = prismaError('P2002');
     skuUpdate.mockRejectedValue(duplicate);
 
-    await expect(
-      service.update(SKU.id, { skuCode: 'CREW-BLUE-L' }),
-    ).rejects.toBe(duplicate);
+    await expect(update({ skuCode: 'CREW-BLUE-L' })).rejects.toBe(duplicate);
     expect(skuUpdate).toHaveBeenCalledTimes(1);
   });
 
@@ -485,7 +514,7 @@ describe('SkusService', () => {
     productTotals = [5, 2];
     evaluateStockCycle.mockResolvedValue(['notification-id']);
 
-    await service.update(SKU.id, { stockQuantity: 2 });
+    await update({ stockQuantity: 2 });
 
     expect(skuFindUnique).toHaveBeenCalledWith({
       where: { id: SKU.id },
@@ -516,12 +545,50 @@ describe('SkusService', () => {
     expect(enqueueNotifications).toHaveBeenCalledWith(['notification-id']);
   });
 
+  it('refuses a count made before the stock changed and stores nothing', async () => {
+    lockedSkus[0].stockQuantity = 1;
+
+    await expect(
+      update({
+        price: '21.00',
+        stockQuantity: 9,
+        expectedStockQuantity: 4,
+      }),
+    ).rejects.toMatchObject({
+      problem: {
+        type: 'urn:tshirt-store:problem:stock-changed',
+        status: 409,
+        currentStockQuantity: 1,
+      },
+    });
+    expect(executeRaw).not.toHaveBeenCalled();
+    expect(skuUpdate).not.toHaveBeenCalled();
+    expect(evaluateStockCycle).not.toHaveBeenCalled();
+    expect(refreshPaymentLinks).not.toHaveBeenCalled();
+  });
+
+  it('records nothing for a count equal to the stock', async () => {
+    await update({ stockQuantity: 4 });
+
+    expect(executeRaw).not.toHaveBeenCalled();
+    expect(skuUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it('stores a count when the stock is still the one the manager saw', async () => {
+    await update({
+      stockQuantity: 9,
+      expectedStockQuantity: 4,
+    });
+
+    expect(skuUpdate).toHaveBeenCalledTimes(1);
+  });
+
   it("refuses to change a retired product's SKU code with 409, checked under the lock", async () => {
     productFindUnique.mockResolvedValue({ deletedAt: NOW });
 
-    await expect(
-      service.update(SKU.id, { skuCode: 'CREW-BLUE-L' }),
-    ).rejects.toThrow(ConflictException);
+    await expect(update({ skuCode: 'CREW-BLUE-L' })).rejects.toThrow(
+      ConflictException,
+    );
     expect(productFindUnique).toHaveBeenCalledWith({
       where: { id: SKU.productId },
       select: { deletedAt: true },
@@ -537,7 +604,7 @@ describe('SkusService', () => {
   it("lets a retired product's SKU change price and stock and repeat its own code", async () => {
     productFindUnique.mockResolvedValue({ deletedAt: NOW });
 
-    await service.update(SKU.id, {
+    await update({
       skuCode: SKU.skuCode,
       price: '21.00',
       stockQuantity: 2,
@@ -551,7 +618,6 @@ describe('SkusService', () => {
         size: undefined,
         color: undefined,
         price: '21.00',
-        stockQuantity: 2,
       },
     });
   });
@@ -561,9 +627,9 @@ describe('SkusService', () => {
     skuFindUniqueOrThrow.mockResolvedValue({ skuCode: 'CREW-BLUE-L' });
     productFindUnique.mockResolvedValue({ deletedAt: NOW });
 
-    await expect(
-      service.update(SKU.id, { skuCode: SKU.skuCode }),
-    ).rejects.toThrow(ConflictException);
+    await expect(update({ skuCode: SKU.skuCode })).rejects.toThrow(
+      ConflictException,
+    );
     expect(queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
       skuFindUniqueOrThrow.mock.invocationCallOrder[0],
     );
@@ -571,7 +637,7 @@ describe('SkusService', () => {
   });
 
   it("changes an unretired product's SKU code after checking the product", async () => {
-    await service.update(SKU.id, { skuCode: 'CREW-BLUE-L' });
+    await update({ skuCode: 'CREW-BLUE-L' });
 
     expect(productFindUnique).toHaveBeenCalledTimes(1);
     expect(skuUpdate).toHaveBeenCalledWith(
@@ -584,7 +650,7 @@ describe('SkusService', () => {
   it('keeps an unknown SKU as 404 without evaluating a cycle', async () => {
     skuFindUnique.mockResolvedValue(null);
 
-    await expect(service.update(SKU.id, { stockQuantity: 2 })).rejects.toThrow(
+    await expect(update({ stockQuantity: 2 })).rejects.toThrow(
       NotFoundException,
     );
     expect(queryRaw).not.toHaveBeenCalled();
@@ -597,9 +663,7 @@ describe('SkusService', () => {
     const duplicate = prismaError('P2002');
     skuUpdate.mockRejectedValue(duplicate);
 
-    await expect(service.update(SKU.id, { stockQuantity: 0 })).rejects.toBe(
-      duplicate,
-    );
+    await expect(update({ stockQuantity: 0 })).rejects.toBe(duplicate);
     expect(skuUpdate).toHaveBeenCalledTimes(1);
     expect(evaluateStockCycle).not.toHaveBeenCalled();
     expect(enqueueNotifications).not.toHaveBeenCalled();
@@ -608,7 +672,7 @@ describe('SkusService', () => {
   it.each([{ price: '40.00' }, { stockQuantity: 0 }])(
     'refreshes the Payment Links of the product after storing %j',
     async (change) => {
-      await service.update(SKU.id, change);
+      await update(change);
 
       expect(refreshPaymentLinks.mock.calls).toEqual([[SKU.productId]]);
       expect(skuUpdate.mock.invocationCallOrder[0]).toBeLessThan(
@@ -618,7 +682,7 @@ describe('SkusService', () => {
   );
 
   it('leaves the Payment Links alone when neither price nor stock is sent', async () => {
-    await service.update(SKU.id, { color: 'Red' });
+    await update({ color: 'Red' });
 
     expect(refreshPaymentLinks).not.toHaveBeenCalled();
   });

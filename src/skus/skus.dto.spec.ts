@@ -209,6 +209,29 @@ describe.each([
   });
 });
 
+describe('UpdateSkuRequest expected stock quantity', () => {
+  it.each([0, 2147483647])('accepts %p', (expectedStockQuantity) => {
+    expect(
+      failingProperties(UpdateSkuRequest, {
+        stockQuantity: 1,
+        expectedStockQuantity,
+      }),
+    ).toEqual([]);
+  });
+
+  it.each([-1, 2147483648, 1.5, '4', null])(
+    'rejects %p',
+    (expectedStockQuantity) => {
+      expect(
+        failingProperties(UpdateSkuRequest, {
+          stockQuantity: 1,
+          expectedStockQuantity,
+        }),
+      ).toEqual(['expectedStockQuantity']);
+    },
+  );
+});
+
 describe('SkuIdParams', () => {
   it('rejects a SKU id that is not a UUID', () => {
     expect(failingProperties(SkuIdParams, { skuId: 'not-a-uuid' })).toEqual([

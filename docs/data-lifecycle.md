@@ -101,6 +101,33 @@ operation; it does not expose a DELETE unlike operation.
   stock and refunds the payment, as described below. No field of the order
   represents the refund.
 
+### Counts and the history of the stock
+
+- `updateSku` stores the number a manager counted. With `expectedStockQuantity`
+  the number is stored only if the stock is still the one the manager saw.
+  Both are compared under the SKU's lock: when a sale got there first, the
+  answer is 409 `stock-changed` with `currentStockQuantity`, and nothing in the
+  request is stored. Without it the count replaces whatever is there.
+- Every change of a SKU's stock writes a `stock_movements` row in the statement
+  that makes the change, or with the SKU when it is created. The sum of the rows
+  of a SKU is its stock.
+
+| Reason | When | Order | Manager |
+| --- | --- | --- | --- |
+| `INITIAL` | The SKU is created with stock | no | who created it; none for the seed |
+| `SALE` | A webhook pays an order | yes | no |
+| `CANCELLATION` | The client cancels a paid or processing order | yes | no |
+| `COUNT` | A manager sets the stock | no | who set it |
+
+- The quantity of a count is its difference with the stock under the lock. A
+  count equal to the stock writes no row.
+- `uq_stock_movement_order` lets an order take the stock of a SKU once and
+  return it once.
+- Rows are never changed or deleted. Managers read them, newest first, with
+  `listStockMovements`.
+- The history of a SKU older than the table starts with one `INITIAL` row for
+  the stock it had when the migration ran, with no manager.
+
 ## Paying an order
 
 - An order has at most one open Payment Intent. Its id is stored on the order,

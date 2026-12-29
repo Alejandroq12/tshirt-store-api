@@ -31,6 +31,15 @@ enum PaymentMethod {
   @@map("payment_method")
 }
 
+enum StockMovementReason {
+  INITIAL
+  SALE
+  CANCELLATION
+  COUNT
+
+  @@map("stock_movement_reason")
+}
+
 enum StockNotificationDropReason {
   PRODUCT_UNAVAILABLE
   NOT_LIKED
@@ -59,6 +68,7 @@ model User {
   createdPaymentLinks PaymentLink[]
   stockNotifications  StockNotification[]
   settledReviews      StripeWebhookEvent[]
+  stockMovements      StockMovement[]
 
   @@index([role], map: "idx_users_role")
   @@map("users")
@@ -161,11 +171,31 @@ model ProductSku {
   cartItems        CartItem[]
   orderItems       OrderItem[]
   paymentLinks     PaymentLink[]
+  stockMovements   StockMovement[]
 
   @@unique([productId, id], map: "uq_sku_parent")
   @@unique([productId, size, color], map: "uq_sku_variant")
   @@index([productId], map: "idx_skus_product")
   @@map("product_skus")
+}
+
+model StockMovement {
+  id         String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  skuId      String              @map("sku_id") @db.Uuid
+  reason     StockMovementReason
+  quantity   Int
+  stockAfter Int                 @map("stock_after")
+  orderId    String?             @map("order_id") @db.Uuid
+  changedBy  String?             @map("changed_by") @db.Uuid
+  createdAt  DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  sku     ProductSku @relation(fields: [skuId], references: [id], onDelete: Restrict)
+  order   Order?     @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  changer User?      @relation(fields: [changedBy], references: [id], onDelete: Restrict)
+
+  @@unique([orderId, skuId, reason], map: "uq_stock_movement_order")
+  @@index([skuId, createdAt], map: "idx_stock_movements_sku")
+  @@map("stock_movements")
 }
 
 model SkuImageAssignment {
@@ -243,8 +273,9 @@ model Order {
   client      User         @relation(fields: [clientId], references: [id], onDelete: Restrict)
   paymentLink PaymentLink? @relation(fields: [paymentLinkId], references: [id], onDelete: Restrict)
 
-  items         OrderItem[]
-  webhookEvents StripeWebhookEvent[]
+  items          OrderItem[]
+  webhookEvents  StripeWebhookEvent[]
+  stockMovements StockMovement[]
 
   @@index([clientId, createdAt], map: "idx_orders_history")
   @@index([clientId, status], map: "idx_orders_client_status")

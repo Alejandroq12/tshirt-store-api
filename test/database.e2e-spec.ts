@@ -1,5 +1,5 @@
 import { INestApplication } from '@nestjs/common';
-import { Prisma, PrismaClient } from '@prisma/client';
+import { Prisma, PrismaClient, type StockMovementReason } from '@prisma/client';
 
 import { PrismaService } from '../src/prisma/prisma.service';
 import { createTestApp } from './support/create-test-app';
@@ -193,6 +193,36 @@ describe('Database (e2e)', () => {
           data: refunded('evt_second', 'pi_twice'),
         }),
       ).rejects.toThrow(/uq_webhook_refund_intent|Unique constraint/i);
+    });
+
+    it('names the order of a sale or a cancellation, and of nothing else', async () => {
+      const { sku } = await createProductWithSku(prisma);
+      const client = await createClient(prisma);
+      const order = await prisma.order.create({
+        data: {
+          clientId: client.id,
+          paymentMethod: 'PAYMENT_INTENT',
+          totalAmount: '19.99',
+        },
+      });
+      const store = (reason: StockMovementReason, orderId?: string) =>
+        prisma.stockMovement.create({
+          data: { skuId: sku.id, reason, quantity: -1, stockAfter: 9, orderId },
+        });
+
+      for (const reason of ['SALE', 'CANCELLATION'] as const) {
+        await expect(store(reason)).rejects.toThrow(/chk_stock_movement/);
+        await store(reason, order.id);
+      }
+      for (const reason of ['INITIAL', 'COUNT'] as const) {
+        await expect(store(reason, order.id)).rejects.toThrow(
+          /chk_stock_movement/,
+        );
+        await store(reason);
+      }
+      await expect(store('SALE', order.id)).rejects.toThrow(
+        /uq_stock_movement_order|Unique constraint/i,
+      );
     });
 
     it('keeps when, who and the note of a settled review together, and only in review', async () => {
