@@ -42,12 +42,19 @@ const skuFixture = (overrides: Record<string, unknown> = {}) => ({
 describe('PaymentLinksService', () => {
   const skuFindUnique = jest.fn();
   const paymentLinkCreate = jest.fn();
+  const paymentLinkFindMany = jest.fn();
+  const paymentLinkCount = jest.fn();
   const orderCreate = jest.fn();
   const createPaymentLink = jest.fn();
   const setPaymentLinkActive = jest.fn();
   const prisma = {
     productSku: { findUnique: skuFindUnique },
-    paymentLink: { create: paymentLinkCreate },
+    paymentLink: {
+      create: paymentLinkCreate,
+      findMany: paymentLinkFindMany,
+      count: paymentLinkCount,
+    },
+    $transaction: (reads: Promise<unknown>[]) => Promise.all(reads),
     order: { create: orderCreate },
   } as unknown as PrismaService;
   const stripe = {
@@ -235,5 +242,21 @@ describe('PaymentLinksService', () => {
     );
     expect(JSON.stringify(logWarn.mock.calls)).not.toContain('sk_test_private');
     logWarn.mockRestore();
+  });
+
+  it('returns a page of links, newest first, with at most 100 of them', async () => {
+    const link = await (paymentLinkCreate() as Promise<{ id: string }>);
+    paymentLinkFindMany.mockResolvedValue([link]);
+    paymentLinkCount.mockResolvedValue(101);
+
+    await expect(service.list({ limit: 500, offset: 1 })).resolves.toEqual({
+      items: [expect.objectContaining({ id: LINK_ID, unitPrice: '19.99' })],
+      pagination: { limit: 100, offset: 1, total: 101 },
+    });
+    expect(paymentLinkFindMany).toHaveBeenCalledWith({
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      skip: 1,
+      take: 100,
+    });
   });
 });

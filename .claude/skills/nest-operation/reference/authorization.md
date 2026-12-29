@@ -97,9 +97,9 @@ Three things carry the design:
 
 The grant is deliberately narrow. A client gets exactly six rules
 (`update ProductLike`, `manage Cart`, `create`/`list`/`update Order`,
-`create PaymentIntent`) and a manager ten (`create`/`update Product`,
+`create PaymentIntent`) and a manager eleven (`create`/`update Product`,
 `create`/`update ProductSku`, `create ProductImage`, `read`/`update Order`,
-`create PaymentLink`, `read`/`update StripeWebhookEvent`); `src/authorization/registered-abilities.spec.ts` lists
+`create`/`read PaymentLink`, `read`/`update StripeWebhookEvent`); `src/authorization/registered-abilities.spec.ts` lists
 each expected ability per role and asserts both rule counts. Do not add
 `can('read', 'Product')` to make the model tidier; nothing checks it, and that
 test is the guard against permission creep, so a new rule means updating it on

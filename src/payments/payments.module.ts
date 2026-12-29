@@ -27,8 +27,10 @@ class PaymentsAbilityRegistrar implements OnModuleInit {
 
   onModuleInit(): void {
     this.abilities.register((user, { can }) => {
-      if (user.role === UserRole.MANAGER) can('create', 'PaymentLink');
       if (user.role === UserRole.CLIENT) can('create', 'PaymentIntent');
+      if (user.role !== UserRole.MANAGER) return;
+      can('create', 'PaymentLink');
+      can('read', 'PaymentLink');
     });
   }
 }

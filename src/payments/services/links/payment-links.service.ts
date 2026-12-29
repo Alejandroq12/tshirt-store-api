@@ -11,15 +11,22 @@ import type Stripe from 'stripe';
 
 import type { SessionPrincipal } from '../../../auth/types/session-principal';
 import { toMinorUnits } from '../../../common/money/minor-units';
+import { pageSize } from '../../../common/pagination/page-size';
 import type { EnvironmentVariables } from '../../../config/env.validation';
 import { providerErrorLog } from '../../../logging/provider-error';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { isOnSale } from '../../../products/on-sale';
-import { PaymentLinkCreateRequest } from '../../payments.dto';
+import {
+  ListPaymentLinksQuery,
+  PaymentLinkCreateRequest,
+} from '../../payments.dto';
 import { amountNotChargeable } from '../amount-not-chargeable';
 import { isAmountRefused, StripeClient } from '../stripe.client';
 import { paymentLinkResponse } from './payment-link-response';
-import type { PaymentLinkResponse } from '../../types/payments.types';
+import type {
+  PaymentLinkPageResponse,
+  PaymentLinkResponse,
+} from '../../types/payments.types';
 
 const SKU_FOR_LINK_SELECT = {
   id: true,
@@ -70,6 +77,26 @@ export class PaymentLinksService {
     });
 
     return paymentLinkResponse(link, this.currency);
+  }
+
+  async list({
+    limit: requested,
+    offset,
+  }: ListPaymentLinksQuery): Promise<PaymentLinkPageResponse> {
+    const limit = pageSize(requested);
+    const [links, total] = await this.prisma.$transaction([
+      this.prisma.paymentLink.findMany({
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: offset,
+        take: limit,
+      }),
+      this.prisma.paymentLink.count(),
+    ]);
+
+    return {
+      items: links.map((link) => paymentLinkResponse(link, this.currency)),
+      pagination: { limit, offset, total },
+    };
   }
 
   private async createStripeLink(

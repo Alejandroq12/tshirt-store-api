@@ -10,6 +10,11 @@ export interface PaymentLinkResponse {
   createdAt: string;
 }
 
+export interface PaymentLinkPageResponse {
+  items: PaymentLinkResponse[];
+  pagination: { limit: number; offset: number; total: number };
+}
+
 export interface PaymentIntentResponse {
   id: string;
   orderId: string;
