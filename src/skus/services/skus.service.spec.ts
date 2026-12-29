@@ -48,6 +48,11 @@ describe('SkusService', () => {
   const enqueueNotifications = jest.fn();
   const refreshPaymentLinks = jest.fn();
   let lockedProducts: Array<{ id: string }>;
+  let lockedSkus: Array<{
+    id: string;
+    productId: string;
+    stockQuantity: number;
+  }>;
   let productTotals: number[];
   const transactionClient = {
     product: { findUnique: productFindUnique },
@@ -99,6 +104,7 @@ describe('SkusService', () => {
     skuFindUniqueOrThrow.mockResolvedValue({ skuCode: SKU.skuCode });
     skuUpdate.mockResolvedValue(SKU);
     lockedProducts = [{ id: SKU.productId }];
+    lockedSkus = [{ id: SKU.id, productId: SKU.productId, stockQuantity: 4 }];
     productTotals = [];
     queryRaw.mockImplementation((query: Prisma.Sql) => {
       const text = query.strings.join('');
@@ -111,7 +117,7 @@ describe('SkusService', () => {
       if (text.includes('FROM products')) {
         return Promise.resolve(lockedProducts);
       }
-      return Promise.resolve([]);
+      return Promise.resolve(lockedSkus);
     });
     transaction.mockImplementation(
       (work: (client: Prisma.TransactionClient) => Promise<unknown>) =>
@@ -514,6 +520,36 @@ describe('SkusService', () => {
       enqueueNotifications.mock.invocationCallOrder[0],
     );
     expect(enqueueNotifications).toHaveBeenCalledWith(['notification-id']);
+  });
+
+  it('refuses a count made before the stock changed and stores nothing', async () => {
+    lockedSkus[0].stockQuantity = 1;
+
+    await expect(
+      service.update(SKU.id, {
+        price: '21.00',
+        stockQuantity: 9,
+        expectedStockQuantity: 4,
+      }),
+    ).rejects.toMatchObject({
+      problem: {
+        type: 'urn:tshirt-store:problem:stock-changed',
+        status: 409,
+        currentStockQuantity: 1,
+      },
+    });
+    expect(skuUpdate).not.toHaveBeenCalled();
+    expect(evaluateStockCycle).not.toHaveBeenCalled();
+    expect(refreshPaymentLinks).not.toHaveBeenCalled();
+  });
+
+  it('stores a count when the stock is still the one the manager saw', async () => {
+    await service.update(SKU.id, {
+      stockQuantity: 9,
+      expectedStockQuantity: 4,
+    });
+
+    expect(skuUpdate).toHaveBeenCalledTimes(1);
   });
 
   it("refuses to change a retired product's SKU code with 409, checked under the lock", async () => {

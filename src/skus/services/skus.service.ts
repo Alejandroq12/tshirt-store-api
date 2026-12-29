@@ -7,6 +7,11 @@ import { ConfigService } from '@nestjs/config';
 import { Prisma, type ProductSku, UserRole } from '@prisma/client';
 
 import type { SessionPrincipal } from '../../auth/types/session-principal';
+import {
+  PROBLEM_TYPE,
+  type ProblemDetail,
+  ProblemException,
+} from '../../common/problems';
 import type { EnvironmentVariables } from '../../config/env.validation';
 import { IMAGE_INCLUDE, imageResponse } from '../../images/image-response';
 import { StockLedgerService } from '../../notifications/stock-cycle/stock-ledger.service';
@@ -48,6 +53,21 @@ type SkuCore = Pick<
   | 'createdAt'
   | 'updatedAt'
 >;
+
+interface StockChangedDetail extends ProblemDetail {
+  currentStockQuantity: number;
+}
+
+const stockChanged = (currentStockQuantity: number): ProblemException => {
+  const problem: StockChangedDetail = {
+    type: PROBLEM_TYPE.STOCK_CHANGED,
+    title: 'Stock changed since it was counted',
+    status: 409,
+    currentStockQuantity,
+  };
+
+  return new ProblemException(problem);
+};
 
 const visibleSkuWhere = (
   user?: SessionPrincipal,
@@ -138,7 +158,21 @@ export class SkusService {
       });
       if (!existing) throw new NotFoundException();
 
-      await this.ledger.lock(transaction, [existing.productId], [skuId]);
+      const { skus } = await this.ledger.lock(
+        transaction,
+        [existing.productId],
+        [skuId],
+      );
+      const locked = skus.get(skuId);
+      if (!locked) throw new NotFoundException();
+      // Compared under the lock, so a sale stored after the manager counted
+      // refuses the count instead of being erased by it.
+      if (
+        input.expectedStockQuantity !== undefined &&
+        input.expectedStockQuantity !== locked.stockQuantity
+      ) {
+        throw stockChanged(locked.stockQuantity);
+      }
       if (input.skuCode !== undefined) {
         // The code and the retirement are both read under the product lock: a
         // rename committed before the lock would otherwise make a change look
