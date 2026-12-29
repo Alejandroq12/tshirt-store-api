@@ -190,7 +190,11 @@ export class PaymentIntentSettlementService {
       );
     }
 
-    const transitions = await this.paidStock.take(transaction, order.items);
+    const transitions = await this.paidStock.take(
+      transaction,
+      order.items,
+      order.id,
+    );
     await this.updatePendingOrder(transaction, order.id, paymentIntentId, {
       status: OrderStatus.PAID,
       stripePaymentIntentId: paymentIntentId,

@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, StockMovementReason } from '@prisma/client';
 
 import {
   StockLedgerService,
@@ -83,6 +83,7 @@ export class PaidStockService {
   async take(
     transaction: Prisma.TransactionClient,
     lines: StockLine[],
+    orderId: string,
   ): Promise<StockTransition[]> {
     const { transitions } = await this.ledger.measure(
       transaction,
@@ -91,6 +92,7 @@ export class PaidStockService {
         this.ledger.move(
           transaction,
           lines.map(({ skuId, quantity }) => ({ skuId, quantity: -quantity })),
+          { reason: StockMovementReason.SALE, orderId },
         ),
     );
 

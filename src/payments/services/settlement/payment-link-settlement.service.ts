@@ -188,8 +188,9 @@ export class PaymentLinkSettlementService {
     const sku = inventory.get(skuId);
     if (!sku) throw temporaryFailure('Payment Link SKU was not found');
 
+    // The movement of the stock names the order, so the order comes first.
     const orderId = await this.createOrder(transaction, session.id, sale, sku);
-    const transitions = await this.paidStock.take(transaction, lines);
+    const transitions = await this.paidStock.take(transaction, lines, orderId);
 
     return {
       orderId,

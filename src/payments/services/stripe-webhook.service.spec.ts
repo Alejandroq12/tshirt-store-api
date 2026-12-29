@@ -480,7 +480,15 @@ describe('StripeWebhookService', () => {
     expect(sql[2]?.values).toEqual([SKU_B_ID, SKU_A_ID]);
     const stockUpdates = rawWrites('product_skus');
     expect(stockUpdates).toHaveLength(1);
-    expect(stockUpdates[0].values).toEqual([SKU_B_ID, -1, SKU_A_ID, -2]);
+    expect(stockUpdates[0].values).toEqual([
+      SKU_B_ID,
+      -1,
+      SKU_A_ID,
+      -2,
+      'SALE',
+      ORDER_ID,
+      null,
+    ]);
     const cartUpdates = rawWrites('cart_items');
     expect(cartUpdates).toHaveLength(1);
     expect(cartUpdates[0].strings.join('')).toContain('updated_at = now()');
@@ -1042,6 +1050,13 @@ describe('StripeWebhookService', () => {
     expect(orderCreate.mock.invocationCallOrder[0]).toBeLessThan(
       executeRaw.mock.invocationCallOrder[0],
     );
+    expect(rawWrites('product_skus')[0].values).toEqual([
+      SKU_A_ID,
+      -2,
+      'SALE',
+      ORDER_ID,
+      null,
+    ]);
     expect(orderCreate.mock.invocationCallOrder[0]).toBeLessThan(
       evaluateStockCycle.mock.invocationCallOrder[0],
     );
