@@ -9,6 +9,7 @@ import { createTestApp } from './support/create-test-app';
 import { truncateAll } from './support/database';
 import {
   createClient,
+  createManager,
   createProductWithSku,
   KNOWN_PASSWORD,
 } from './support/fixtures';
@@ -22,6 +23,12 @@ const stripeIntent = (id: string, status = 'requires_payment_method') => ({
   status,
   client_secret: `${id}_secret_test`,
 });
+
+const amountTooSmall = () =>
+  Object.assign(new Error('Amount must be at least $0.50 usd'), {
+    type: 'StripeInvalidRequestError',
+    code: 'amount_too_small',
+  });
 
 describe('Paying an order after losing the first answer (e2e)', () => {
   const stripe = fakeStripe();
@@ -190,5 +197,46 @@ describe('Paying an order after losing the first answer (e2e)', () => {
 
     await pay(token, orderId).expect(502);
     await pay(token, orderId).expect(200);
+  });
+
+  it('refuses an order whose total Stripe does not charge and keeps it pending', async () => {
+    const { token, orderId } = await placeOrder('0.05');
+    createPaymentIntent.mockRejectedValue(amountTooSmall());
+
+    const response = await pay(token, orderId).expect(409);
+
+    expect(response.body).toEqual({
+      type: 'urn:tshirt-store:problem:amount-not-chargeable',
+      title: 'Amount cannot be charged',
+      status: 409,
+      instance: '/v1/payment-intents',
+    });
+    await expect(orderRow(orderId)).resolves.toMatchObject({
+      status: OrderStatus.PENDING,
+      stripePaymentIntentId: null,
+    });
+  });
+
+  it('refuses a Payment Link whose total Stripe does not charge', async () => {
+    const token = await login(await createManager(prisma));
+    const { sku } = await createProductWithSku(prisma, {
+      isActive: true,
+      price: '0.05',
+    });
+    stripe.createPaymentLink.mockRejectedValue(amountTooSmall());
+
+    const response = await request(app.getHttpServer())
+      .post('/v1/payment-links')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ skuId: sku.id, quantity: 2 })
+      .expect(409);
+
+    expect(response.body).toEqual({
+      type: 'urn:tshirt-store:problem:amount-not-chargeable',
+      title: 'Amount cannot be charged',
+      status: 409,
+      instance: '/v1/payment-links',
+    });
+    await expect(prisma.paymentLink.count()).resolves.toBe(0);
   });
 });
