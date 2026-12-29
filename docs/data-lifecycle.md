@@ -202,8 +202,7 @@ operation; it does not expose a DELETE unlike operation.
   settle, and `error_message` holds the reason. Whether to refund it, fix the
   data or retry it is that person's decision, so nothing is refunded here.
 - Goes to review at once, because no retry can change it: an amount or currency
-  other than the order's, a Payment Link total that does not divide by the
-  quantity, an event with incomplete payment data, and an order that can no
+  other than the order's, a Payment Link total other than the one of the link, an event with incomplete payment data, and an order that can no
   longer be paid with that intent.
 - Retried for 24 hours, counted from the date of the Stripe event, and then sent
   to review: a Payment Link buyer with no client account, who may still sign
@@ -276,21 +275,34 @@ operation; it does not expose a DELETE unlike operation.
 
 ## Payment Links
 
-- A Payment Link is live when its product is active, the product is not
-  retired, and its SKU's stock is at least the link's quantity. This is the
-  contract's rule for a purchasable SKU, applied to the link's fixed quantity.
-- `payment_links.stripe_active` holds the last state Stripe confirmed. A new
-  link starts `true`, because Stripe creates it active.
+- A Payment Link sells a fixed quantity of one SKU at the price the SKU had when
+  the link was created. `payment_links.unit_price` keeps that price.
+- A link is live when no manager switched it off, its product is active and not
+  retired, its SKU's stock is at least the link's quantity, and the SKU still
+  costs `unit_price`. When any of these stops being true the link is turned off
+  at Stripe; when all of them hold again it is turned on, unless a manager
+  switched it off.
+- `disabled_at` is when a manager switched it off with `updatePaymentLink`.
+  Repeating the request keeps the first time. Switching it on clears the column
+  and leaves the rest of the rule in charge.
+- `payment_links.stripe_active` holds the last state Stripe confirmed; the API
+  returns it as `active`. A new link starts `true`, because Stripe creates it
+  active.
+- A change of a SKU's price or stock, of a product's status, or of the switch
+  enqueues the links it affects once it is stored. The request never waits for
+  Stripe and never fails because of it.
 - The reconciliation scan, every 30 s, selects the links whose stored state
-  differs from the rule and enqueues one job per link. The job reads the
-  product and the stock again, sets the link active or inactive at Stripe, and
-  only then stores the new state. If Stripe fails, the row is unchanged and a
-  later scan selects it again.
-- The rule works both ways: a link turned off is turned on again once its
-  product is active again or its stock covers the quantity.
-- No endpoint changes a link's state, and the product and SKU endpoints never
-  call Stripe. Between the change and the next scan a link can still be paid;
-  the webhook rechecks the product and the stock and refunds such a payment.
+  differs from the rule and enqueues one job per link. It covers what no request
+  enqueues, such as the last units sold, and what did not reach Redis. The job
+  reads the link again, sets it active or inactive at Stripe, and only then
+  stores the new state. If Stripe fails, the row is unchanged and a later scan
+  selects it again.
+- Until the job finishes a link can still be paid. The webhook rechecks the
+  product and the stock and refunds a sale it cannot serve. A buyer who paid the
+  price they saw gets the order, whatever the SKU costs now. A total other than
+  `unit_price` times the quantity goes to review.
+- A link created before `unit_price` existed has none. It keeps selling at the
+  price Stripe holds, and only a manager can stop it for its price.
 
 ## Sessions and passwords
 
