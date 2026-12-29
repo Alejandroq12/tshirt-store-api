@@ -10,11 +10,7 @@ import {
 import type { EnvironmentVariables } from '../../../config/env.validation';
 import { StockLedgerService } from '../../../notifications/stock-cycle/stock-ledger.service';
 import { referencedId } from './event-payment';
-import {
-  type InventorySku,
-  PaidStockService,
-  type StockMutation,
-} from './paid-stock.service';
+import { type InventorySku, PaidStockService } from './paid-stock.service';
 import {
   FinalPaymentFailure,
   mismatchFailure,
@@ -182,24 +178,22 @@ export class PaymentLinkSettlementService {
       (await this.refundedSession(transaction, session));
     if (settled) return settled;
 
-    let stock: StockMutation;
+    let inventory: Map<string, InventorySku>;
     try {
-      stock = await this.paidStock.take(transaction, lines);
+      inventory = await this.paidStock.check(transaction, lines);
     } catch (error) {
       if (!(error instanceof FinalPaymentFailure)) throw error;
       return this.settleForRefund(session, error);
     }
-    const sku = stock.inventory.get(skuId);
+    const sku = inventory.get(skuId);
     if (!sku) throw temporaryFailure('Payment Link SKU was not found');
 
     const orderId = await this.createOrder(transaction, session.id, sale, sku);
+    const transitions = await this.paidStock.take(transaction, lines);
 
     return {
       orderId,
-      notificationIds: await this.ledger.evaluate(
-        transaction,
-        stock.transitions,
-      ),
+      notificationIds: await this.ledger.evaluate(transaction, transitions),
     };
   }
 

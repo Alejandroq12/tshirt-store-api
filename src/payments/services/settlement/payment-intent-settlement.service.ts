@@ -8,7 +8,7 @@ import { toMinorUnits } from '../../../common/money/minor-units';
 import type { EnvironmentVariables } from '../../../config/env.validation';
 import { StockLedgerService } from '../../../notifications/stock-cycle/stock-ledger.service';
 import { orderIdOf } from './event-payment';
-import { PaidStockService, type StockMutation } from './paid-stock.service';
+import { PaidStockService } from './paid-stock.service';
 import {
   FinalPaymentFailure,
   mismatchFailure,
@@ -178,9 +178,8 @@ export class PaymentIntentSettlementService {
     paidAt: Date,
   ): Promise<ProcessedPayment> {
     await this.paidStock.lock(transaction, order.items);
-    let stock: StockMutation;
     try {
-      stock = await this.paidStock.take(transaction, order.items);
+      await this.paidStock.check(transaction, order.items);
     } catch (error) {
       if (!(error instanceof FinalPaymentFailure)) throw error;
       return this.cancelForRefund(
@@ -191,6 +190,7 @@ export class PaymentIntentSettlementService {
       );
     }
 
+    const transitions = await this.paidStock.take(transaction, order.items);
     await this.updatePendingOrder(transaction, order.id, paymentIntentId, {
       status: OrderStatus.PAID,
       stripePaymentIntentId: paymentIntentId,
@@ -200,10 +200,7 @@ export class PaymentIntentSettlementService {
 
     return {
       orderId: order.id,
-      notificationIds: await this.ledger.evaluate(
-        transaction,
-        stock.transitions,
-      ),
+      notificationIds: await this.ledger.evaluate(transaction, transitions),
     };
   }
 

@@ -1040,6 +1040,9 @@ describe('StripeWebhookService', () => {
     expect(rawWrites('cart_items')).toEqual([]);
     expect(cartItemDeleteMany).not.toHaveBeenCalled();
     expect(orderCreate.mock.invocationCallOrder[0]).toBeLessThan(
+      executeRaw.mock.invocationCallOrder[0],
+    );
+    expect(orderCreate.mock.invocationCallOrder[0]).toBeLessThan(
       evaluateStockCycle.mock.invocationCallOrder[0],
     );
   });
