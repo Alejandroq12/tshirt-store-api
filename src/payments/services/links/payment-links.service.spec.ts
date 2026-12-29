@@ -126,6 +126,7 @@ describe('PaymentLinksService', () => {
       data: {
         skuId: SKU_ID,
         quantity: 2,
+        unitPrice: new Prisma.Decimal('19.99'),
         stripePaymentLinkId: 'plink_1',
         url: 'https://buy.stripe.com/test',
         createdBy: MANAGER.id,

@@ -64,6 +64,7 @@ export class PaymentLinksService {
     const link = await this.saveLink(stripeLink, {
       skuId: sku.id,
       quantity: input.quantity,
+      unitPrice: sku.price,
       createdBy: user.id,
     });
 
@@ -113,7 +114,7 @@ export class PaymentLinksService {
 
   private async saveLink(
     stripeLink: Stripe.PaymentLink,
-    link: Pick<PaymentLink, 'skuId' | 'quantity' | 'createdBy'>,
+    link: Pick<PaymentLink, 'skuId' | 'quantity' | 'unitPrice' | 'createdBy'>,
   ): Promise<PaymentLink> {
     try {
       return await this.prisma.paymentLink.create({
