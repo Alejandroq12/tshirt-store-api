@@ -1,5 +1,5 @@
 import type { INestApplication } from '@nestjs/common';
-import type { User } from '@prisma/client';
+import { OrderStatus, type User } from '@prisma/client';
 import request from 'supertest';
 import type { App } from 'supertest/types';
 
@@ -10,12 +10,14 @@ import { PrismaService } from '../src/prisma/prisma.service';
 import { createTestApp } from './support/create-test-app';
 import { truncateAll } from './support/database';
 import {
+  createClient,
   createManager,
   createProductWithSku,
   KNOWN_PASSWORD,
 } from './support/fixtures';
 import { runScan, settleQueues } from './support/queues';
 import { resetRateLimit } from './support/rate-limit';
+import { checkoutSessionEvent, postStripeEvent } from './support/stripe-events';
 import { fakeStripe } from './support/stripe-fake';
 
 interface LinkBody {
@@ -137,5 +139,50 @@ describe('Payment Links (e2e)', () => {
     await scan();
 
     expect(setPaymentLinkActive).not.toHaveBeenCalled();
+  });
+
+  it('serves a buyer who paid the price they saw, after it changed', async () => {
+    const buyer = await createClient(prisma);
+    const { sku } = await linkedSku();
+    await updateSku(sku.id, { price: '40.00' }).expect(200);
+
+    await postStripeEvent(
+      app,
+      checkoutSessionEvent(buyer.email, 'pi_link'),
+    ).expect(204);
+
+    const order = await prisma.order.findFirstOrThrow({
+      include: { items: true },
+    });
+    expect(order).toMatchObject({
+      clientId: buyer.id,
+      status: OrderStatus.PAID,
+    });
+    expect(order.totalAmount.toFixed(2)).toBe('50.00');
+    expect(order.items[0].unitPrice.toFixed(2)).toBe('25.00');
+  });
+
+  it('sends a sale at another total to review without touching the stock', async () => {
+    const buyer = await createClient(prisma);
+    const { sku } = await linkedSku();
+    const event = checkoutSessionEvent(buyer.email, 'pi_link');
+    event.data.object.amount_total = 4000;
+
+    await postStripeEvent(app, event).expect(204);
+
+    const stored = await prisma.stripeWebhookEvent.findUniqueOrThrow({
+      where: { stripeEventId: event.id },
+    });
+    expect(stored).toMatchObject({
+      processedAt: null,
+      errorMessage:
+        'Checkout Session total is not the total of the Payment Link',
+    });
+    expect(stored.reviewRequiredAt).toBeInstanceOf(Date);
+    await expect(prisma.order.count()).resolves.toBe(0);
+    await expect(
+      prisma.productSku.findUniqueOrThrow({ where: { id: sku.id } }),
+    ).resolves.toMatchObject({ stockQuantity: 5 });
+    expect(stripe.refundPaymentIntent).not.toHaveBeenCalled();
   });
 });
