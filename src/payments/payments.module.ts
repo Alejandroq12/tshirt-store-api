@@ -12,6 +12,7 @@ import { PaymentIntentsController } from './payment-intents.controller';
 import { PaymentLinksController } from './payment-links.controller';
 import { PaymentLinkAvailabilityService } from './services/payment-link-availability.service';
 import { PaymentIntentsService } from './services/intents/payment-intents.service';
+import { PaymentLinkRefreshService } from './services/links/payment-link-refresh.service';
 import { PaymentLinksService } from './services/links/payment-links.service';
 import { OrderRefundService } from './services/settlement/order-refund.service';
 import { PaidStockService } from './services/settlement/paid-stock.service';
@@ -27,8 +28,11 @@ class PaymentsAbilityRegistrar implements OnModuleInit {
 
   onModuleInit(): void {
     this.abilities.register((user, { can }) => {
-      if (user.role === UserRole.MANAGER) can('create', 'PaymentLink');
       if (user.role === UserRole.CLIENT) can('create', 'PaymentIntent');
+      if (user.role !== UserRole.MANAGER) return;
+      can('create', 'PaymentLink');
+      can('read', 'PaymentLink');
+      can('update', 'PaymentLink');
     });
   }
 }
@@ -43,6 +47,7 @@ class PaymentsAbilityRegistrar implements OnModuleInit {
   providers: [
     PaymentIntentsService,
     PaymentLinksService,
+    PaymentLinkRefreshService,
     PaymentLinkAvailabilityService,
     StripeWebhookService,
     PaidStockService,
@@ -55,6 +60,11 @@ class PaymentsAbilityRegistrar implements OnModuleInit {
     PaymentRefundWorker,
     PaymentsAbilityRegistrar,
   ],
-  exports: [OrderRefundService, StripeClient, StripeWebhookService],
+  exports: [
+    OrderRefundService,
+    PaymentLinkRefreshService,
+    StripeClient,
+    StripeWebhookService,
+  ],
 })
 export class PaymentsModule {}

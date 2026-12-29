@@ -418,6 +418,8 @@ Table payment_links {
   url varchar(500) [not null]
   created_by uuid [not null]
   stripe_active boolean [not null, default: true]
+  unit_price decimal(10,2)
+  disabled_at timestamptz
   created_at timestamptz [not null, default: `now()`]
 
   Indexes {
@@ -433,6 +435,9 @@ Table payment_links {
     active, not retired, SKU stock covers the quantity) and a sync job sets the
     link at Stripe before storing the new value. The webhook still revalidates
     the product and the stock when the payment completes.
+    unit_price is the price Stripe charges per unit. It is null for links made
+    before the column existed. disabled_at is when a manager switched the link
+    off; it stays off until a manager switches it on.
 
     CHECK chk_payment_links_quantity is in constraints.sql.
   '''

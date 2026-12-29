@@ -9,6 +9,7 @@ import { Prisma } from '@prisma/client';
 
 import type { SessionPrincipal } from '../../../auth/types/session-principal';
 import type { EnvironmentVariables } from '../../../config/env.validation';
+import type { PaymentLinkSyncProducer } from '../../../notifications/payment-link-sync/payment-link-sync.producer';
 import type { PrismaService } from '../../../prisma/prisma.service';
 import { PaymentLinksService } from './payment-links.service';
 import type { StripeClient } from '../stripe.client';
@@ -42,19 +43,32 @@ const skuFixture = (overrides: Record<string, unknown> = {}) => ({
 describe('PaymentLinksService', () => {
   const skuFindUnique = jest.fn();
   const paymentLinkCreate = jest.fn();
+  const paymentLinkFindMany = jest.fn();
+  const paymentLinkCount = jest.fn();
+  const paymentLinkUpdateMany = jest.fn();
+  const paymentLinkFindUnique = jest.fn();
+  const enqueueSync = jest.fn();
   const orderCreate = jest.fn();
   const createPaymentLink = jest.fn();
   const setPaymentLinkActive = jest.fn();
   const prisma = {
     productSku: { findUnique: skuFindUnique },
-    paymentLink: { create: paymentLinkCreate },
+    paymentLink: {
+      create: paymentLinkCreate,
+      findMany: paymentLinkFindMany,
+      count: paymentLinkCount,
+      updateMany: paymentLinkUpdateMany,
+      findUnique: paymentLinkFindUnique,
+    },
+    $transaction: (reads: Promise<unknown>[]) => Promise.all(reads),
     order: { create: orderCreate },
   } as unknown as PrismaService;
   const stripe = {
     createPaymentLink,
     setPaymentLinkActive,
   } as unknown as StripeClient;
-  const service = new PaymentLinksService(prisma, stripe, {
+  const sync = { enqueue: enqueueSync } as unknown as PaymentLinkSyncProducer;
+  const service = new PaymentLinksService(prisma, stripe, sync, {
     get: () => 'USD',
   } as unknown as ConfigService<EnvironmentVariables, true>);
 
@@ -68,6 +82,9 @@ describe('PaymentLinksService', () => {
       stripePaymentLinkId: 'plink_1',
       url: 'https://buy.stripe.com/test',
       createdBy: MANAGER.id,
+      unitPrice: new Prisma.Decimal('19.99'),
+      stripeActive: true,
+      disabledAt: null,
       createdAt: NOW,
     });
     createPaymentLink.mockResolvedValue({
@@ -126,6 +143,7 @@ describe('PaymentLinksService', () => {
       data: {
         skuId: SKU_ID,
         quantity: 2,
+        unitPrice: new Prisma.Decimal('19.99'),
         stripePaymentLinkId: 'plink_1',
         url: 'https://buy.stripe.com/test',
         createdBy: MANAGER.id,
@@ -137,7 +155,11 @@ describe('PaymentLinksService', () => {
       id: LINK_ID,
       skuId: SKU_ID,
       quantity: 2,
+      unitPrice: '19.99',
+      currency: 'USD',
       url: 'https://buy.stripe.com/test',
+      active: true,
+      disabledAt: null,
       createdAt: NOW.toISOString(),
     });
   });
@@ -227,5 +249,58 @@ describe('PaymentLinksService', () => {
     );
     expect(JSON.stringify(logWarn.mock.calls)).not.toContain('sk_test_private');
     logWarn.mockRestore();
+  });
+
+  it('returns a page of links, newest first, with at most 100 of them', async () => {
+    const link = await (paymentLinkCreate() as Promise<{ id: string }>);
+    paymentLinkFindMany.mockResolvedValue([link]);
+    paymentLinkCount.mockResolvedValue(101);
+
+    await expect(service.list({ limit: 500, offset: 1 })).resolves.toEqual({
+      items: [expect.objectContaining({ id: LINK_ID, unitPrice: '19.99' })],
+      pagination: { limit: 100, offset: 1, total: 101 },
+    });
+    expect(paymentLinkFindMany).toHaveBeenCalledWith({
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      skip: 1,
+      take: 100,
+    });
+  });
+
+  describe('update', () => {
+    beforeEach(async () => {
+      paymentLinkUpdateMany.mockResolvedValue({ count: 1 });
+      paymentLinkFindUnique.mockResolvedValue(await paymentLinkCreate());
+    });
+
+    it('switches a link off only if it is on, and syncs it', async () => {
+      await expect(
+        service.update(LINK_ID, { disabled: true }),
+      ).resolves.toMatchObject({ id: LINK_ID });
+      expect(paymentLinkUpdateMany).toHaveBeenCalledWith({
+        where: { id: LINK_ID, disabledAt: null },
+        data: { disabledAt: expect.any(Date) as Date },
+      });
+      expect(enqueueSync.mock.calls).toEqual([[[LINK_ID]]]);
+    });
+
+    it('switches a link on only if it is off, and syncs it', async () => {
+      await service.update(LINK_ID, { disabled: false });
+
+      expect(paymentLinkUpdateMany).toHaveBeenCalledWith({
+        where: { id: LINK_ID, disabledAt: { not: null } },
+        data: { disabledAt: null },
+      });
+      expect(enqueueSync.mock.calls).toEqual([[[LINK_ID]]]);
+    });
+
+    it('answers 404 for a link that does not exist', async () => {
+      paymentLinkFindUnique.mockResolvedValue(null);
+
+      await expect(service.update(LINK_ID, { disabled: true })).rejects.toThrow(
+        NotFoundException,
+      );
+      expect(enqueueSync).not.toHaveBeenCalled();
+    });
   });
 });

@@ -7,10 +7,10 @@ translating them into code.
 
 ## 1. Before writing the first line
 
-### NestJS's default `ValidationPipe` breaks 28 of the 33 operations
+### NestJS's default `ValidationPipe` breaks 30 of the 35 operations
 
 NestJS returns `400` when validation fails. The contract documents `422` for
-28 of the 33 operations. Without this configuration, almost the entire contract
+30 of the 35 operations. Without this configuration, almost the entire contract
 is contradicted by the first request with an invalid payload.
 
 ```ts
@@ -90,6 +90,11 @@ already in review, because nobody was told about them.
 `20261226010000_stripe_event_review_settlement` adds the three settlement
 columns of `stripe_webhook_events`, the twenty-first CHECK constraint,
 `chk_webhook_review`, and the fifteenth partial index, `idx_webhook_review`.
+
+`20261229000000_payment_link_price` adds only the nullable
+`payment_links.unit_price` column, so the counts above are unchanged.
+`20261229010000_payment_link_switch` adds only the nullable
+`payment_links.disabled_at` column.
 
 ### Composite foreign keys in Prisma
 

@@ -4,6 +4,7 @@ import { validateSync } from 'class-validator';
 import {
   PaymentIntentCreateRequest,
   PaymentLinkCreateRequest,
+  PaymentLinkUpdateRequest,
 } from './payments.dto';
 
 const ORDER_ID = 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1';
@@ -76,4 +77,23 @@ describe('PaymentLinkCreateRequest quantity', () => {
       'quantity',
     ]);
   });
+});
+
+describe('PaymentLinkUpdateRequest', () => {
+  it.each([true, false])('accepts disabled: %s', (disabled) => {
+    const input = plainToInstance(PaymentLinkUpdateRequest, { disabled });
+
+    expect(validateSync(input)).toHaveLength(0);
+  });
+
+  it.each([{}, { disabled: null }, { disabled: 'true' }])(
+    'rejects %j',
+    (body) => {
+      const input = plainToInstance(PaymentLinkUpdateRequest, body);
+
+      expect(validateSync(input).map((error) => error.property)).toEqual([
+        'disabled',
+      ]);
+    },
+  );
 });

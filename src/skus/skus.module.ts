@@ -4,6 +4,7 @@ import { UserRole } from '@prisma/client';
 import { AuthorizationModule } from '../authorization/authorization.module';
 import { CaslAbilityFactory } from '../authorization/casl-ability.factory';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { PaymentsModule } from '../payments/payments.module';
 import { PrismaModule } from '../prisma/prisma.module';
 import { SkusController } from './skus.controller';
 import { SkusService } from './services/skus.service';
@@ -22,7 +23,12 @@ class SkusAbilityRegistrar implements OnModuleInit {
 }
 
 @Module({
-  imports: [AuthorizationModule, NotificationsModule, PrismaModule],
+  imports: [
+    AuthorizationModule,
+    NotificationsModule,
+    PaymentsModule,
+    PrismaModule,
+  ],
   controllers: [SkusController],
   providers: [SkusService, SkusAbilityRegistrar],
 })

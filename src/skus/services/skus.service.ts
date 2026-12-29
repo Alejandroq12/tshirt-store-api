@@ -11,6 +11,7 @@ import type { EnvironmentVariables } from '../../config/env.validation';
 import { IMAGE_INCLUDE, imageResponse } from '../../images/image-response';
 import { StockLedgerService } from '../../notifications/stock-cycle/stock-ledger.service';
 import { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
+import { PaymentLinkRefreshService } from '../../payments/services/links/payment-link-refresh.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ON_SALE } from '../../products/on-sale';
 import { skuImages, skuSummary } from '../sku-response';
@@ -61,6 +62,7 @@ export class SkusService {
     private readonly prisma: PrismaService,
     private readonly ledger: StockLedgerService,
     private readonly notifications: StockNotificationProducer,
+    private readonly paymentLinks: PaymentLinkRefreshService,
     config: ConfigService<EnvironmentVariables, true>,
   ) {
     this.currency = config.get('STORE_CURRENCY', { infer: true });
@@ -178,6 +180,9 @@ export class SkusService {
     });
 
     await this.notifications.enqueue(result.notificationIds);
+    if (input.price !== undefined || input.stockQuantity !== undefined) {
+      await this.paymentLinks.refresh(result.sku.productId);
+    }
     return this.skuResponse(result.sku);
   }
 

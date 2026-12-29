@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import type { Job } from 'bullmq';
 
 import type { StripeClient } from '../../payments/services/stripe.client';
@@ -20,12 +21,20 @@ const storedLink = ({
   stockQuantity = 5,
   isActive = true,
   deletedAt = null as Date | null,
+  price = '25.00',
+  disabledAt = null as Date | null,
 } = {}) => ({
   id: LINK_ID,
   stripePaymentLinkId: 'plink_1',
   stripeActive,
   quantity,
-  sku: { stockQuantity, product: { isActive, deletedAt } },
+  unitPrice: new Prisma.Decimal('25.00'),
+  disabledAt,
+  sku: {
+    price: new Prisma.Decimal(price),
+    stockQuantity,
+    product: { isActive, deletedAt },
+  },
 });
 
 describe('PaymentLinkSyncWorker', () => {
@@ -52,6 +61,8 @@ describe('PaymentLinkSyncWorker', () => {
     ['an inactive product', { isActive: false }],
     ['a retired product', { deletedAt: new Date() }],
     ['stock below the quantity', { stockQuantity: 1 }],
+    ['a new price', { price: '40.00' }],
+    ['a link a manager switched off', { disabledAt: new Date() }],
   ])(
     'turns the link off at Stripe and then stores it for %s',
     async (_case, state) => {

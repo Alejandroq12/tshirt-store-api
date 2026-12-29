@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 
 import type { SessionPrincipal } from '../../auth/types/session-principal';
 import type { EnvironmentVariables } from '../../config/env.validation';
+import type { PaymentLinkRefreshService } from '../../payments/services/links/payment-link-refresh.service';
 import type { PrismaService } from '../../prisma/prisma.service';
 import { ProductStatus } from '../products.dto';
 import { ProductsService } from './products.service';
@@ -78,9 +79,16 @@ describe('ProductsService', () => {
     $transaction: transaction,
     $queryRaw: queryRaw,
   } as unknown as PrismaService;
-  const service = new ProductsService(prisma, {
-    get: () => 'USD',
-  } as unknown as ConfigService<EnvironmentVariables, true>);
+  const refreshPaymentLinks = jest.fn();
+  const service = new ProductsService(
+    prisma,
+    {
+      refresh: refreshPaymentLinks,
+    } as unknown as PaymentLinkRefreshService,
+    {
+      get: () => 'USD',
+    } as unknown as ConfigService<EnvironmentVariables, true>,
+  );
 
   beforeAll(() => {
     jest.useFakeTimers();
@@ -593,6 +601,18 @@ describe('ProductsService', () => {
     expect(inactive.status).toBe(ProductStatus.INACTIVE);
     expect(retired.status).toBe(ProductStatus.RETIRED);
     expect(retired.retiredAt).toBe(NOW.toISOString());
+    expect(refreshPaymentLinks.mock.calls).toEqual([
+      [PRODUCT.id],
+      [PRODUCT.id],
+    ]);
+  });
+
+  it('refreshes no Payment Link when the status is not sent', async () => {
+    productUpdate.mockResolvedValue({ ...PRODUCT, name: 'Renamed' });
+
+    await service.update(PRODUCT.id, { name: 'Renamed' });
+
+    expect(refreshPaymentLinks).not.toHaveBeenCalled();
   });
 
   it('keeps retirement terminal while allowing field edits', async () => {

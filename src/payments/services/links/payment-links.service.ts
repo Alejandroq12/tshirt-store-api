@@ -11,14 +11,24 @@ import type Stripe from 'stripe';
 
 import type { SessionPrincipal } from '../../../auth/types/session-principal';
 import { toMinorUnits } from '../../../common/money/minor-units';
+import { pageSize } from '../../../common/pagination/page-size';
 import type { EnvironmentVariables } from '../../../config/env.validation';
 import { providerErrorLog } from '../../../logging/provider-error';
+import { PaymentLinkSyncProducer } from '../../../notifications/payment-link-sync/payment-link-sync.producer';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { isOnSale } from '../../../products/on-sale';
-import { PaymentLinkCreateRequest } from '../../payments.dto';
+import {
+  ListPaymentLinksQuery,
+  PaymentLinkCreateRequest,
+  PaymentLinkUpdateRequest,
+} from '../../payments.dto';
 import { amountNotChargeable } from '../amount-not-chargeable';
 import { isAmountRefused, StripeClient } from '../stripe.client';
-import type { PaymentLinkResponse } from '../../types/payments.types';
+import { paymentLinkResponse } from './payment-link-response';
+import type {
+  PaymentLinkPageResponse,
+  PaymentLinkResponse,
+} from '../../types/payments.types';
 
 const SKU_FOR_LINK_SELECT = {
   id: true,
@@ -43,6 +53,7 @@ export class PaymentLinksService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly stripe: StripeClient,
+    private readonly sync: PaymentLinkSyncProducer,
     config: ConfigService<EnvironmentVariables, true>,
   ) {
     this.currency = config.get('STORE_CURRENCY', { infer: true });
@@ -64,16 +75,50 @@ export class PaymentLinksService {
     const link = await this.saveLink(stripeLink, {
       skuId: sku.id,
       quantity: input.quantity,
+      unitPrice: sku.price,
       createdBy: user.id,
     });
 
+    return paymentLinkResponse(link, this.currency);
+  }
+
+  async list({
+    limit: requested,
+    offset,
+  }: ListPaymentLinksQuery): Promise<PaymentLinkPageResponse> {
+    const limit = pageSize(requested);
+    const [links, total] = await this.prisma.$transaction([
+      this.prisma.paymentLink.findMany({
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: offset,
+        take: limit,
+      }),
+      this.prisma.paymentLink.count(),
+    ]);
+
     return {
-      id: link.id,
-      skuId: link.skuId,
-      quantity: link.quantity,
-      url: link.url,
-      createdAt: link.createdAt.toISOString(),
+      items: links.map((link) => paymentLinkResponse(link, this.currency)),
+      pagination: { limit, offset, total },
     };
+  }
+
+  async update(
+    id: string,
+    { disabled }: PaymentLinkUpdateRequest,
+  ): Promise<PaymentLinkResponse> {
+    // Matches only a link in the other state, so switching off a link that is
+    // off keeps the time of the first one.
+    await this.prisma.paymentLink.updateMany({
+      where: { id, disabledAt: disabled ? null : { not: null } },
+      data: { disabledAt: disabled ? new Date() : null },
+    });
+    const link = await this.prisma.paymentLink.findUnique({ where: { id } });
+    if (!link) throw new NotFoundException();
+
+    // The job compares the link with the whole rule. If it does not reach Redis,
+    // the reconciliation scan finds the same link.
+    await this.sync.enqueue([link.id]);
+    return paymentLinkResponse(link, this.currency);
   }
 
   private async createStripeLink(
@@ -113,7 +158,7 @@ export class PaymentLinksService {
 
   private async saveLink(
     stripeLink: Stripe.PaymentLink,
-    link: Pick<PaymentLink, 'skuId' | 'quantity' | 'createdBy'>,
+    link: Pick<PaymentLink, 'skuId' | 'quantity' | 'unitPrice' | 'createdBy'>,
   ): Promise<PaymentLink> {
     try {
       return await this.prisma.paymentLink.create({

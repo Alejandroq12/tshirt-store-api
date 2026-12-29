@@ -41,7 +41,8 @@ drops and recreates `idx_stock_notice_pending`, then
 column and no SQL-only object, then `..._stripe_event_refund_email`, then
 `..._stripe_event_review_alert`, then `..._stripe_event_refund_check`,
 then `..._order_cancellation_alert`, then
-`..._stripe_event_review_settlement`.
+`..._stripe_event_review_settlement`, then `..._payment_link_price` and
+`..._payment_link_switch`, which add one column each and no SQL-only object.
 `prisma migrate deploy` follows that order in CI and in production.
 
 ## Two things that must not be broken

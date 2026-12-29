@@ -42,6 +42,7 @@ Manager flow:
 6. Read all orders and move them `paid` → `processing` → `shipped`.
 7. Create a Payment Link for one SKU and quantity. The order exists only after
    Stripe reports payment; the buyer is matched to a client by checkout email.
+   The link stops selling when the price changes or the manager switches it off.
 8. Get an email about each payment that needs a person, then try it again or
    settle it with a note about what was done.
 
@@ -178,7 +179,7 @@ src/
   bootstrap.ts     configureApp() — shared by main.ts and the e2e harness
   main.ts          NestFactory, listen, and a startup-failure handler
 test/              *.e2e-spec.ts plus support/ helpers
-api/openapi.yaml   the contract — 33 operations
+api/openapi.yaml   the contract — 35 operations
 docs/              architecture, data lifecycle, implementation notes, DBML
 mcp/               the contract MCP server used by this repository's tooling
 ```
