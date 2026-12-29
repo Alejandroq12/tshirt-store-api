@@ -42,6 +42,17 @@ export class SkusController {
     @Body() input: UpdateSkuRequest,
   ): Promise<SkuResponse> {
     if (
+      input.expectedStockQuantity !== undefined &&
+      input.stockQuantity === undefined
+    ) {
+      throw new ValidationProblemException([
+        {
+          field: 'expectedStockQuantity',
+          message: 'expectedStockQuantity needs stockQuantity.',
+        },
+      ]);
+    }
+    if (
       input.skuCode === undefined &&
       input.size === undefined &&
       input.color === undefined &&

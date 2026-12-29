@@ -103,13 +103,32 @@ describe('SkusController', () => {
     expect(skus.update).not.toHaveBeenCalled();
   });
 
+  it('rejects an expected stock without the stock that was counted', () => {
+    let problem: unknown;
+    try {
+      void controller.updateSku(
+        { skuId: SKU.id },
+        { price: '0.01', expectedStockQuantity: 4 },
+      );
+    } catch (error) {
+      problem = (error as ValidationProblemException).problem;
+    }
+
+    expect(problem).toMatchObject({
+      status: 422,
+      errors: [{ field: 'expectedStockQuantity' }],
+    });
+    expect(skus.update).not.toHaveBeenCalled();
+  });
+
   it.each([
     { skuCode: SKU.skuCode },
     { size: SKU.size },
     { color: SKU.color },
     { price: '0.01' },
     { stockQuantity: 0 },
-  ])('accepts a single-field update as non-empty: %p', async (update) => {
+    { stockQuantity: 0, expectedStockQuantity: 0 },
+  ])('accepts an update as non-empty: %p', async (update) => {
     await controller.updateSku({ skuId: SKU.id }, update);
 
     expect(skus.update).toHaveBeenCalledWith(SKU.id, update);

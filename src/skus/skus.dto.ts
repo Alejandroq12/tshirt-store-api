@@ -79,4 +79,11 @@ export class UpdateSkuRequest {
   @Min(0)
   @Max(INT4_MAX)
   stockQuantity?: number;
+
+  // The stock the manager saw when counting.
+  @OptionalProperty()
+  @IsInt()
+  @Min(0)
+  @Max(INT4_MAX)
+  expectedStockQuantity?: number;
 }
