@@ -1450,7 +1450,11 @@ paths:
                 id: 99999999-9999-4999-8999-999999999991
                 skuId: bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1
                 quantity: 1
+                unitPrice: '19.99'
+                currency: USD
                 url: https://buy.stripe.com/example
+                active: true
+                disabledAt: null
                 createdAt: '2026-08-26T14:50:00Z'
         '401':
           $ref: '#/components/responses/Unauthorized'
@@ -3079,7 +3083,18 @@ components:
     PaymentLink:
       type: object
       additionalProperties: false
-      required: [id, skuId, quantity, url, createdAt]
+      required:
+        [
+          id,
+          skuId,
+          quantity,
+          unitPrice,
+          currency,
+          url,
+          active,
+          disabledAt,
+          createdAt,
+        ]
       properties:
         id:
           type: string
@@ -3093,9 +3108,32 @@ components:
           type: integer
           minimum: 1
           readOnly: true
+        unitPrice:
+          description: >-
+            Price per unit the link charges, fixed when it was created. Null for
+            a link created before prices were stored.
+          oneOf:
+            - $ref: '#/components/schemas/Amount'
+            - type: 'null'
+          readOnly: true
+        currency:
+          $ref: '#/components/schemas/Currency'
         url:
           type: string
           format: uri
+          readOnly: true
+        active:
+          type: boolean
+          description: >-
+            Whether Stripe takes payments through the link, as it last confirmed.
+            It is off while a manager has it switched off, the product is not
+            active, the stock does not cover the quantity, or the SKU costs
+            something else. A change reaches Stripe in the background.
+          readOnly: true
+        disabledAt:
+          type: [string, 'null']
+          format: date-time
+          description: When a manager switched the link off; null while it is not.
           readOnly: true
         createdAt:
           type: string

@@ -18,6 +18,7 @@ import { isOnSale } from '../../../products/on-sale';
 import { PaymentLinkCreateRequest } from '../../payments.dto';
 import { amountNotChargeable } from '../amount-not-chargeable';
 import { isAmountRefused, StripeClient } from '../stripe.client';
+import { paymentLinkResponse } from './payment-link-response';
 import type { PaymentLinkResponse } from '../../types/payments.types';
 
 const SKU_FOR_LINK_SELECT = {
@@ -68,13 +69,7 @@ export class PaymentLinksService {
       createdBy: user.id,
     });
 
-    return {
-      id: link.id,
-      skuId: link.skuId,
-      quantity: link.quantity,
-      url: link.url,
-      createdAt: link.createdAt.toISOString(),
-    };
+    return paymentLinkResponse(link, this.currency);
   }
 
   private async createStripeLink(

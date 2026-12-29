@@ -105,6 +105,17 @@ describe('Payment Links (e2e)', () => {
   const linkRow = (id: string) =>
     prisma.paymentLink.findUniqueOrThrow({ where: { id } });
 
+  it('returns the price and the state of a new link', async () => {
+    const { link } = await linkedSku();
+
+    expect(link).toMatchObject({
+      unitPrice: '25.00',
+      currency: 'USD',
+      active: true,
+      disabledAt: null,
+    });
+  });
+
   it('stops selling at an old price and sells again if the price returns', async () => {
     const { sku, link } = await linkedSku();
 

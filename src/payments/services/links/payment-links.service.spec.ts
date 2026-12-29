@@ -68,6 +68,9 @@ describe('PaymentLinksService', () => {
       stripePaymentLinkId: 'plink_1',
       url: 'https://buy.stripe.com/test',
       createdBy: MANAGER.id,
+      unitPrice: new Prisma.Decimal('19.99'),
+      stripeActive: true,
+      disabledAt: null,
       createdAt: NOW,
     });
     createPaymentLink.mockResolvedValue({
@@ -138,7 +141,11 @@ describe('PaymentLinksService', () => {
       id: LINK_ID,
       skuId: SKU_ID,
       quantity: 2,
+      unitPrice: '19.99',
+      currency: 'USD',
       url: 'https://buy.stripe.com/test',
+      active: true,
+      disabledAt: null,
       createdAt: NOW.toISOString(),
     });
   });
