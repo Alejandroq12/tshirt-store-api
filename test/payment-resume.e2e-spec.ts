@@ -1,0 +1,131 @@
+import type { INestApplication } from '@nestjs/common';
+import { OrderStatus, type User } from '@prisma/client';
+import request from 'supertest';
+import type { App } from 'supertest/types';
+
+import { QUEUE_NAMES } from '../src/notifications/notifications.module';
+import { PrismaService } from '../src/prisma/prisma.service';
+import { createTestApp } from './support/create-test-app';
+import { truncateAll } from './support/database';
+import {
+  createClient,
+  createProductWithSku,
+  KNOWN_PASSWORD,
+} from './support/fixtures';
+import { settleQueues } from './support/queues';
+import { resetRateLimit } from './support/rate-limit';
+import { paymentIntentEvent, postStripeEvent } from './support/stripe-events';
+import { fakeStripe } from './support/stripe-fake';
+
+const stripeIntent = (id: string, status = 'requires_payment_method') => ({
+  id,
+  status,
+  client_secret: `${id}_secret_test`,
+});
+
+describe('Paying an order after losing the first answer (e2e)', () => {
+  const stripe = fakeStripe();
+  const { createPaymentIntent, retrievePaymentIntent } = stripe;
+  let app: INestApplication<App>;
+  let prisma: PrismaService;
+
+  beforeAll(async () => {
+    app = (await createTestApp({
+      mail: { send: jest.fn() },
+      stripe,
+    })) as INestApplication<App>;
+    prisma = app.get(PrismaService);
+  });
+
+  beforeEach(async () => {
+    await truncateAll(prisma);
+    resetRateLimit(app);
+    jest.resetAllMocks();
+    createPaymentIntent.mockResolvedValue(stripeIntent('pi_first'));
+    retrievePaymentIntent.mockResolvedValue(stripeIntent('pi_first'));
+  });
+
+  // A job still running would deadlock with the truncate of the next test.
+  afterEach(() => settleQueues(app, ...QUEUE_NAMES));
+
+  afterAll(async () => {
+    await truncateAll(prisma);
+    await app.close();
+  });
+
+  const login = async (user: User): Promise<string> => {
+    const response = await request(app.getHttpServer())
+      .post('/v1/auth/login')
+      .send({ email: user.email, password: KNOWN_PASSWORD })
+      .expect(200);
+
+    return (response.body as { accessToken: string }).accessToken;
+  };
+
+  // Two units, so the payment is twice the price.
+  const placeOrder = async (price = '19.99') => {
+    const token = await login(await createClient(prisma));
+    const { sku } = await createProductWithSku(prisma, {
+      isActive: true,
+      price,
+      stockQuantity: 10,
+    });
+    await request(app.getHttpServer())
+      .post('/v1/me/cart/items')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ skuId: sku.id, quantity: 2 })
+      .expect(201);
+    const response = await request(app.getHttpServer())
+      .post('/v1/orders')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(201);
+
+    return { token, sku, orderId: (response.body as { id: string }).id };
+  };
+
+  const pay = (token: string, orderId: string) =>
+    request(app.getHttpServer())
+      .post('/v1/payment-intents')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ orderId });
+
+  const orderRow = (id: string) =>
+    prisma.order.findUniqueOrThrow({ where: { id } });
+
+  it('gives the same answer again, and that payment pays the order', async () => {
+    const { token, orderId } = await placeOrder();
+
+    const first = await pay(token, orderId).expect(201);
+    await pay(token, orderId).expect(200, first.body as object);
+    expect(createPaymentIntent).toHaveBeenCalledTimes(1);
+
+    await postStripeEvent(
+      app,
+      paymentIntentEvent(orderId, 'pi_first', 3998),
+    ).expect(204);
+    await expect(orderRow(orderId)).resolves.toMatchObject({
+      status: OrderStatus.PAID,
+      stripePaymentIntentId: 'pi_first',
+    });
+  });
+
+  it('does not show the payment to another client', async () => {
+    const { token, orderId } = await placeOrder();
+    await pay(token, orderId).expect(201);
+    const stranger = await login(await createClient(prisma));
+
+    const response = await pay(stranger, orderId).expect(404);
+
+    expect(JSON.stringify(response.body)).not.toContain('pi_first');
+    expect(retrievePaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it('answers 502 when Stripe does not return the payment, and works later', async () => {
+    const { token, orderId } = await placeOrder();
+    await pay(token, orderId).expect(201);
+    retrievePaymentIntent.mockRejectedValueOnce(new Error('private detail'));
+
+    await pay(token, orderId).expect(502);
+    await pay(token, orderId).expect(200);
+  });
+});
