@@ -500,15 +500,6 @@ Editor.
   Stripe endpoint must subscribe to those two only. Payment Links accept cards
   only, because a delayed method would complete the session unpaid and confirm
   it through `checkout.session.async_payment_succeeded`, which answers 400.
-- `POST /v1/payment-intents` returns the client secret once. If that response
-  is lost, a retry answers 409 because the order already has an intent, as
-  "Only one Payment Intent may exist per order" requires; the client cancels
-  the order and orders again.
-- An order or Payment Link total may reach `99999999.99`, the contract's
-  amount limit, but Stripe caps one charge lower: eight digits in minor units
-  for most currencies, 999,999.99 in USD. A larger total is sent to Stripe,
-  refused there, and answered 502 on every attempt; the client cancels the
-  order. Stripe's cap differs by currency, so the API does not copy it.
 - A client cannot unlike a product while it is inactive: `setProductLiked`
   answers 404 for a product the caller cannot see, in either direction. The
   like stays, so if the product returns to active and runs low the client is
