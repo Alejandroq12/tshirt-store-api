@@ -27,6 +27,17 @@ export const isRefusedByStripe = (
   error instanceof Error &&
   (error as Error & { type?: unknown }).type === 'StripeInvalidRequestError';
 
+// The total is under or over what Stripe charges at once. The limits differ by
+// currency, so Stripe is asked instead of copying them:
+// https://docs.stripe.com/currencies#minimum-and-maximum-charge-amounts
+const AMOUNT_NOT_CHARGEABLE = ['amount_too_small', 'amount_too_large'];
+
+export const isAmountRefused = (error: unknown): boolean =>
+  error instanceof Error &&
+  AMOUNT_NOT_CHARGEABLE.includes(
+    (error as Error & { code?: unknown }).code as string,
+  );
+
 const refundIdempotencyKey = (paymentIntentId: string): string =>
   `refund-${paymentIntentId}`;
 
@@ -63,6 +74,12 @@ export class StripeClient {
     options: Stripe.RequestOptions,
   ): Promise<Stripe.PaymentIntent> {
     return this.client.paymentIntents.create(params, options);
+  }
+
+  // The intent as it is now. A replay under the key it was created with returns
+  // the first answer, whatever happened to the payment since.
+  retrievePaymentIntent(id: string): Promise<Stripe.PaymentIntent> {
+    return this.client.paymentIntents.retrieve(id);
   }
 
   cancelPaymentIntent(id: string): Promise<Stripe.PaymentIntent> {

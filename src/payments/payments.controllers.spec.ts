@@ -5,6 +5,7 @@ import {
   METHOD_METADATA,
   PATH_METADATA,
 } from '@nestjs/common/constants';
+import type { Response } from 'express';
 
 import type { SessionPrincipal } from '../auth/types/session-principal';
 import { IS_PUBLIC } from '../auth/decorators/public.decorator';
@@ -12,7 +13,8 @@ import { REQUIRED_ABILITIES } from '../authorization/required-abilities';
 import { AbilitiesGuard } from '../authorization/guards/abilities.guard';
 import { PaymentIntentsController } from './payment-intents.controller';
 import { PaymentLinksController } from './payment-links.controller';
-import type { PaymentsService } from './services/payments.service';
+import type { PaymentIntentsService } from './services/intents/payment-intents.service';
+import type { PaymentLinksService } from './services/links/payment-links.service';
 import { StripeWebhookController } from './stripe-webhook.controller';
 import type { StripeWebhookService } from './services/stripe-webhook.service';
 
@@ -27,16 +29,16 @@ const methodTarget = (controller: object, method: string): object => {
 };
 
 describe('payment controllers', () => {
-  const payments = {
-    createLink: jest.fn(),
-    createIntent: jest.fn(),
-  };
+  const paymentLinks = { create: jest.fn() };
+  const paymentIntents = { create: jest.fn() };
   const webhooks = { receive: jest.fn() };
+  const setStatus = jest.fn();
+  const response = { status: setStatus } as unknown as Response;
   const links = new PaymentLinksController(
-    payments as unknown as PaymentsService,
+    paymentLinks as unknown as PaymentLinksService,
   );
   const intents = new PaymentIntentsController(
-    payments as unknown as PaymentsService,
+    paymentIntents as unknown as PaymentIntentsService,
   );
   const webhook = new StripeWebhookController(
     webhooks as unknown as StripeWebhookService,
@@ -60,11 +62,26 @@ describe('payment controllers', () => {
       orderId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
     };
 
-    await links.createPaymentLink(linkInput, user);
-    await intents.createPaymentIntent(intentInput, user);
+    paymentIntents.create.mockResolvedValue({ intent: {}, created: true });
 
-    expect(payments.createLink).toHaveBeenCalledWith(linkInput, user);
-    expect(payments.createIntent).toHaveBeenCalledWith(intentInput, user);
+    await links.createPaymentLink(linkInput, user);
+    await intents.createPaymentIntent(intentInput, user, response);
+
+    expect(paymentLinks.create).toHaveBeenCalledWith(linkInput, user);
+    expect(paymentIntents.create).toHaveBeenCalledWith(intentInput, user);
+  });
+
+  it.each([
+    ['201 for a new Payment Intent', true, 201],
+    ['200 for the one the order already has', false, 200],
+  ])('answers %s', async (_name, created, status) => {
+    const intent = { id: 'pi_1' };
+    paymentIntents.create.mockResolvedValue({ intent, created });
+
+    await expect(
+      intents.createPaymentIntent({ orderId: 'order' }, user, response),
+    ).resolves.toBe(intent);
+    expect(setStatus.mock.calls).toEqual([[status]]);
   });
 
   it('routes both creation operations at the contract paths', () => {

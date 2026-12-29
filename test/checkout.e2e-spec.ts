@@ -33,11 +33,11 @@ import { resetRateLimit } from './support/rate-limit';
 import {
   checkoutIntentEvent,
   checkoutSessionEvent,
-  constructEvent,
   paymentIntentEvent,
   postStripeEvent,
   repeatOf,
 } from './support/stripe-events';
+import { fakeStripe } from './support/stripe-fake';
 
 interface AuthSessionBody {
   accessToken: string;
@@ -56,13 +56,16 @@ interface CreatedIntentBody {
 }
 
 describe('Checkout and Stripe payments (e2e)', () => {
-  const createPaymentLink = jest.fn();
-  const createPaymentIntent = jest.fn();
-  const cancelPaymentIntent = jest.fn();
-  const setPaymentLinkActive = jest.fn();
-  const refundPaymentIntent = jest.fn();
-  const retrieveRefund = jest.fn();
-  const isPaymentRefunded = jest.fn();
+  const stripe = fakeStripe();
+  const {
+    createPaymentLink,
+    createPaymentIntent,
+    retrievePaymentIntent,
+    cancelPaymentIntent,
+    setPaymentLinkActive,
+    refundPaymentIntent,
+    retrieveRefund,
+  } = stripe;
   const sendMail = jest.fn();
   let app: INestApplication<App>;
   let prisma: PrismaService;
@@ -70,16 +73,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
   beforeAll(async () => {
     app = (await createTestApp({
       mail: { send: sendMail },
-      stripe: {
-        createPaymentLink,
-        createPaymentIntent,
-        cancelPaymentIntent,
-        setPaymentLinkActive,
-        refundPaymentIntent,
-        retrieveRefund,
-        isPaymentRefunded,
-        constructEvent,
-      },
+      stripe,
     })) as INestApplication<App>;
     prisma = app.get(PrismaService);
   });
@@ -94,6 +88,11 @@ describe('Checkout and Stripe payments (e2e)', () => {
     });
     createPaymentIntent.mockResolvedValue({
       id: 'pi_checkout',
+      client_secret: 'pi_checkout_secret_test',
+    });
+    retrievePaymentIntent.mockResolvedValue({
+      id: 'pi_checkout',
+      status: 'requires_payment_method',
       client_secret: 'pi_checkout_secret_test',
     });
     cancelPaymentIntent.mockResolvedValue({
@@ -350,7 +349,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
       .post('/v1/payment-intents')
       .set('Authorization', `Bearer ${token}`)
       .send({ orderId: order.id })
-      .expect(409);
+      .expect(200, intent);
     expect(createPaymentIntent).toHaveBeenCalledTimes(1);
     await expect(
       prisma.productSku.findUniqueOrThrow({ where: { id: sku.id } }),

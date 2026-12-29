@@ -101,6 +101,29 @@ operation; it does not expose a DELETE unlike operation.
   stock and refunds the payment, as described below. No field of the order
   represents the refund.
 
+## Paying an order
+
+- An order has at most one open Payment Intent. Its id is stored on the order,
+  its client secret never is: Stripe is asked for it each time.
+- `POST /payment-intents` for an order that already has one checks the products
+  and the stock again, reads the intent from Stripe and answers by its state:
+
+| State at Stripe | Answer |
+|---|---|
+| `requires_payment_method`, `requires_confirmation`, `requires_action` | 200 with the same `clientSecret` |
+| `processing`, `requires_capture`, `succeeded`, or one this code does not know | 409 `payment-in-progress` |
+| `canceled` | 201 with a new one, which replaces it on the order |
+
+- Stripe may cancel an intent on its own after too many failed attempts. The new
+  one is created under the key `<order id>-<cancelled intent id>`: the key of the
+  first one, the order id, would return the cancelled intent again.
+- Requests at the same time get one intent from Stripe, through that key. One of
+  them stores it and answers 201; the others find it stored and answer 200. If
+  the order was cancelled meanwhile, the new intent is cancelled at Stripe.
+- A total that Stripe does not charge, such as one under 0.50 USD, answers 409
+  `amount-not-chargeable`, and so does a Payment Link. The order stays `pending`,
+  and the client can cancel it.
+
 ## The refund of a cancelled order
 
 - When the client cancels an order that has `paid_at`, the same transaction
