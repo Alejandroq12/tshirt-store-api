@@ -101,7 +101,8 @@ twenty-second CHECK constraint, `chk_stock_movement`, and writes one `INITIAL`
 row for each SKU that has stock.
 
 `20261229030000_order_status_changes` creates the `order_status_changes` table
-and no SQL-only object.
+and no SQL-only object. `20261229040000_order_status_changes_backfill` fills it
+for the orders that exist, only with the dates `orders` already keeps.
 
 ### Composite foreign keys in Prisma
 
