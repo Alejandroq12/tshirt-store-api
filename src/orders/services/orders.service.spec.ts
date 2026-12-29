@@ -148,6 +148,7 @@ describe('OrdersService', () => {
     [Prisma.OrderUpdateManyArgs]
   >();
   const orderFindUniqueOrThrow = jest.fn();
+  const statusChangeCreate = jest.fn();
   const executeRaw = jest.fn<Promise<number>, [Prisma.Sql]>();
   const queryRaw = jest.fn<Promise<unknown>, [Prisma.Sql]>();
   const transaction = jest.fn();
@@ -168,6 +169,7 @@ describe('OrdersService', () => {
       updateMany: orderUpdateMany,
       findUniqueOrThrow: orderFindUniqueOrThrow,
     },
+    orderStatusChange: { create: statusChangeCreate },
     $queryRaw: queryRaw,
     $executeRaw: executeRaw,
   };
@@ -223,6 +225,9 @@ describe('OrdersService', () => {
       orderFixture(PrismaOrderStatus.PROCESSING),
     );
     executeRaw.mockResolvedValue(2);
+    statusChangeCreate.mockImplementation(({ data }: { data: object }) =>
+      Promise.resolve(data),
+    );
     queryRaw.mockResolvedValue([]);
     evaluateStockCycle.mockResolvedValue([]);
     enqueueNotifications.mockResolvedValue(undefined);
@@ -325,6 +330,23 @@ describe('OrdersService', () => {
         unitPrice: '19.99',
         lineTotal: '39.98',
       },
+    ]);
+  });
+
+  it('records when the order was created, at the time the order keeps', async () => {
+    await service.createFromCart(CLIENT);
+
+    expect(statusChangeCreate.mock.calls).toEqual([
+      [
+        {
+          data: {
+            orderId: ORDER_ID,
+            status: PrismaOrderStatus.PENDING,
+            changedBy: CLIENT_ID,
+            changedAt: NOW,
+          },
+        },
+      ],
     ]);
   });
 

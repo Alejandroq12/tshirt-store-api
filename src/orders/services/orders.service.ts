@@ -34,6 +34,7 @@ import { StripeClient } from '../../payments/services/stripe.client';
 import { isUniqueViolation } from '../../prisma/prisma-errors';
 import { providerErrorLog } from '../../logging/provider-error';
 import { PrismaService } from '../../prisma/prisma.service';
+import { recordStatusChange } from '../order-status-change';
 import {
   ListMyOrdersQuery,
   ListOrdersQuery,
@@ -228,8 +229,9 @@ export class OrdersService {
       // Every line is positive, so a line past the bound takes the total too.
       if (exceedsMaxAmount(totalAmount)) throw orderTotalProblem();
 
+      let created: OrderRecord;
       try {
-        return await transaction.order.create({
+        created = await transaction.order.create({
           data: {
             clientId: user.id,
             status: PrismaOrderStatus.PENDING,
@@ -243,6 +245,14 @@ export class OrdersService {
         if (isUniqueViolation(error)) throw pendingOrderProblem();
         throw error;
       }
+      await recordStatusChange(transaction, {
+        orderId: created.id,
+        status: created.status,
+        changedBy: user.id,
+        changedAt: created.createdAt,
+      });
+
+      return created;
     });
 
     return orderResponse(order, this.currency);
