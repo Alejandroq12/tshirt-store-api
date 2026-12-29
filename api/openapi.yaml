@@ -691,6 +691,7 @@ paths:
               $ref: '#/components/schemas/SkuUpdate'
             example:
               stockQuantity: 10
+              expectedStockQuantity: 8
       responses:
         '200':
           description: SKU representation immediately after the update
@@ -716,11 +717,25 @@ paths:
         '404':
           $ref: '#/components/responses/SkuNotFound'
         '409':
-          description: '`skuCode` is already used, the size/color combination already exists, or the request changes the `skuCode` of a retired product''s SKU, which keeps its code'
+          description: '`skuCode` is already used, the size/color combination already exists, or the request changes the `skuCode` of a retired product''s SKU, which keeps its code, or the stock is not `expectedStockQuantity`'
           content:
             application/problem+json:
               schema:
-                $ref: '#/components/schemas/ConflictProblem'
+                $ref: '#/components/schemas/SkuUpdateConflict'
+              examples:
+                conflict:
+                  summary: The code or the size and color cannot be stored
+                  value:
+                    type: about:blank
+                    title: Conflict
+                    status: 409
+                stockChanged:
+                  summary: The stock changed after it was counted
+                  value:
+                    type: urn:tshirt-store:problem:stock-changed
+                    title: Stock changed since it was counted
+                    status: 409
+                    currentStockQuantity: 7
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -2258,6 +2273,23 @@ components:
               const: 409
       unevaluatedProperties: false
 
+    SkuUpdateConflict:
+      examples:
+        - type: about:blank
+          title: Conflict
+          status: 409
+      allOf:
+        - $ref: '#/components/schemas/ProblemFields'
+        - type: object
+          properties:
+            status:
+              const: 409
+            currentStockQuantity:
+              type: integer
+              minimum: 0
+              description: Present only when the stock is not `expectedStockQuantity`.
+      unevaluatedProperties: false
+
     PaymentIntentConflict:
       examples:
         - type: about:blank
@@ -2785,6 +2817,15 @@ components:
         stockQuantity:
           type: integer
           minimum: 0
+        expectedStockQuantity:
+          type: integer
+          minimum: 0
+          description: |
+            The stock the manager saw when counting. When the stored stock is
+            another one, the update is refused with 409 `stock-changed` and
+            nothing is stored. Sent only together with `stockQuantity`.
+      dependentRequired:
+        expectedStockQuantity: [stockQuantity]
 
     ImageSource:
       type: string
