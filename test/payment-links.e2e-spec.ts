@@ -250,6 +250,31 @@ describe('Payment Links (e2e)', () => {
     });
   });
 
+  it.each([
+    ['price', '/v1/skus/', 'sku', { price: '40.00' }],
+    ['stock', '/v1/skus/', 'sku', { stockQuantity: 1 }],
+    ['status', '/v1/products/', 'product', { status: 'inactive' }],
+  ] as const)(
+    'stops selling after a change of %s without waiting for the scan',
+    async (_name, path, changed, change) => {
+      const created = await linkedSku();
+
+      await request(app.getHttpServer())
+        .patch(`${path}${created[changed].id}`)
+        .set('Authorization', `Bearer ${managerToken}`)
+        .send(change)
+        .expect(200);
+      await settleQueues(app, PAYMENT_LINK_SYNC_QUEUE);
+
+      expect(setPaymentLinkActive.mock.calls).toEqual([
+        ['plink_checkout', false],
+      ]);
+      await expect(linkRow(created.link.id)).resolves.toMatchObject({
+        stripeActive: false,
+      });
+    },
+  );
+
   it('leaves a link made before prices were stored selling', async () => {
     const { sku, link } = await linkedSku();
     await prisma.paymentLink.update({
