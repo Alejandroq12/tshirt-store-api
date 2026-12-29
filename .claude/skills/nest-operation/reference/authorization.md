@@ -97,8 +97,8 @@ Three things carry the design:
 
 The grant is deliberately narrow. A client gets exactly six rules
 (`update ProductLike`, `manage Cart`, `create`/`list`/`update Order`,
-`create PaymentIntent`) and a manager twelve (`create`/`update Product`,
-`create`/`update ProductSku`, `create ProductImage`, `read`/`update Order`,
+`create PaymentIntent`) and a manager thirteen (`create`/`update Product`,
+`create`/`update ProductSku`, `read StockMovement`, `create ProductImage`, `read`/`update Order`,
 `create`/`read`/`update PaymentLink`, `read`/`update StripeWebhookEvent`); `src/authorization/registered-abilities.spec.ts` lists
 each expected ability per role and asserts both rule counts. Do not add
 `can('read', 'Product')` to make the model tidier; nothing checks it, and that

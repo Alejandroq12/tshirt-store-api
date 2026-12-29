@@ -8,10 +8,11 @@ import { ValidationProblemException } from '../common/problems';
 import { SkusController } from './skus.controller';
 import { UpdateSkuRequest } from './skus.dto';
 import type { SkusService } from './services/skus.service';
+import type { StockMovementsService } from './services/stock-movements.service';
 
 type MethodName = keyof Pick<
   SkusController,
-  'createSku' | 'getSku' | 'updateSku'
+  'createSku' | 'getSku' | 'updateSku' | 'listStockMovements'
 >;
 
 const metadataFor = (key: string, method: MethodName): unknown => {
@@ -43,7 +44,11 @@ describe('SkusController', () => {
     get: jest.fn(),
     update: jest.fn(),
   };
-  const controller = new SkusController(skus as unknown as SkusService);
+  const movements = { list: jest.fn() };
+  const controller = new SkusController(
+    skus as unknown as SkusService,
+    movements as unknown as StockMovementsService,
+  );
   const manager: SessionPrincipal = {
     id: '11111111-1111-4111-8111-111111111111',
     role: 'MANAGER',
@@ -75,6 +80,28 @@ describe('SkusController', () => {
     expect(response.location).toHaveBeenCalledWith(`/v1/skus/${SKU.id}`);
     expect(skus.get).toHaveBeenCalledWith(SKU.id, manager);
     expect(skus.update).toHaveBeenCalledWith(SKU.id, update, manager);
+  });
+
+  it('delegates the stock history to its own service, for managers', async () => {
+    const page = { items: [], pagination: { limit: 20, offset: 0, total: 0 } };
+    movements.list.mockResolvedValue(page);
+
+    await expect(
+      controller.listStockMovements(
+        { skuId: SKU.id },
+        { limit: 20, offset: 0 },
+      ),
+    ).resolves.toBe(page);
+    expect(movements.list).toHaveBeenCalledWith(SKU.id, {
+      limit: 20,
+      offset: 0,
+    });
+    expect(metadataFor(REQUIRED_ABILITIES, 'listStockMovements')).toEqual([
+      { action: 'read', subject: 'StockMovement' },
+    ]);
+    expect(metadataFor(GUARDS_METADATA, 'listStockMovements')).toContain(
+      AbilitiesGuard,
+    );
   });
 
   it('marks only the read as optional authentication', () => {

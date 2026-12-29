@@ -14,6 +14,7 @@ import type {
   ProductSku,
   Session,
   SkuImageAssignment,
+  StockMovement,
   StockNotification,
   StripeWebhookEvent,
   User,
@@ -47,6 +48,7 @@ export type AppSubjects =
       OrderItem: OrderItem;
       PaymentLink: PaymentLink;
       StripeWebhookEvent: StripeWebhookEvent;
+      StockMovement: StockMovement;
       StockNotification: StockNotification;
     }>;
 
