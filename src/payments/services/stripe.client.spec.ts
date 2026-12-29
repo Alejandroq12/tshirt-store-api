@@ -4,6 +4,7 @@ import Stripe from 'stripe';
 import type { EnvironmentVariables } from '../../config/env.validation';
 import {
   isAlreadyRefunded,
+  isAmountRefused,
   isRefusedByStripe,
   STRIPE_MAX_NETWORK_RETRIES,
   STRIPE_TIMEOUT_MS,
@@ -224,6 +225,38 @@ describe('StripeClient', () => {
       expect(retrieve.mock.calls).toEqual([
         ['pi_1', { expand: ['latest_charge'] }],
       ]);
+    });
+  });
+
+  describe('isAmountRefused', () => {
+    it.each(['amount_too_small', 'amount_too_large'])(
+      'recognises %s',
+      (code) => {
+        expect(
+          isAmountRefused(
+            new Stripe.errors.StripeInvalidRequestError({
+              type: 'invalid_request_error',
+              code,
+              message: 'Amount must be at least $0.50 usd',
+            }),
+          ),
+        ).toBe(true);
+      },
+    );
+
+    it.each([
+      [
+        'another refusal',
+        new Stripe.errors.StripeInvalidRequestError({
+          type: 'invalid_request_error',
+          code: 'parameter_invalid_integer',
+          message: 'Invalid integer',
+        }),
+      ],
+      ['a network failure', new Error('socket hang up')],
+      ['a value that is not an error', { code: 'amount_too_small' }],
+    ])('does not match %s', (_name, error) => {
+      expect(isAmountRefused(error)).toBe(false);
     });
   });
 

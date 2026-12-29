@@ -22,7 +22,8 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { isOnSale } from '../../../products/on-sale';
 import { PaymentIntentCreateRequest } from '../../payments.dto';
 import type { PaymentIntentResponse } from '../../types/payments.types';
-import { StripeClient } from '../stripe.client';
+import { amountNotChargeable } from '../amount-not-chargeable';
+import { isAmountRefused, StripeClient } from '../stripe.client';
 import { paymentIntentState } from './payment-intent-state';
 
 const ORDER_FOR_INTENT_SELECT = {
@@ -218,6 +219,7 @@ export class PaymentIntentsService {
         },
       );
     } catch (error) {
+      if (isAmountRefused(error)) throw amountNotChargeable();
       this.logger.warn(
         { orderId: order.id, ...providerErrorLog(error) },
         'Stripe did not create the Payment Intent',

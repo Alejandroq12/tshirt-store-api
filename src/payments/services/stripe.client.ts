@@ -27,6 +27,17 @@ export const isRefusedByStripe = (
   error instanceof Error &&
   (error as Error & { type?: unknown }).type === 'StripeInvalidRequestError';
 
+// The total is under or over what Stripe charges at once. The limits differ by
+// currency, so Stripe is asked instead of copying them:
+// https://docs.stripe.com/currencies#minimum-and-maximum-charge-amounts
+const AMOUNT_NOT_CHARGEABLE = ['amount_too_small', 'amount_too_large'];
+
+export const isAmountRefused = (error: unknown): boolean =>
+  error instanceof Error &&
+  AMOUNT_NOT_CHARGEABLE.includes(
+    (error as Error & { code?: unknown }).code as string,
+  );
+
 const refundIdempotencyKey = (paymentIntentId: string): string =>
   `refund-${paymentIntentId}`;
 

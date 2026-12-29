@@ -475,6 +475,26 @@ describe('PaymentIntentsService', () => {
     logWarn.mockRestore();
   });
 
+  it.each(['amount_too_small', 'amount_too_large'])(
+    'says that the total cannot be charged when Stripe answers %s',
+    async (code) => {
+      createPaymentIntent.mockRejectedValue(
+        Object.assign(new Error('provider secret detail'), { code }),
+      );
+
+      await expect(
+        service.create({ orderId: ORDER_ID }, CLIENT),
+      ).rejects.toMatchObject({
+        problem: {
+          type: 'urn:tshirt-store:problem:amount-not-chargeable',
+          title: 'Amount cannot be charged',
+          status: 409,
+        },
+      });
+      expect(orderUpdateMany).not.toHaveBeenCalled();
+    },
+  );
+
   it('answers 502 and claims nothing when Stripe sends no client secret', async () => {
     createPaymentIntent.mockResolvedValue({ id: 'pi_1', client_secret: null });
 

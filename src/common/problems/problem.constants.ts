@@ -2,6 +2,7 @@ export const PROBLEM_TYPE = {
   BLANK: 'about:blank',
   EMPTY_CART: 'urn:tshirt-store:problem:empty-cart',
   PENDING_ORDER_EXISTS: 'urn:tshirt-store:problem:pending-order-exists',
+  AMOUNT_NOT_CHARGEABLE: 'urn:tshirt-store:problem:amount-not-chargeable',
   PAYMENT_IN_PROGRESS: 'urn:tshirt-store:problem:payment-in-progress',
 } as const;
 
