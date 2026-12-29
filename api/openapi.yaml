@@ -1336,7 +1336,9 @@ paths:
       description: |
         Requires the caller's pending order, active products, and sufficient
         stock for every item. The amount comes from the stored order. Only one
-        Payment Intent may exist per order.
+        Payment Intent may be open per order, so a client that lost the answer,
+        for example after a page reload, sends the same request again and gets
+        the same one with 200. One that Stripe cancelled is replaced.
       operationId: createPaymentIntent
       x-requirement: Payment Intents for cart checkout with stock validation
       x-contract-status: ready-to-implement
@@ -1352,6 +1354,18 @@ paths:
             example:
               orderId: ffffffff-ffff-4fff-8fff-fffffffffff1
       responses:
+        '200':
+          description: The Payment Intent this order already has; it can still be paid
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentIntent'
+              example:
+                id: pi_3ExampleIntent
+                orderId: ffffffff-ffff-4fff-8fff-fffffffffff1
+                clientSecret: pi_3ExampleIntent_secret_example
+                amount: '39.98'
+                currency: USD
         '201':
           description: Payment Intent created
           content:
@@ -1373,11 +1387,31 @@ paths:
         '409':
           description: >
             Order is not pending, a product is inactive, stock is insufficient,
-            or a Payment Intent already exists
+            the payment was already made or is being made, or Stripe cannot
+            charge this total
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/PaymentIntentConflict'
+              examples:
+                conflict:
+                  summary: The order cannot be paid as it is
+                  value:
+                    type: about:blank
+                    title: Conflict
+                    status: 409
+                paymentInProgress:
+                  summary: Stripe has the money or is moving it; read the order
+                  value:
+                    type: urn:tshirt-store:problem:payment-in-progress
+                    title: Payment already in progress
+                    status: 409
+                amountNotChargeable:
+                  summary: The total is under or over what Stripe charges at once
+                  value:
+                    type: urn:tshirt-store:problem:amount-not-chargeable
+                    title: Amount cannot be charged
+                    status: 409
         '422':
           $ref: '#/components/responses/ValidationError'
         '502':
@@ -1425,7 +1459,10 @@ paths:
         '404':
           $ref: '#/components/responses/SkuNotFound'
         '409':
-          description: Parent product is not active
+          description: >
+            Parent product is not active, or Stripe cannot charge the total of
+            the link; then `type` is
+            `urn:tshirt-store:problem:amount-not-chargeable`
           content:
             application/problem+json:
               schema:
