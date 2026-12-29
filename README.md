@@ -409,14 +409,15 @@ Editor.
 - A Stripe Payment Link whose local insert fails is deactivated before the
   error is returned. If the deactivation also fails, it is logged and the link
   stays active at Stripe with no local row.
-- A Payment Link is turned off at Stripe by the 30 s reconciliation scan, not
-  by the product or SKU change itself. Until the next scan and its sync job
-  finish, a link whose product was deactivated, retired or sold out can still
-  be paid; the webhook then rechecks the product and the stock and refunds that
-  payment. A Stripe outage extends the window until a sync succeeds.
-- A Checkout Session's total is recorded as Stripe charged it. The Payment Link
-  froze the unit price in Stripe when it was created, and no local copy exists
-  to compare it with; only the currency is checked.
+- A Payment Link that must stop selling is turned off at Stripe in the
+  background, right after a change of price, stock or status, or by the 30 s
+  scan when a sale took the last units. Until then it can still be paid; the
+  webhook rechecks the product and the stock and refunds a sale it cannot serve.
+  A Stripe outage extends the window until a sync succeeds.
+- A Payment Link created before its price was stored keeps selling when the SKU's
+  price changes, and its total is recorded as Stripe charged it. `unitPrice` is
+  null in `GET /v1/payment-links`; a manager can switch it off and create
+  another.
 - Money conversion supports only currencies with two decimal places. The boot
   refuses a `STORE_CURRENCY` with zero or three, such as JPY or KWD.
 - Payment Link buyers are matched to a CLIENT by checkout email.
