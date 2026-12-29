@@ -41,15 +41,12 @@ import {
   OrderStatusUpdate,
   OrderStatusUpdateRequest,
 } from '../orders.dto';
-import type {
-  OrderItemResponse,
-  OrderResponse,
-  OrderPageResponse,
-} from '../types/orders.types';
-
-const ORDER_INCLUDE = {
-  items: { orderBy: { id: 'asc' } },
-} satisfies Prisma.OrderInclude;
+import type { OrderPageResponse, OrderResponse } from '../types/orders.types';
+import {
+  ORDER_INCLUDE,
+  type OrderRecord,
+  orderResponse,
+} from './order-response';
 
 const CART_SNAPSHOT_SELECT = {
   items: {
@@ -70,17 +67,6 @@ const CART_SNAPSHOT_SELECT = {
     },
   },
 } satisfies Prisma.CartSelect;
-
-type OrderRecord = Prisma.OrderGetPayload<{ include: typeof ORDER_INCLUDE }>;
-type OrderItemRecord = OrderRecord['items'][number];
-
-const RESPONSE_STATUS = {
-  [PrismaOrderStatus.PENDING]: 'pending',
-  [PrismaOrderStatus.PAID]: 'paid',
-  [PrismaOrderStatus.PROCESSING]: 'processing',
-  [PrismaOrderStatus.SHIPPED]: 'shipped',
-  [PrismaOrderStatus.CANCELLED]: 'cancelled',
-} as const satisfies Record<PrismaOrderStatus, OrderResponse['status']>;
 
 const PRISMA_STATUS = {
   [OrderStatusFilter.PENDING]: PrismaOrderStatus.PENDING,
@@ -104,14 +90,6 @@ const STATUS_MOVES = {
 } as const satisfies Record<
   Exclude<OrderStatusUpdate, OrderStatusUpdate.CANCELLED>,
   { from: PrismaOrderStatus; to: PrismaOrderStatus }
->;
-
-const RESPONSE_PAYMENT_METHOD = {
-  [PrismaPaymentMethod.PAYMENT_LINK]: 'payment_link',
-  [PrismaPaymentMethod.PAYMENT_INTENT]: 'payment_intent',
-} as const satisfies Record<
-  PrismaPaymentMethod,
-  OrderResponse['paymentMethod']
 >;
 
 const emptyCartProblem = (): ProblemException =>
@@ -267,7 +245,7 @@ export class OrdersService {
       }
     });
 
-    return this.orderResponse(order);
+    return orderResponse(order, this.currency);
   }
 
   async get(orderId: string, user: SessionPrincipal): Promise<OrderResponse> {
@@ -280,7 +258,7 @@ export class OrdersService {
     });
 
     if (!order) throw new NotFoundException();
-    return this.orderResponse(order);
+    return orderResponse(order, this.currency);
   }
 
   async list(query: ListOrdersQuery): Promise<OrderPageResponse> {
@@ -373,7 +351,7 @@ export class OrdersService {
     if (result.openIntentId) {
       await this.cancelPaymentIntent(orderId, result.openIntentId);
     }
-    return this.orderResponse(result.order);
+    return orderResponse(result.order, this.currency);
   }
 
   private async page(
@@ -393,7 +371,7 @@ export class OrdersService {
     ]);
 
     return {
-      items: orders.map((order) => this.orderResponse(order)),
+      items: orders.map((order) => orderResponse(order, this.currency)),
       pagination: { limit, offset, total },
     };
   }
@@ -512,36 +490,5 @@ export class OrdersService {
     });
 
     if (result.count !== 1) throw new ConflictException();
-  }
-
-  private orderResponse(order: OrderRecord): OrderResponse {
-    return {
-      id: order.id,
-      clientId: order.clientId,
-      status: RESPONSE_STATUS[order.status],
-      paymentMethod: RESPONSE_PAYMENT_METHOD[order.paymentMethod],
-      items: order.items.map((item) => this.orderItemResponse(item)),
-      totalAmount: order.totalAmount.toFixed(2),
-      currency: this.currency,
-      createdAt: order.createdAt.toISOString(),
-      updatedAt: order.updatedAt.toISOString(),
-      paidAt: order.paidAt?.toISOString() ?? null,
-      cancelledAt: order.cancelledAt?.toISOString() ?? null,
-    };
-  }
-
-  private orderItemResponse(item: OrderItemRecord): OrderItemResponse {
-    return {
-      id: item.id,
-      productId: item.productId,
-      skuId: item.skuId,
-      productName: item.productName,
-      skuCode: item.skuCode,
-      size: item.size,
-      color: item.color,
-      unitPrice: item.unitPrice.toFixed(2),
-      quantity: item.quantity,
-      lineTotal: item.lineTotal.toFixed(2),
-    };
   }
 }
