@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import type { INestApplication } from '@nestjs/common';
 import { OrderStatus, type User } from '@prisma/client';
 import request from 'supertest';
@@ -152,6 +154,100 @@ describe('Payment Links (e2e)', () => {
     expect(setPaymentLinkActive.mock.calls).toEqual([
       ['plink_checkout', false],
     ]);
+  });
+
+  const updateLink = (id: string, body: object, token = managerToken) =>
+    request(app.getHttpServer())
+      .patch(`/v1/payment-links/${id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send(body);
+
+  const listLinks = (query = '?limit=20&offset=0', token = managerToken) =>
+    request(app.getHttpServer())
+      .get(`/v1/payment-links${query}`)
+      .set('Authorization', `Bearer ${token}`);
+
+  it('lists the links, newest first, a page at a time', async () => {
+    const { sku, link: first } = await linkedSku();
+    createPaymentLink.mockResolvedValue({
+      id: 'plink_second',
+      url: 'https://buy.stripe.com/test_second',
+    });
+    const second = await createLink(sku.id, 1);
+
+    const all = await listLinks().expect(200);
+    expect(all.body).toEqual({
+      items: [second, first],
+      pagination: { limit: 20, offset: 0, total: 2 },
+    });
+
+    const page = await listLinks('?limit=1&offset=1').expect(200);
+    expect(page.body).toEqual({
+      items: [first],
+      pagination: { limit: 1, offset: 1, total: 2 },
+    });
+  });
+
+  it('switches a link off once, keeps it off, and switches it on again', async () => {
+    const { link } = await linkedSku();
+
+    const off = await updateLink(link.id, { disabled: true }).expect(200);
+    const { disabledAt } = off.body as { disabledAt: string };
+    expect(disabledAt).toEqual(expect.any(String));
+    await settleQueues(app, PAYMENT_LINK_SYNC_QUEUE);
+    await expect(linkRow(link.id)).resolves.toMatchObject({
+      stripeActive: false,
+    });
+
+    const again = await updateLink(link.id, { disabled: true }).expect(200);
+    expect(again.body).toMatchObject({ disabledAt, active: false });
+    await scan();
+
+    const on = await updateLink(link.id, { disabled: false }).expect(200);
+    expect(on.body).toMatchObject({ disabledAt: null });
+    await settleQueues(app, PAYMENT_LINK_SYNC_QUEUE);
+    await expect(linkRow(link.id)).resolves.toMatchObject({
+      stripeActive: true,
+    });
+    expect(setPaymentLinkActive.mock.calls).toEqual([
+      ['plink_checkout', false],
+      ['plink_checkout', true],
+    ]);
+  });
+
+  it('keeps an old price off even when a manager switches the link on', async () => {
+    const { sku, link } = await linkedSku();
+    await updateLink(link.id, { disabled: true }).expect(200);
+    await updateSku(sku.id, { price: '40.00' }).expect(200);
+
+    await updateLink(link.id, { disabled: false }).expect(200);
+    await scan();
+
+    await expect(linkRow(link.id)).resolves.toMatchObject({
+      stripeActive: false,
+      disabledAt: null,
+    });
+  });
+
+  it('refuses a client, an unknown link and an invalid request', async () => {
+    const { link } = await linkedSku();
+    const clientToken = await login(await createClient(prisma));
+
+    await listLinks(undefined, clientToken).expect(403);
+    await updateLink(link.id, { disabled: true }, clientToken).expect(403);
+    await updateLink(randomUUID(), { disabled: true }).expect(404);
+    await updateLink('not-a-uuid', { disabled: true }).expect(422);
+    await updateLink(link.id, {}).expect(422);
+    await updateLink(link.id, { disabled: true, url: 'x' }).expect(422);
+    await listLinks('?limit=0&offset=0').expect(422);
+    await request(app.getHttpServer()).get('/v1/payment-links').expect(401);
+    await request(app.getHttpServer())
+      .patch(`/v1/payment-links/${link.id}`)
+      .send({ disabled: true })
+      .expect(401);
+    await expect(linkRow(link.id)).resolves.toMatchObject({
+      disabledAt: null,
+    });
   });
 
   it('leaves a link made before prices were stored selling', async () => {
