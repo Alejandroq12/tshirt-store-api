@@ -3,7 +3,10 @@ import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import type { Job } from 'bullmq';
 
 import { providerErrorLog } from '../../logging/provider-error';
-import { isPaymentLinkLive } from '../../payments/services/payment-link-availability.service';
+import {
+  isPaymentLinkLive,
+  PAYMENT_LINK_AVAILABILITY_SELECT,
+} from '../../payments/services/payment-link-availability.service';
 import { StripeClient } from '../../payments/services/stripe.client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { jobFailureLog } from '../queue/job-failure';
@@ -30,20 +33,14 @@ export class PaymentLinkSyncWorker extends WorkerHost {
       throw new Error(`Unsupported Payment Link sync job: ${job.name}`);
     }
 
-    // Read again: the product or the stock may have changed since the scan.
+    // Read again: the product, the price or the stock may have changed since the scan.
     const link = await this.prisma.paymentLink.findUnique({
       where: { id: job.data.paymentLinkId },
       select: {
         id: true,
         stripePaymentLinkId: true,
         stripeActive: true,
-        quantity: true,
-        sku: {
-          select: {
-            stockQuantity: true,
-            product: { select: { isActive: true, deletedAt: true } },
-          },
-        },
+        ...PAYMENT_LINK_AVAILABILITY_SELECT,
       },
     });
     if (!link) return;

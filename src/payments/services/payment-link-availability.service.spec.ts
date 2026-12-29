@@ -8,14 +8,30 @@ import {
 
 const LINK_ID = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 
+interface LinkState {
+  quantity?: number;
+  stockQuantity?: number;
+  isActive?: boolean;
+  deletedAt?: Date | null;
+  unitPrice?: string | null;
+  price?: string;
+}
+
 const link = ({
   quantity = 2,
   stockQuantity = 5,
   isActive = true,
-  deletedAt = null as Date | null,
-} = {}) => ({
+  deletedAt = null,
+  unitPrice = '25.00',
+  price = '25.00',
+}: LinkState = {}) => ({
   quantity,
-  sku: { stockQuantity, product: { isActive, deletedAt } },
+  unitPrice: unitPrice === null ? null : new Prisma.Decimal(unitPrice),
+  sku: {
+    price: new Prisma.Decimal(price),
+    stockQuantity,
+    product: { isActive, deletedAt },
+  },
 });
 
 const sqlText = (query: Prisma.Sql) => query.strings.join(' ');
@@ -42,6 +58,19 @@ describe('isPaymentLinkLive', () => {
     );
     expect(isPaymentLinkLive(link({ stockQuantity: 0 }))).toBe(false);
   });
+
+  it.each(['25.01', '24.99'])(
+    'is not live once its SKU costs %s instead',
+    (price) => {
+      expect(isPaymentLinkLive(link({ price }))).toBe(false);
+    },
+  );
+
+  it('is live at any price when the link has none stored', () => {
+    expect(isPaymentLinkLive(link({ unitPrice: null, price: '40.00' }))).toBe(
+      true,
+    );
+  });
 });
 
 describe('PaymentLinkAvailabilityService', () => {
@@ -67,6 +96,9 @@ describe('PaymentLinkAvailabilityService', () => {
     expect(text).toContain('product.is_active');
     expect(text).toContain('product.deleted_at IS NULL');
     expect(text).toContain('sku.stock_quantity >= link.quantity');
+    expect(text).toContain(
+      '(link.unit_price IS NULL OR link.unit_price = sku.price)',
+    );
     expect(text).toContain('ORDER BY link.id');
     expect(text).toContain('FOR UPDATE OF link SKIP LOCKED');
     expect(text).not.toContain('AND link.id >');

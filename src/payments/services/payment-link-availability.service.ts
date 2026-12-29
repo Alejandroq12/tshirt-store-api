@@ -4,22 +4,34 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { isOnSale } from '../../products/on-sale';
 
-export interface PaymentLinkAvailability {
-  quantity: number;
+export const PAYMENT_LINK_AVAILABILITY_SELECT = {
+  quantity: true,
+  unitPrice: true,
   sku: {
-    stockQuantity: number;
-    product: { isActive: boolean; deletedAt: Date | null };
-  };
-}
+    select: {
+      price: true,
+      stockQuantity: true,
+      product: { select: { isActive: true, deletedAt: true } },
+    },
+  },
+} satisfies Prisma.PaymentLinkSelect;
+
+export type PaymentLinkAvailability = Prisma.PaymentLinkGetPayload<{
+  select: typeof PAYMENT_LINK_AVAILABILITY_SELECT;
+}>;
 
 // The contract's createSku: "A SKU is purchasable while its product is active
-// and stock is available." A link sells a fixed quantity, so its SKU must
-// cover all of it. outOfSyncPage states the same rule in SQL.
+// and stock is available." A link sells a fixed quantity at a fixed price, so
+// its SKU must cover all of it and still cost the same. A link with no stored
+// price has nothing to compare. outOfSyncPage states the same rule in SQL.
 export const isPaymentLinkLive = ({
   quantity,
+  unitPrice,
   sku,
 }: PaymentLinkAvailability): boolean =>
-  isOnSale(sku.product) && sku.stockQuantity >= quantity;
+  isOnSale(sku.product) &&
+  sku.stockQuantity >= quantity &&
+  (unitPrice === null || unitPrice.equals(sku.price));
 
 interface LinkRow {
   id: string;
@@ -45,6 +57,7 @@ export class PaymentLinkAvailabilityService {
           product.is_active
           AND product.deleted_at IS NULL
           AND sku.stock_quantity >= link.quantity
+          AND (link.unit_price IS NULL OR link.unit_price = sku.price)
         )
         ${after === null ? Prisma.empty : Prisma.sql`AND link.id > ${after}::uuid`}
         ORDER BY link.id
