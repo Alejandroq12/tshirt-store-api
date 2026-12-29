@@ -3,6 +3,8 @@ import { type ProductSku, type User } from '@prisma/client';
 import request from 'supertest';
 import type { App } from 'supertest/types';
 
+import { PAYMENT_REFUND_QUEUE } from '../src/notifications/payment-refund/payment-refund.queue';
+import { REFUND_EMAIL_QUEUE } from '../src/notifications/refund-email/refund-email.queue';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { createTestApp } from './support/create-test-app';
 import { truncateAll } from './support/database';
@@ -12,18 +14,23 @@ import {
   createProductWithSku,
   KNOWN_PASSWORD,
 } from './support/fixtures';
+import { settleQueues } from './support/queues';
 import { resetRateLimit } from './support/rate-limit';
 import { paymentIntentEvent, postStripeEvent } from './support/stripe-events';
 import { fakeStripe } from './support/stripe-fake';
 
 describe('Stock counts (e2e)', () => {
   const stripe = fakeStripe();
+  const { refundPaymentIntent } = stripe;
   let app: INestApplication<App>;
   let prisma: PrismaService;
   let managerToken: string;
 
   beforeAll(async () => {
-    app = (await createTestApp({ stripe })) as INestApplication<App>;
+    app = (await createTestApp({
+      mail: { send: jest.fn() },
+      stripe,
+    })) as INestApplication<App>;
     prisma = app.get(PrismaService);
   });
 
@@ -148,6 +155,64 @@ describe('Stock counts (e2e)', () => {
     for (const { body } of refused) {
       expect(body).toMatchObject({ currentStockQuantity: stockQuantity });
     }
+  });
+
+  it('adds up to the stock after it is created, sold, counted and returned', async () => {
+    const { product } = await onSale();
+    const client = await createClient(prisma);
+    const clientToken = await login(client);
+    refundPaymentIntent.mockResolvedValue({
+      id: 're_counts',
+      status: 'succeeded',
+    });
+
+    const created = await request(app.getHttpServer())
+      .post('/v1/skus')
+      .set('Authorization', `Bearer ${managerToken}`)
+      .send({
+        productId: product.id,
+        skuCode: 'COUNTED-L',
+        size: 'L',
+        color: 'Red',
+        price: '10.00',
+        stockQuantity: 10,
+      })
+      .expect(201);
+    const sku = await prisma.productSku.findUniqueOrThrow({
+      where: { id: (created.body as { id: string }).id },
+    });
+    const orderId = await sell(client, sku, 3);
+    await count(sku.id, { stockQuantity: 9 }).expect(200);
+    await count(sku.id, { stockQuantity: 9 }).expect(200);
+    await request(app.getHttpServer())
+      .patch(`/v1/orders/${orderId}/status`)
+      .set('Authorization', `Bearer ${clientToken}`)
+      .send({ status: 'cancelled' })
+      .expect(200);
+    await settleQueues(app, PAYMENT_REFUND_QUEUE, REFUND_EMAIL_QUEUE);
+
+    const movements = await prisma.stockMovement.findMany({
+      where: { skuId: sku.id },
+      orderBy: { createdAt: 'asc' },
+    });
+    const { id: managerId } = await prisma.user.findFirstOrThrow({
+      where: { role: 'MANAGER' },
+    });
+    expect(
+      movements.map(({ reason, quantity, stockAfter, ...by }) => [
+        reason,
+        quantity,
+        stockAfter,
+        by.orderId,
+        by.changedBy,
+      ]),
+    ).toEqual([
+      ['INITIAL', 10, 10, null, managerId],
+      ['SALE', -3, 7, orderId, null],
+      ['COUNT', 2, 9, null, managerId],
+      ['CANCELLATION', 3, 12, orderId, null],
+    ]);
+    await expect(stockOf(sku.id)).resolves.toBe(12);
   });
 
   it('refuses an expected stock that comes without a count', async () => {
