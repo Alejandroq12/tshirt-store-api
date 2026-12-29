@@ -91,6 +91,9 @@ already in review, because nobody was told about them.
 columns of `stripe_webhook_events`, the twenty-first CHECK constraint,
 `chk_webhook_review`, and the fifteenth partial index, `idx_webhook_review`.
 
+`20261229000000_payment_link_price` adds only the nullable
+`payment_links.unit_price` column, so the counts above are unchanged.
+
 ### Composite foreign keys in Prisma
 
 `sku_image_assignments` and `order_items` use composite foreign keys. Prisma

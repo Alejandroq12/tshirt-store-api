@@ -284,6 +284,7 @@ model PaymentLink {
   url                 String   @db.VarChar(500)
   createdBy           String   @map("created_by") @db.Uuid
   stripeActive        Boolean  @default(true) @map("stripe_active")
+  unitPrice           Decimal? @map("unit_price") @db.Decimal(10, 2)
   createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   sku     ProductSku @relation(fields: [skuId], references: [id], onDelete: Restrict)
