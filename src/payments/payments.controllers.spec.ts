@@ -13,7 +13,7 @@ import { AbilitiesGuard } from '../authorization/guards/abilities.guard';
 import { PaymentIntentsController } from './payment-intents.controller';
 import { PaymentLinksController } from './payment-links.controller';
 import type { PaymentIntentsService } from './services/intents/payment-intents.service';
-import type { PaymentsService } from './services/payments.service';
+import type { PaymentLinksService } from './services/links/payment-links.service';
 import { StripeWebhookController } from './stripe-webhook.controller';
 import type { StripeWebhookService } from './services/stripe-webhook.service';
 
@@ -28,11 +28,11 @@ const methodTarget = (controller: object, method: string): object => {
 };
 
 describe('payment controllers', () => {
-  const payments = { createLink: jest.fn() };
+  const paymentLinks = { create: jest.fn() };
   const paymentIntents = { create: jest.fn() };
   const webhooks = { receive: jest.fn() };
   const links = new PaymentLinksController(
-    payments as unknown as PaymentsService,
+    paymentLinks as unknown as PaymentLinksService,
   );
   const intents = new PaymentIntentsController(
     paymentIntents as unknown as PaymentIntentsService,
@@ -62,7 +62,7 @@ describe('payment controllers', () => {
     await links.createPaymentLink(linkInput, user);
     await intents.createPaymentIntent(intentInput, user);
 
-    expect(payments.createLink).toHaveBeenCalledWith(linkInput, user);
+    expect(paymentLinks.create).toHaveBeenCalledWith(linkInput, user);
     expect(paymentIntents.create).toHaveBeenCalledWith(intentInput, user);
   });
 

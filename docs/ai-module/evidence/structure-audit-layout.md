@@ -270,6 +270,8 @@ One per line, `proposed -> actual: reason`; a prefix that ends in `/` maps
 every file under that folder.
 
 ```deviations
+src/payments/services/payments.service.ts -> src/payments/services/links/payment-links.service.ts: Payment Intents moved to their own service, so what is left is named after Payment Links
+src/payments/services/payments.service.spec.ts -> src/payments/services/links/payment-links.service.spec.ts: follows its subject
 ```
 
 ## Imports outside the slice that name a file that moves

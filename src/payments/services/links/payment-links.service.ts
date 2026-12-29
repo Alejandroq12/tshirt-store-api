@@ -9,15 +9,15 @@ import { ConfigService } from '@nestjs/config';
 import { type PaymentLink, Prisma } from '@prisma/client';
 import type Stripe from 'stripe';
 
-import type { SessionPrincipal } from '../../auth/types/session-principal';
-import { toMinorUnits } from '../../common/money/minor-units';
-import type { EnvironmentVariables } from '../../config/env.validation';
-import { providerErrorLog } from '../../logging/provider-error';
-import { PrismaService } from '../../prisma/prisma.service';
-import { isOnSale } from '../../products/on-sale';
-import { PaymentLinkCreateRequest } from '../payments.dto';
-import { StripeClient } from './stripe.client';
-import type { PaymentLinkResponse } from '../types/payments.types';
+import type { SessionPrincipal } from '../../../auth/types/session-principal';
+import { toMinorUnits } from '../../../common/money/minor-units';
+import type { EnvironmentVariables } from '../../../config/env.validation';
+import { providerErrorLog } from '../../../logging/provider-error';
+import { PrismaService } from '../../../prisma/prisma.service';
+import { isOnSale } from '../../../products/on-sale';
+import { PaymentLinkCreateRequest } from '../../payments.dto';
+import { StripeClient } from '../stripe.client';
+import type { PaymentLinkResponse } from '../../types/payments.types';
 
 const SKU_FOR_LINK_SELECT = {
   id: true,
@@ -35,8 +35,8 @@ type SkuForLink = Prisma.ProductSkuGetPayload<{
 }>;
 
 @Injectable()
-export class PaymentsService {
-  private readonly logger = new Logger(PaymentsService.name);
+export class PaymentLinksService {
+  private readonly logger = new Logger(PaymentLinksService.name);
   private readonly currency: string;
 
   constructor(
@@ -47,7 +47,7 @@ export class PaymentsService {
     this.currency = config.get('STORE_CURRENCY', { infer: true });
   }
 
-  async createLink(
+  async create(
     input: PaymentLinkCreateRequest,
     user: SessionPrincipal,
   ): Promise<PaymentLinkResponse> {

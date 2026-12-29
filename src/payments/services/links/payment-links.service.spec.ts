@@ -7,11 +7,11 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 
-import type { SessionPrincipal } from '../../auth/types/session-principal';
-import type { EnvironmentVariables } from '../../config/env.validation';
-import type { PrismaService } from '../../prisma/prisma.service';
-import { PaymentsService } from './payments.service';
-import type { StripeClient } from './stripe.client';
+import type { SessionPrincipal } from '../../../auth/types/session-principal';
+import type { EnvironmentVariables } from '../../../config/env.validation';
+import type { PrismaService } from '../../../prisma/prisma.service';
+import { PaymentLinksService } from './payment-links.service';
+import type { StripeClient } from '../stripe.client';
 
 const SKU_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const PRODUCT_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -39,7 +39,7 @@ const skuFixture = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
-describe('PaymentsService', () => {
+describe('PaymentLinksService', () => {
   const skuFindUnique = jest.fn();
   const paymentLinkCreate = jest.fn();
   const orderCreate = jest.fn();
@@ -54,7 +54,7 @@ describe('PaymentsService', () => {
     createPaymentLink,
     setPaymentLinkActive,
   } as unknown as StripeClient;
-  const service = new PaymentsService(prisma, stripe, {
+  const service = new PaymentLinksService(prisma, stripe, {
     get: () => 'USD',
   } as unknown as ConfigService<EnvironmentVariables, true>);
 
@@ -85,7 +85,7 @@ describe('PaymentsService', () => {
     skuFindUnique.mockResolvedValue(null);
 
     await expect(
-      service.createLink({ skuId: SKU_ID, quantity: 2 }, MANAGER),
+      service.create({ skuId: SKU_ID, quantity: 2 }, MANAGER),
     ).rejects.toThrow(NotFoundException);
     expect(createPaymentLink).not.toHaveBeenCalled();
   });
@@ -97,13 +97,13 @@ describe('PaymentsService', () => {
     skuFindUnique.mockResolvedValue(skuFixture({ product }));
 
     await expect(
-      service.createLink({ skuId: SKU_ID, quantity: 2 }, MANAGER),
+      service.create({ skuId: SKU_ID, quantity: 2 }, MANAGER),
     ).rejects.toThrow(ConflictException);
     expect(createPaymentLink).not.toHaveBeenCalled();
   });
 
   it('creates a fixed-quantity link from the database price without creating an order', async () => {
-    const response = await service.createLink(
+    const response = await service.create(
       { skuId: SKU_ID, quantity: 2 },
       MANAGER,
     );
@@ -147,7 +147,7 @@ describe('PaymentsService', () => {
     paymentLinkCreate.mockRejectedValue(failure);
 
     await expect(
-      service.createLink({ skuId: SKU_ID, quantity: 2 }, MANAGER),
+      service.create({ skuId: SKU_ID, quantity: 2 }, MANAGER),
     ).rejects.toBe(failure);
     expect(setPaymentLinkActive).toHaveBeenCalledTimes(1);
     expect(setPaymentLinkActive).toHaveBeenCalledWith('plink_1', false);
@@ -165,7 +165,7 @@ describe('PaymentsService', () => {
     setPaymentLinkActive.mockRejectedValue(new Error('Stripe unavailable'));
 
     await expect(
-      service.createLink({ skuId: SKU_ID, quantity: 2 }, MANAGER),
+      service.create({ skuId: SKU_ID, quantity: 2 }, MANAGER),
     ).rejects.toBe(failure);
     expect(setPaymentLinkActive).toHaveBeenCalledWith('plink_1', false);
     expect(logError).toHaveBeenCalledTimes(1);
@@ -187,7 +187,7 @@ describe('PaymentsService', () => {
     );
 
     const error = await service
-      .createLink({ skuId: SKU_ID, quantity: 2 }, MANAGER)
+      .create({ skuId: SKU_ID, quantity: 2 }, MANAGER)
       .catch((failure: unknown) => failure);
 
     expect(error).toBeInstanceOf(BadGatewayException);
