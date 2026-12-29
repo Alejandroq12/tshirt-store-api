@@ -93,6 +93,8 @@ columns of `stripe_webhook_events`, the twenty-first CHECK constraint,
 
 `20261229000000_payment_link_price` adds only the nullable
 `payment_links.unit_price` column, so the counts above are unchanged.
+`20261229010000_payment_link_switch` adds only the nullable
+`payment_links.disabled_at` column.
 
 ### Composite foreign keys in Prisma
 

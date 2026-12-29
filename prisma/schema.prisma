@@ -277,15 +277,16 @@ model OrderItem {
 }
 
 model PaymentLink {
-  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  skuId               String   @map("sku_id") @db.Uuid
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  skuId               String    @map("sku_id") @db.Uuid
   quantity            Int
-  stripePaymentLinkId String   @unique @map("stripe_payment_link_id") @db.VarChar(255)
-  url                 String   @db.VarChar(500)
-  createdBy           String   @map("created_by") @db.Uuid
-  stripeActive        Boolean  @default(true) @map("stripe_active")
-  unitPrice           Decimal? @map("unit_price") @db.Decimal(10, 2)
-  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  stripePaymentLinkId String    @unique @map("stripe_payment_link_id") @db.VarChar(255)
+  url                 String    @db.VarChar(500)
+  createdBy           String    @map("created_by") @db.Uuid
+  stripeActive        Boolean   @default(true) @map("stripe_active")
+  unitPrice           Decimal?  @map("unit_price") @db.Decimal(10, 2)
+  disabledAt          DateTime? @map("disabled_at") @db.Timestamptz(6)
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   sku     ProductSku @relation(fields: [skuId], references: [id], onDelete: Restrict)
   creator User       @relation(fields: [createdBy], references: [id], onDelete: Restrict)
