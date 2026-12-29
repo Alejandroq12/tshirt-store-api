@@ -159,6 +159,30 @@ describe('Paying an order after losing the first answer (e2e)', () => {
     },
   );
 
+  it('replaces a payment that Stripe cancelled, and the new one pays the order', async () => {
+    const { token, orderId } = await placeOrder();
+    await pay(token, orderId).expect(201);
+    retrievePaymentIntent.mockResolvedValueOnce(
+      stripeIntent('pi_first', 'canceled'),
+    );
+    createPaymentIntent.mockResolvedValue(stripeIntent('pi_second'));
+
+    const response = await pay(token, orderId).expect(201);
+    expect(response.body).toMatchObject({
+      id: 'pi_second',
+      clientSecret: 'pi_second_secret_test',
+    });
+
+    await postStripeEvent(
+      app,
+      paymentIntentEvent(orderId, 'pi_second', 3998),
+    ).expect(204);
+    await expect(orderRow(orderId)).resolves.toMatchObject({
+      status: OrderStatus.PAID,
+      stripePaymentIntentId: 'pi_second',
+    });
+  });
+
   it('answers 502 when Stripe does not return the payment, and works later', async () => {
     const { token, orderId } = await placeOrder();
     await pay(token, orderId).expect(201);
