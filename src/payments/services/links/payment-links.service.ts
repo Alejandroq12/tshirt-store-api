@@ -16,7 +16,8 @@ import { providerErrorLog } from '../../../logging/provider-error';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { isOnSale } from '../../../products/on-sale';
 import { PaymentLinkCreateRequest } from '../../payments.dto';
-import { StripeClient } from '../stripe.client';
+import { amountNotChargeable } from '../amount-not-chargeable';
+import { isAmountRefused, StripeClient } from '../stripe.client';
 import type { PaymentLinkResponse } from '../../types/payments.types';
 
 const SKU_FOR_LINK_SELECT = {
@@ -101,6 +102,7 @@ export class PaymentLinksService {
         payment_method_types: ['card'],
       });
     } catch (error) {
+      if (isAmountRefused(error)) throw amountNotChargeable();
       this.logger.warn(
         { skuId: sku.id, ...providerErrorLog(error) },
         'Stripe did not create the Payment Link',

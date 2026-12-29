@@ -175,6 +175,26 @@ describe('PaymentLinksService', () => {
     );
   });
 
+  it.each(['amount_too_small', 'amount_too_large'])(
+    'says that the total cannot be charged when Stripe answers %s',
+    async (code) => {
+      createPaymentLink.mockRejectedValue(
+        Object.assign(new Error('provider secret detail'), { code }),
+      );
+
+      await expect(
+        service.create({ skuId: SKU_ID, quantity: 2 }, MANAGER),
+      ).rejects.toMatchObject({
+        problem: {
+          type: 'urn:tshirt-store:problem:amount-not-chargeable',
+          title: 'Amount cannot be charged',
+          status: 409,
+        },
+      });
+      expect(paymentLinkCreate).not.toHaveBeenCalled();
+    },
+  );
+
   it('turns a Payment Link provider failure into a detail-free 502', async () => {
     const logWarn = jest
       .spyOn(Logger.prototype, 'warn')
