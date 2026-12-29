@@ -4,7 +4,12 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Prisma, type ProductSku, UserRole } from '@prisma/client';
+import {
+  Prisma,
+  type ProductSku,
+  StockMovementReason,
+  UserRole,
+} from '@prisma/client';
 
 import type { SessionPrincipal } from '../../auth/types/session-principal';
 import {
@@ -150,7 +155,11 @@ export class SkusService {
     };
   }
 
-  async update(skuId: string, input: UpdateSkuRequest): Promise<SkuResponse> {
+  async update(
+    skuId: string,
+    input: UpdateSkuRequest,
+    user: SessionPrincipal,
+  ): Promise<SkuResponse> {
     const result = await this.prisma.$transaction(async (transaction) => {
       const existing = await transaction.productSku.findUnique({
         where: { id: skuId },
@@ -193,17 +202,30 @@ export class SkusService {
       const { result: sku, transitions } = await this.ledger.measure(
         transaction,
         [existing.productId],
-        () =>
-          transaction.productSku.update({
+        async () => {
+          if (input.stockQuantity !== undefined) {
+            await this.ledger.move(
+              transaction,
+              [
+                {
+                  skuId,
+                  quantity: input.stockQuantity - locked.stockQuantity,
+                },
+              ],
+              { reason: StockMovementReason.COUNT, changedBy: user.id },
+            );
+          }
+
+          return transaction.productSku.update({
             where: { id: skuId },
             data: {
               skuCode: input.skuCode,
               size: input.size,
               color: input.color,
               price: input.price,
-              stockQuantity: input.stockQuantity,
             },
-          }),
+          });
+        },
       );
       const notificationIds = await this.ledger.evaluate(
         transaction,

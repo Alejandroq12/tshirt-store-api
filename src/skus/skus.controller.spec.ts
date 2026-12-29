@@ -69,12 +69,12 @@ describe('SkusController', () => {
 
     await controller.createSku(create, response as never);
     await controller.getSku({ skuId: SKU.id }, manager);
-    await controller.updateSku({ skuId: SKU.id }, update);
+    await controller.updateSku({ skuId: SKU.id }, update, manager);
 
     expect(skus.create).toHaveBeenCalledWith(create);
     expect(response.location).toHaveBeenCalledWith(`/v1/skus/${SKU.id}`);
     expect(skus.get).toHaveBeenCalledWith(SKU.id, manager);
-    expect(skus.update).toHaveBeenCalledWith(SKU.id, update);
+    expect(skus.update).toHaveBeenCalledWith(SKU.id, update, manager);
   });
 
   it('marks only the read as optional authentication', () => {
@@ -97,9 +97,9 @@ describe('SkusController', () => {
   it('rejects an empty transformed update before calling the service', () => {
     const input = new UpdateSkuRequest();
 
-    expect(() => controller.updateSku({ skuId: SKU.id }, input)).toThrow(
-      ValidationProblemException,
-    );
+    expect(() =>
+      controller.updateSku({ skuId: SKU.id }, input, manager),
+    ).toThrow(ValidationProblemException);
     expect(skus.update).not.toHaveBeenCalled();
   });
 
@@ -109,6 +109,7 @@ describe('SkusController', () => {
       void controller.updateSku(
         { skuId: SKU.id },
         { price: '0.01', expectedStockQuantity: 4 },
+        manager,
       );
     } catch (error) {
       problem = (error as ValidationProblemException).problem;
@@ -129,8 +130,8 @@ describe('SkusController', () => {
     { stockQuantity: 0 },
     { stockQuantity: 0, expectedStockQuantity: 0 },
   ])('accepts an update as non-empty: %p', async (update) => {
-    await controller.updateSku({ skuId: SKU.id }, update);
+    await controller.updateSku({ skuId: SKU.id }, update, manager);
 
-    expect(skus.update).toHaveBeenCalledWith(SKU.id, update);
+    expect(skus.update).toHaveBeenCalledWith(SKU.id, update, manager);
   });
 });

@@ -40,6 +40,7 @@ export class SkusController {
   updateSku(
     @Param() { skuId }: SkuIdParams,
     @Body() input: UpdateSkuRequest,
+    @CurrentUser() user: SessionPrincipal,
   ): Promise<SkuResponse> {
     if (
       input.expectedStockQuantity !== undefined &&
@@ -64,6 +65,6 @@ export class SkusController {
       ]);
     }
 
-    return this.skus.update(skuId, input);
+    return this.skus.update(skuId, input, user);
   }
 }

@@ -70,17 +70,29 @@ describe('StockLedgerService', () => {
   });
 
   it('moves every SKU in one update that also sets updated_at', async () => {
-    await ledger.move(transaction, [
-      { skuId: SKU_A_ID, quantity: -2 },
-      { skuId: SKU_B_ID, quantity: 3 },
-      { skuId: SKU_A_ID, quantity: -1 },
-    ]);
+    await ledger.move(
+      transaction,
+      [
+        { skuId: SKU_A_ID, quantity: -2 },
+        { skuId: SKU_B_ID, quantity: 3 },
+        { skuId: SKU_A_ID, quantity: -1 },
+      ],
+      { reason: 'SALE', orderId: ORDER_ID },
+    );
 
     expect(executeRaw).toHaveBeenCalledTimes(1);
     const update = sqlOf(executeRaw, 0);
     expect(update.text).toContain('UPDATE product_skus');
     expect(update.text).toContain('updated_at = now()');
-    expect(update.values).toEqual([SKU_B_ID, 3, SKU_A_ID, -3]);
+    expect(update.values).toEqual([
+      SKU_B_ID,
+      3,
+      SKU_A_ID,
+      -3,
+      'SALE',
+      ORDER_ID,
+      null,
+    ]);
   });
 
   it('records why the stock moved in the statement that moves it', async () => {
@@ -113,7 +125,11 @@ describe('StockLedgerService', () => {
   });
 
   it('writes nothing when there is no change', async () => {
-    await ledger.move(transaction, []);
+    await ledger.move(transaction, [], { reason: 'COUNT' });
+    await ledger.move(transaction, [{ skuId: SKU_A_ID, quantity: 0 }], {
+      reason: 'COUNT',
+      changedBy: MANAGER_ID,
+    });
 
     expect(executeRaw).not.toHaveBeenCalled();
   });

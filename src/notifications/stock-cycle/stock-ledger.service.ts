@@ -111,40 +111,34 @@ export class StockLedgerService {
   async move(
     transaction: Prisma.TransactionClient,
     changes: StockChange[],
-    cause?: StockCause,
+    cause: StockCause,
   ): Promise<void> {
     const bySku = new Map<string, number>();
     for (const { skuId, quantity } of changes) {
       bySku.set(skuId, (bySku.get(skuId) ?? 0) + quantity);
     }
-    if (bySku.size === 0) return;
+    // A count equal to the stock is not a change.
+    const moved = [...bySku].filter(([, quantity]) => quantity !== 0);
+    if (moved.length === 0) return;
 
     const values = Prisma.join(
-      [...bySku]
+      moved
         .sort(([left], [right]) => left.localeCompare(right))
         .map(
           ([skuId, quantity]) => Prisma.sql`(${skuId}::uuid, ${quantity}::int)`,
         ),
     );
-    const update = Prisma.sql`
-      UPDATE product_skus AS s
-      SET stock_quantity = s.stock_quantity + c.quantity,
-          updated_at = now()
-      FROM (VALUES ${values}) AS c(id, quantity)
-      WHERE s.id = c.id
-    `;
-    if (!cause) {
-      await transaction.$executeRaw(update);
-      return;
-    }
-
     // now() is when the transaction started, which may be before the change
     // this one waited for. clock_timestamp() runs under the lock, so the rows
     // of a SKU keep the order of its changes.
     await transaction.$executeRaw(
       Prisma.sql`
         WITH changed AS (
-          ${update}
+          UPDATE product_skus AS s
+          SET stock_quantity = s.stock_quantity + c.quantity,
+              updated_at = now()
+          FROM (VALUES ${values}) AS c(id, quantity)
+          WHERE s.id = c.id
           RETURNING s.id, c.quantity, s.stock_quantity
         )
         INSERT INTO stock_movements
