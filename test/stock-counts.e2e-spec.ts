@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import type { INestApplication } from '@nestjs/common';
 import { type ProductSku, type User } from '@prisma/client';
 import request from 'supertest';
@@ -213,6 +215,49 @@ describe('Stock counts (e2e)', () => {
       ['CANCELLATION', 3, 12, orderId, null],
     ]);
     await expect(stockOf(sku.id)).resolves.toBe(12);
+  });
+
+  it('lists why the stock of a SKU changed, for managers only', async () => {
+    const { sku } = await onSale();
+    const other = await onSale();
+    const client = await createClient(prisma);
+    const history = (query = '?limit=20&offset=0', skuId = sku.id) =>
+      request(app.getHttpServer()).get(
+        `/v1/skus/${skuId}/stock-movements${query}`,
+      );
+    const asManager = (query?: string, skuId?: string) =>
+      history(query, skuId).set('Authorization', `Bearer ${managerToken}`);
+    const orderId = await sell(client, sku, 3);
+    await count(sku.id, { stockQuantity: 20 }).expect(200);
+    await count(other.sku.id, { stockQuantity: 1 }).expect(200);
+
+    const all = await asManager().expect(200);
+    expect(all.body).toMatchObject({
+      items: [
+        { reason: 'count', quantity: 13, stockAfter: 20, orderId: null },
+        { reason: 'sale', quantity: -3, stockAfter: 7, orderId },
+      ],
+      pagination: { limit: 20, offset: 0, total: 2 },
+    });
+    const { items } = all.body as { items: { changedBy: string | null }[] };
+    expect(items.map(({ changedBy }) => changedBy)).toEqual([
+      expect.any(String),
+      null,
+    ]);
+
+    const second = await asManager('?limit=1&offset=1').expect(200);
+    expect(second.body).toMatchObject({
+      items: [{ reason: 'sale' }],
+      pagination: { limit: 1, offset: 1, total: 2 },
+    });
+
+    await history().expect(401);
+    await history()
+      .set('Authorization', `Bearer ${await login(client)}`)
+      .expect(403);
+    await asManager(undefined, randomUUID()).expect(404);
+    await asManager('?limit=0&offset=0').expect(422);
+    await asManager(undefined, 'not-a-uuid').expect(422);
   });
 
   it('refuses an expected stock that comes without a count', async () => {
