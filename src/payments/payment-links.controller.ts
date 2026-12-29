@@ -1,4 +1,12 @@
-import { Body, Controller, Get, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
 
 import type { SessionPrincipal } from '../auth/types/session-principal';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -6,6 +14,8 @@ import { CheckAbilities } from '../authorization/decorators/check-abilities.deco
 import {
   ListPaymentLinksQuery,
   PaymentLinkCreateRequest,
+  PaymentLinkIdParams,
+  PaymentLinkUpdateRequest,
 } from './payments.dto';
 import { PaymentLinksService } from './services/links/payment-links.service';
 import type {
@@ -32,5 +42,14 @@ export class PaymentLinksController {
     @CurrentUser() user: SessionPrincipal,
   ): Promise<PaymentLinkResponse> {
     return this.links.create(input, user);
+  }
+
+  @Patch(':paymentLinkId')
+  @CheckAbilities({ action: 'update', subject: 'PaymentLink' })
+  updatePaymentLink(
+    @Param() { paymentLinkId }: PaymentLinkIdParams,
+    @Body() input: PaymentLinkUpdateRequest,
+  ): Promise<PaymentLinkResponse> {
+    return this.links.update(paymentLinkId, input);
   }
 }

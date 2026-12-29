@@ -29,7 +29,11 @@ const methodTarget = (controller: object, method: string): object => {
 };
 
 describe('payment controllers', () => {
-  const paymentLinks = { create: jest.fn(), list: jest.fn() };
+  const paymentLinks = {
+    create: jest.fn(),
+    list: jest.fn(),
+    update: jest.fn(),
+  };
   const paymentIntents = { create: jest.fn() };
   const webhooks = { receive: jest.fn() };
   const setStatus = jest.fn();
@@ -129,6 +133,26 @@ describe('payment controllers', () => {
     );
     expect(Reflect.getMetadata(REQUIRED_ABILITIES, target)).toEqual([
       { action: 'read', subject: 'PaymentLink' },
+    ]);
+  });
+
+  it('switches a link off and on for managers only', async () => {
+    const link = { id: 'link' };
+    paymentLinks.update.mockResolvedValue(link);
+    const target = methodTarget(links, 'updatePaymentLink');
+
+    await expect(
+      links.updatePaymentLink({ paymentLinkId: 'link' }, { disabled: true }),
+    ).resolves.toBe(link);
+    expect(paymentLinks.update).toHaveBeenCalledWith('link', {
+      disabled: true,
+    });
+    expect(Reflect.getMetadata(PATH_METADATA, target)).toBe(':paymentLinkId');
+    expect(Reflect.getMetadata(METHOD_METADATA, target)).toBe(
+      RequestMethod.PATCH,
+    );
+    expect(Reflect.getMetadata(REQUIRED_ABILITIES, target)).toEqual([
+      { action: 'update', subject: 'PaymentLink' },
     ]);
   });
 

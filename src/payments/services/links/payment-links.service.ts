@@ -14,11 +14,13 @@ import { toMinorUnits } from '../../../common/money/minor-units';
 import { pageSize } from '../../../common/pagination/page-size';
 import type { EnvironmentVariables } from '../../../config/env.validation';
 import { providerErrorLog } from '../../../logging/provider-error';
+import { PaymentLinkSyncProducer } from '../../../notifications/payment-link-sync/payment-link-sync.producer';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { isOnSale } from '../../../products/on-sale';
 import {
   ListPaymentLinksQuery,
   PaymentLinkCreateRequest,
+  PaymentLinkUpdateRequest,
 } from '../../payments.dto';
 import { amountNotChargeable } from '../amount-not-chargeable';
 import { isAmountRefused, StripeClient } from '../stripe.client';
@@ -51,6 +53,7 @@ export class PaymentLinksService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly stripe: StripeClient,
+    private readonly sync: PaymentLinkSyncProducer,
     config: ConfigService<EnvironmentVariables, true>,
   ) {
     this.currency = config.get('STORE_CURRENCY', { infer: true });
@@ -97,6 +100,25 @@ export class PaymentLinksService {
       items: links.map((link) => paymentLinkResponse(link, this.currency)),
       pagination: { limit, offset, total },
     };
+  }
+
+  async update(
+    id: string,
+    { disabled }: PaymentLinkUpdateRequest,
+  ): Promise<PaymentLinkResponse> {
+    // Matches only a link in the other state, so switching off a link that is
+    // off keeps the time of the first one.
+    await this.prisma.paymentLink.updateMany({
+      where: { id, disabledAt: disabled ? null : { not: null } },
+      data: { disabledAt: disabled ? new Date() : null },
+    });
+    const link = await this.prisma.paymentLink.findUnique({ where: { id } });
+    if (!link) throw new NotFoundException();
+
+    // The job compares the link with the whole rule. If it does not reach Redis,
+    // the reconciliation scan finds the same link.
+    await this.sync.enqueue([link.id]);
+    return paymentLinkResponse(link, this.currency);
   }
 
   private async createStripeLink(

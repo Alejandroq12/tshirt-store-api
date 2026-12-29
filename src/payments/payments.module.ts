@@ -31,6 +31,7 @@ class PaymentsAbilityRegistrar implements OnModuleInit {
       if (user.role !== UserRole.MANAGER) return;
       can('create', 'PaymentLink');
       can('read', 'PaymentLink');
+      can('update', 'PaymentLink');
     });
   }
 }
