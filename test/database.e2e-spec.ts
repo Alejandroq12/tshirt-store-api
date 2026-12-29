@@ -225,6 +225,29 @@ describe('Database (e2e)', () => {
       );
     });
 
+    it('stores each status of an order once', async () => {
+      const client = await createClient(prisma);
+      const order = await prisma.order.create({
+        data: {
+          clientId: client.id,
+          paymentMethod: 'PAYMENT_INTENT',
+          totalAmount: '19.99',
+        },
+      });
+      const pending = {
+        orderId: order.id,
+        status: 'PENDING' as const,
+        changedBy: client.id,
+        changedAt: order.createdAt,
+      };
+
+      await prisma.orderStatusChange.create({ data: pending });
+
+      await expect(
+        prisma.orderStatusChange.create({ data: pending }),
+      ).rejects.toThrow(/order_status_changes_pkey|Unique constraint/i);
+    });
+
     it('keeps when, who and the note of a settled review together, and only in review', async () => {
       const manager = await createManager(prisma);
       const settlement = {

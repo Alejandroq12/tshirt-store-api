@@ -100,6 +100,9 @@ columns of `stripe_webhook_events`, the twenty-first CHECK constraint,
 twenty-second CHECK constraint, `chk_stock_movement`, and writes one `INITIAL`
 row for each SKU that has stock.
 
+`20261229030000_order_status_changes` creates the `order_status_changes` table
+and no SQL-only object.
+
 ### Composite foreign keys in Prisma
 
 `sku_image_assignments` and `order_items` use composite foreign keys. Prisma
@@ -123,6 +126,7 @@ or `422` documented by the contract.
 | One item per SKU in a cart                                  | `uq_cart_sku`                                          |
 | One line per SKU in an order                                | `uq_order_sku`                                         |
 | An order takes and returns the stock of a SKU once each     | `uq_stock_movement_order`                              |
+| An order reaches each status once                           | primary key of `order_status_changes`                  |
 | One primary product image and one primary image per SKU     | `uq_one_product_primary_image`, `uq_one_sku_primary_image` |
 | Stock is never negative                                     | `chk_skus_stock`                                       |
 | `low_stock_cycle` is never negative                       | `chk_products_low_stock_cycle`, `chk_stock_notice_cycle` |

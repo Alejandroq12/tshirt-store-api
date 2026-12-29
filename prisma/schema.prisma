@@ -69,6 +69,7 @@ model User {
   stockNotifications  StockNotification[]
   settledReviews      StripeWebhookEvent[]
   stockMovements      StockMovement[]
+  orderStatusChanges  OrderStatusChange[]
 
   @@index([role], map: "idx_users_role")
   @@map("users")
@@ -276,6 +277,7 @@ model Order {
   items          OrderItem[]
   webhookEvents  StripeWebhookEvent[]
   stockMovements StockMovement[]
+  statusChanges  OrderStatusChange[]
 
   @@index([clientId, createdAt], map: "idx_orders_history")
   @@index([clientId, status], map: "idx_orders_client_status")
@@ -283,6 +285,19 @@ model Order {
   @@index([status], map: "idx_orders_status")
   @@index([paymentLinkId], map: "idx_orders_payment_link")
   @@map("orders")
+}
+
+model OrderStatusChange {
+  orderId   String      @map("order_id") @db.Uuid
+  status    OrderStatus
+  changedBy String?     @map("changed_by") @db.Uuid
+  changedAt DateTime    @map("changed_at") @db.Timestamptz(6)
+
+  order   Order @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  changer User? @relation(fields: [changedBy], references: [id], onDelete: Restrict)
+
+  @@id([orderId, status])
+  @@map("order_status_changes")
 }
 
 model OrderItem {
