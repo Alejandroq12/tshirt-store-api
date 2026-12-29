@@ -14,6 +14,7 @@ import Stripe from 'stripe';
 import { createTestApp } from './support/create-test-app';
 import { truncateAll } from './support/database';
 import { createClient, createProductWithSku } from './support/fixtures';
+import { fakeStripe } from './support/stripe-fake';
 
 // A payment's database work must not grow with its order lines: locks, totals,
 // the stock change and the cart clean-up each run once for the whole order.
@@ -38,17 +39,7 @@ describe('Query count of a paid order (e2e)', () => {
     });
     app = (await createTestApp({
       prisma,
-      stripe: {
-        constructEvent: (payload: Buffer, signature: string, secret: string) =>
-          signer.webhooks.constructEvent(payload, signature, secret),
-        createPaymentIntent: jest.fn(),
-        createPaymentLink: jest.fn(),
-        cancelPaymentIntent: jest.fn(),
-        setPaymentLinkActive: jest.fn(),
-        refundPaymentIntent: jest.fn(),
-        retrieveRefund: jest.fn(),
-        isPaymentRefunded: jest.fn(),
-      },
+      stripe: fakeStripe(),
     })) as INestApplication<App>;
   });
 

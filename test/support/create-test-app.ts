@@ -23,17 +23,7 @@ interface TestAppOverrides {
   // A PrismaClient built by the spec, for one that must observe every query.
   prisma?: object;
   storage?: Pick<S3StorageService, 'upload' | 'remove'>;
-  stripe?: Pick<
-    StripeClient,
-    | 'constructEvent'
-    | 'createPaymentIntent'
-    | 'createPaymentLink'
-    | 'cancelPaymentIntent'
-    | 'setPaymentLinkActive'
-    | 'refundPaymentIntent'
-    | 'retrieveRefund'
-    | 'isPaymentRefunded'
-  >;
+  stripe?: Pick<StripeClient, keyof StripeClient>;
 }
 
 // A scheduled scan can claim a row halfway through a test, so tests enqueue

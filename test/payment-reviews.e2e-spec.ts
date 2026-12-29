@@ -25,10 +25,10 @@ import { runScan, settleQueues } from './support/queues';
 import { resetRateLimit } from './support/rate-limit';
 import {
   checkoutSessionEvent,
-  constructEvent,
   paymentIntentEvent,
   postStripeEvent,
 } from './support/stripe-events';
+import { fakeStripe } from './support/stripe-fake';
 
 interface ReviewBody {
   id: string;
@@ -44,13 +44,8 @@ const MINUTE_MS = 60_000;
 const DAY_SECONDS = 24 * 60 * 60;
 
 describe('Payments in review (e2e)', () => {
-  const createPaymentLink = jest.fn();
-  const createPaymentIntent = jest.fn();
-  const cancelPaymentIntent = jest.fn();
-  const setPaymentLinkActive = jest.fn();
-  const refundPaymentIntent = jest.fn();
-  const retrieveRefund = jest.fn();
-  const isPaymentRefunded = jest.fn();
+  const stripe = fakeStripe();
+  const { createPaymentLink, refundPaymentIntent, isPaymentRefunded } = stripe;
   const sendMail = jest.fn();
   let app: INestApplication<App>;
   let prisma: PrismaService;
@@ -58,16 +53,7 @@ describe('Payments in review (e2e)', () => {
   beforeAll(async () => {
     app = (await createTestApp({
       mail: { send: sendMail },
-      stripe: {
-        createPaymentLink,
-        createPaymentIntent,
-        cancelPaymentIntent,
-        setPaymentLinkActive,
-        refundPaymentIntent,
-        retrieveRefund,
-        isPaymentRefunded,
-        constructEvent,
-      },
+      stripe,
     })) as INestApplication<App>;
     prisma = app.get(PrismaService);
   });

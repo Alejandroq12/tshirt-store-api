@@ -33,11 +33,11 @@ import { resetRateLimit } from './support/rate-limit';
 import {
   checkoutIntentEvent,
   checkoutSessionEvent,
-  constructEvent,
   paymentIntentEvent,
   postStripeEvent,
   repeatOf,
 } from './support/stripe-events';
+import { fakeStripe } from './support/stripe-fake';
 
 interface AuthSessionBody {
   accessToken: string;
@@ -56,13 +56,15 @@ interface CreatedIntentBody {
 }
 
 describe('Checkout and Stripe payments (e2e)', () => {
-  const createPaymentLink = jest.fn();
-  const createPaymentIntent = jest.fn();
-  const cancelPaymentIntent = jest.fn();
-  const setPaymentLinkActive = jest.fn();
-  const refundPaymentIntent = jest.fn();
-  const retrieveRefund = jest.fn();
-  const isPaymentRefunded = jest.fn();
+  const stripe = fakeStripe();
+  const {
+    createPaymentLink,
+    createPaymentIntent,
+    cancelPaymentIntent,
+    setPaymentLinkActive,
+    refundPaymentIntent,
+    retrieveRefund,
+  } = stripe;
   const sendMail = jest.fn();
   let app: INestApplication<App>;
   let prisma: PrismaService;
@@ -70,16 +72,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
   beforeAll(async () => {
     app = (await createTestApp({
       mail: { send: sendMail },
-      stripe: {
-        createPaymentLink,
-        createPaymentIntent,
-        cancelPaymentIntent,
-        setPaymentLinkActive,
-        refundPaymentIntent,
-        retrieveRefund,
-        isPaymentRefunded,
-        constructEvent,
-      },
+      stripe,
     })) as INestApplication<App>;
     prisma = app.get(PrismaService);
   });

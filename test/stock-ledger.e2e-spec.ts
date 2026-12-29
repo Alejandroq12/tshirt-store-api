@@ -16,6 +16,7 @@ import {
   KNOWN_PASSWORD,
 } from './support/fixtures';
 import { resetRateLimit } from './support/rate-limit';
+import { fakeStripe } from './support/stripe-fake';
 
 interface AuthSessionBody {
   accessToken: string;
@@ -30,8 +31,9 @@ interface CreatedBody {
 // them can change without these expectations changing.
 describe('Stock effects of a payment and a cancellation (e2e)', () => {
   const signer = new Stripe('sk_test_signature_only');
-  const createPaymentIntent = jest.fn();
-  const refundPaymentIntent = jest.fn();
+  const stripe = fakeStripe();
+  const { createPaymentIntent, cancelPaymentIntent, refundPaymentIntent } =
+    stripe;
   const sendMail = jest.fn();
   let app: INestApplication<App>;
   let prisma: PrismaService;
@@ -39,19 +41,7 @@ describe('Stock effects of a payment and a cancellation (e2e)', () => {
   beforeAll(async () => {
     app = (await createTestApp({
       mail: { send: sendMail },
-      stripe: {
-        constructEvent: (payload: Buffer, signature: string, secret: string) =>
-          signer.webhooks.constructEvent(payload, signature, secret),
-        createPaymentIntent,
-        createPaymentLink: jest.fn(),
-        cancelPaymentIntent: jest
-          .fn()
-          .mockResolvedValue({ status: 'canceled' }),
-        setPaymentLinkActive: jest.fn(),
-        refundPaymentIntent,
-        retrieveRefund: jest.fn(),
-        isPaymentRefunded: jest.fn(),
-      },
+      stripe,
     })) as INestApplication<App>;
     prisma = app.get(PrismaService);
   });
@@ -64,6 +54,7 @@ describe('Stock effects of a payment and a cancellation (e2e)', () => {
       id: 'pi_ledger',
       client_secret: 'pi_ledger_secret_test',
     });
+    cancelPaymentIntent.mockResolvedValue({ status: 'canceled' });
     refundPaymentIntent.mockResolvedValue({
       id: 're_ledger',
       status: 'succeeded',
