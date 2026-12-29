@@ -5,7 +5,7 @@ buy and pay for them, and track their orders. Managers run the catalogue,
 stock and shipping, and send Payment Links. See the
 [Product section in CLAUDE.md](CLAUDE.md#product) for the flows and rules.
 
-A NestJS API for a T-shirt store. It implements all 35 operations in
+A NestJS API for a T-shirt store. It implements all 36 operations in
 [`api/openapi.yaml`](api/openapi.yaml), including authentication, catalog,
 carts, orders, Stripe payments, signed webhooks, and low-stock email jobs.
 

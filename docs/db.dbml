@@ -466,9 +466,9 @@ Table payment_links {
     Each link represents one SKU and a fixed quantity.
     sku_id uses RESTRICT, so a linked SKU cannot be hard-deleted.
     stripe_active is the last state Stripe confirmed for the link. The
-    reconciliation scan compares it with the rule in data-lifecycle.md (product
-    active, not retired, SKU stock covers the quantity) and a sync job sets the
-    link at Stripe before storing the new value. The webhook still revalidates
+    reconciliation scan compares it with the rule in data-lifecycle.md (not
+    switched off, product active and not retired, SKU stock covers the quantity,
+    SKU price is unit_price) and a sync job sets the link at Stripe before storing the new value. The webhook still revalidates
     the product and the stock when the payment completes.
     unit_price is the price Stripe charges per unit. It is null for links made
     before the column existed. disabled_at is when a manager switched the link
