@@ -60,6 +60,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
   const {
     createPaymentLink,
     createPaymentIntent,
+    retrievePaymentIntent,
     cancelPaymentIntent,
     setPaymentLinkActive,
     refundPaymentIntent,
@@ -87,6 +88,11 @@ describe('Checkout and Stripe payments (e2e)', () => {
     });
     createPaymentIntent.mockResolvedValue({
       id: 'pi_checkout',
+      client_secret: 'pi_checkout_secret_test',
+    });
+    retrievePaymentIntent.mockResolvedValue({
+      id: 'pi_checkout',
+      status: 'requires_payment_method',
       client_secret: 'pi_checkout_secret_test',
     });
     cancelPaymentIntent.mockResolvedValue({
@@ -343,7 +349,7 @@ describe('Checkout and Stripe payments (e2e)', () => {
       .post('/v1/payment-intents')
       .set('Authorization', `Bearer ${token}`)
       .send({ orderId: order.id })
-      .expect(409);
+      .expect(200, intent);
     expect(createPaymentIntent).toHaveBeenCalledTimes(1);
     await expect(
       prisma.productSku.findUniqueOrThrow({ where: { id: sku.id } }),

@@ -1,4 +1,5 @@
-import { Body, Controller, Post } from '@nestjs/common';
+import { Body, Controller, HttpStatus, Post, Res } from '@nestjs/common';
+import type { Response } from 'express';
 
 import type { SessionPrincipal } from '../auth/types/session-principal';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -13,10 +14,13 @@ export class PaymentIntentsController {
 
   @Post()
   @CheckAbilities({ action: 'create', subject: 'PaymentIntent' })
-  createPaymentIntent(
+  async createPaymentIntent(
     @Body() input: PaymentIntentCreateRequest,
     @CurrentUser() user: SessionPrincipal,
+    @Res({ passthrough: true }) response: Response,
   ): Promise<PaymentIntentResponse> {
-    return this.intents.create(input, user);
+    const { intent, created } = await this.intents.create(input, user);
+    response.status(created ? HttpStatus.CREATED : HttpStatus.OK);
+    return intent;
   }
 }

@@ -5,6 +5,7 @@ import {
   METHOD_METADATA,
   PATH_METADATA,
 } from '@nestjs/common/constants';
+import type { Response } from 'express';
 
 import type { SessionPrincipal } from '../auth/types/session-principal';
 import { IS_PUBLIC } from '../auth/decorators/public.decorator';
@@ -31,6 +32,8 @@ describe('payment controllers', () => {
   const paymentLinks = { create: jest.fn() };
   const paymentIntents = { create: jest.fn() };
   const webhooks = { receive: jest.fn() };
+  const setStatus = jest.fn();
+  const response = { status: setStatus } as unknown as Response;
   const links = new PaymentLinksController(
     paymentLinks as unknown as PaymentLinksService,
   );
@@ -59,11 +62,26 @@ describe('payment controllers', () => {
       orderId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
     };
 
+    paymentIntents.create.mockResolvedValue({ intent: {}, created: true });
+
     await links.createPaymentLink(linkInput, user);
-    await intents.createPaymentIntent(intentInput, user);
+    await intents.createPaymentIntent(intentInput, user, response);
 
     expect(paymentLinks.create).toHaveBeenCalledWith(linkInput, user);
     expect(paymentIntents.create).toHaveBeenCalledWith(intentInput, user);
+  });
+
+  it.each([
+    ['201 for a new Payment Intent', true, 201],
+    ['200 for the one the order already has', false, 200],
+  ])('answers %s', async (_name, created, status) => {
+    const intent = { id: 'pi_1' };
+    paymentIntents.create.mockResolvedValue({ intent, created });
+
+    await expect(
+      intents.createPaymentIntent({ orderId: 'order' }, user, response),
+    ).resolves.toBe(intent);
+    expect(setStatus.mock.calls).toEqual([[status]]);
   });
 
   it('routes both creation operations at the contract paths', () => {

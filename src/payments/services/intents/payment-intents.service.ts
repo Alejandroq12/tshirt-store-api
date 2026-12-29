@@ -23,6 +23,7 @@ import { isOnSale } from '../../../products/on-sale';
 import { PaymentIntentCreateRequest } from '../../payments.dto';
 import type { PaymentIntentResponse } from '../../types/payments.types';
 import { StripeClient } from '../stripe.client';
+import { paymentIntentState } from './payment-intent-state';
 
 const ORDER_FOR_INTENT_SELECT = {
   id: true,
@@ -70,6 +71,12 @@ const stockConflict = (items: InsufficientStockItem[]): ProblemException => {
   return new ProblemException(problem);
 };
 
+// created is false for an intent the order already had.
+export interface PaymentIntentResult {
+  intent: PaymentIntentResponse;
+  created: boolean;
+}
+
 @Injectable()
 export class PaymentIntentsService {
   private readonly logger = new Logger(PaymentIntentsService.name);
@@ -86,7 +93,7 @@ export class PaymentIntentsService {
   async create(
     input: PaymentIntentCreateRequest,
     user: SessionPrincipal,
-  ): Promise<PaymentIntentResponse> {
+  ): Promise<PaymentIntentResult> {
     const order = await this.prisma.order.findFirst({
       where: { id: input.orderId, clientId: user.id },
       select: ORDER_FOR_INTENT_SELECT,
@@ -95,10 +102,36 @@ export class PaymentIntentsService {
     if (!order) throw new NotFoundException();
     this.requirePayable(order);
 
-    const intent = await this.createStripeIntent(order);
-    if (!intent.client_secret) throw new BadGatewayException();
+    if (order.stripePaymentIntentId !== null) {
+      return this.resume(order, order.stripePaymentIntentId);
+    }
 
+    const intent = await this.createStripeIntent(order);
+    const response = this.intentResponse(order, intent);
     await this.claimOrder(order.id, user.id, intent.id);
+
+    return { intent: response, created: true };
+  }
+
+  // A client that lost the first answer, for example after a page reload, has no
+  // other way to get the secret it needs to pay.
+  private async resume(
+    order: OrderForIntent,
+    paymentIntentId: string,
+  ): Promise<PaymentIntentResult> {
+    const intent = await this.retrieveStripeIntent(order.id, paymentIntentId);
+    if (paymentIntentState(intent.status) !== 'open') {
+      throw new ConflictException();
+    }
+
+    return { intent: this.intentResponse(order, intent), created: false };
+  }
+
+  private intentResponse(
+    order: OrderForIntent,
+    intent: Stripe.PaymentIntent,
+  ): PaymentIntentResponse {
+    if (!intent.client_secret) throw new BadGatewayException();
 
     return {
       id: intent.id,
@@ -112,8 +145,7 @@ export class PaymentIntentsService {
   private requirePayable(order: OrderForIntent): void {
     if (
       order.status !== OrderStatus.PENDING ||
-      order.paymentMethod !== PaymentMethod.PAYMENT_INTENT ||
-      order.stripePaymentIntentId !== null
+      order.paymentMethod !== PaymentMethod.PAYMENT_INTENT
     ) {
       throw new ConflictException();
     }
@@ -154,6 +186,21 @@ export class PaymentIntentsService {
       this.logger.warn(
         { orderId: order.id, ...providerErrorLog(error) },
         'Stripe did not create the Payment Intent',
+      );
+      throw new BadGatewayException();
+    }
+  }
+
+  private async retrieveStripeIntent(
+    orderId: string,
+    paymentIntentId: string,
+  ): Promise<Stripe.PaymentIntent> {
+    try {
+      return await this.stripe.retrievePaymentIntent(paymentIntentId);
+    } catch (error) {
+      this.logger.warn(
+        { orderId, paymentIntentId, ...providerErrorLog(error) },
+        'Stripe did not return the Payment Intent',
       );
       throw new BadGatewayException();
     }

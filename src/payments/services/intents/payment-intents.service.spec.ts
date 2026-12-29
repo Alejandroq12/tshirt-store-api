@@ -46,6 +46,7 @@ describe('PaymentIntentsService', () => {
   const orderUpdateMany = jest.fn();
   const orderFindUnique = jest.fn();
   const createPaymentIntent = jest.fn();
+  const retrievePaymentIntent = jest.fn();
   const cancelPaymentIntent = jest.fn();
   const prisma = {
     order: {
@@ -56,6 +57,7 @@ describe('PaymentIntentsService', () => {
   } as unknown as PrismaService;
   const stripe = {
     createPaymentIntent,
+    retrievePaymentIntent,
     cancelPaymentIntent,
   } as unknown as StripeClient;
   const service = new PaymentIntentsService(prisma, stripe, {
@@ -70,6 +72,11 @@ describe('PaymentIntentsService', () => {
     cancelPaymentIntent.mockResolvedValue({ id: 'pi_1' });
     createPaymentIntent.mockResolvedValue({
       id: 'pi_1',
+      client_secret: 'pi_1_secret_safe',
+    });
+    retrievePaymentIntent.mockResolvedValue({
+      id: 'pi_1',
+      status: 'requires_payment_method',
       client_secret: 'pi_1_secret_safe',
     });
   });
@@ -93,7 +100,6 @@ describe('PaymentIntentsService', () => {
   });
 
   it.each([
-    ['an existing intent', { stripePaymentIntentId: 'pi_existing' }],
     ['a non-pending order', { status: OrderStatus.PAID }],
     ['a Payment Link order', { paymentMethod: PaymentMethod.PAYMENT_LINK }],
     [
@@ -187,7 +193,7 @@ describe('PaymentIntentsService', () => {
 
     await expect(
       service.create({ orderId: ORDER_ID }, CLIENT),
-    ).resolves.toMatchObject({ id: 'pi_1', orderId: ORDER_ID });
+    ).resolves.toMatchObject({ intent: { id: 'pi_1', orderId: ORDER_ID } });
     expect(createPaymentIntent).toHaveBeenCalledTimes(1);
   });
 
@@ -233,13 +239,10 @@ describe('PaymentIntentsService', () => {
     expect(createPaymentIntent).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ['an order that already has an intent', { stripePaymentIntentId: 'pi_1' }],
-    ['a cancelled order', { status: OrderStatus.CANCELLED }],
-  ])('carries no stock items on the 409 for %s', async (_name, override) => {
+  it('carries no stock items on the 409 for a cancelled order', async () => {
     orderFindFirst.mockResolvedValue(
       orderFixture({
-        ...override,
+        status: OrderStatus.CANCELLED,
         items: [
           {
             skuId: SKU_ID,
@@ -287,11 +290,98 @@ describe('PaymentIntentsService', () => {
       data: { stripePaymentIntentId: 'pi_1' },
     });
     expect(response).toEqual({
-      id: 'pi_1',
-      orderId: ORDER_ID,
-      clientSecret: 'pi_1_secret_safe',
-      amount: '39.98',
-      currency: 'USD',
+      intent: {
+        id: 'pi_1',
+        orderId: ORDER_ID,
+        clientSecret: 'pi_1_secret_safe',
+        amount: '39.98',
+        currency: 'USD',
+      },
+      created: true,
+    });
+    expect(retrievePaymentIntent).not.toHaveBeenCalled();
+  });
+
+  describe('when the order already has an intent', () => {
+    beforeEach(() => {
+      orderFindFirst.mockResolvedValue(
+        orderFixture({ stripePaymentIntentId: 'pi_1' }),
+      );
+    });
+
+    it('returns the same one while it can still be paid', async () => {
+      await expect(
+        service.create({ orderId: ORDER_ID }, CLIENT),
+      ).resolves.toEqual({
+        intent: {
+          id: 'pi_1',
+          orderId: ORDER_ID,
+          clientSecret: 'pi_1_secret_safe',
+          amount: '39.98',
+          currency: 'USD',
+        },
+        created: false,
+      });
+      expect(retrievePaymentIntent.mock.calls).toEqual([['pi_1']]);
+      expect(createPaymentIntent).not.toHaveBeenCalled();
+      expect(orderUpdateMany).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['stock', { stockQuantity: 1 }],
+      ['product', { product: { isActive: false, deletedAt: null } }],
+    ])(
+      'checks the %s before it returns the intent',
+      async (_name, override) => {
+        const [line] = orderFixture().items;
+        orderFindFirst.mockResolvedValue(
+          orderFixture({
+            stripePaymentIntentId: 'pi_1',
+            items: [{ ...line, sku: { ...line.sku, ...override } }],
+          }),
+        );
+
+        await expect(
+          service.create({ orderId: ORDER_ID }, CLIENT),
+        ).rejects.toMatchObject({ status: 409 });
+        expect(retrievePaymentIntent).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(['succeeded', 'canceled'])(
+      'refuses one that Stripe reports as %s',
+      async (status) => {
+        retrievePaymentIntent.mockResolvedValue({
+          id: 'pi_1',
+          status,
+          client_secret: 'pi_1_secret_safe',
+        });
+
+        await expect(
+          service.create({ orderId: ORDER_ID }, CLIENT),
+        ).rejects.toThrow(ConflictException);
+        expect(createPaymentIntent).not.toHaveBeenCalled();
+      },
+    );
+
+    it('answers 502 without detail when Stripe does not return it', async () => {
+      const logWarn = jest
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => undefined);
+      retrievePaymentIntent.mockRejectedValue(
+        new Error('provider secret detail'),
+      );
+
+      await expect(
+        service.create({ orderId: ORDER_ID }, CLIENT),
+      ).rejects.toThrow(BadGatewayException);
+      expect(logWarn.mock.calls).toEqual([
+        [
+          { orderId: ORDER_ID, paymentIntentId: 'pi_1', error: 'Error' },
+          'Stripe did not return the Payment Intent',
+        ],
+      ]);
+      expect(createPaymentIntent).not.toHaveBeenCalled();
     });
   });
 
