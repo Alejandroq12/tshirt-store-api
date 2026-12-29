@@ -109,6 +109,26 @@ describe('Paying an order after losing the first answer (e2e)', () => {
     });
   });
 
+  it('opens one payment for requests sent at the same time', async () => {
+    const { token, orderId } = await placeOrder();
+
+    const responses = await Promise.all(
+      Array.from({ length: 5 }, () => pay(token, orderId)),
+    );
+
+    expect(responses.map(({ status }) => status).sort()).toEqual([
+      200, 200, 200, 200, 201,
+    ]);
+    expect(
+      new Set(responses.map(({ body }) => (body as { id: string }).id)),
+    ).toEqual(new Set(['pi_first']));
+    await expect(orderRow(orderId)).resolves.toMatchObject({
+      status: OrderStatus.PENDING,
+      stripePaymentIntentId: 'pi_first',
+    });
+    expect(stripe.cancelPaymentIntent).not.toHaveBeenCalled();
+  });
+
   it('does not show the payment to another client', async () => {
     const { token, orderId } = await placeOrder();
     await pay(token, orderId).expect(201);
