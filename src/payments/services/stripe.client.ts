@@ -65,6 +65,12 @@ export class StripeClient {
     return this.client.paymentIntents.create(params, options);
   }
 
+  // The intent as it is now. A replay under the key it was created with returns
+  // the first answer, whatever happened to the payment since.
+  retrievePaymentIntent(id: string): Promise<Stripe.PaymentIntent> {
+    return this.client.paymentIntents.retrieve(id);
+  }
+
   cancelPaymentIntent(id: string): Promise<Stripe.PaymentIntent> {
     return this.client.paymentIntents.cancel(id);
   }

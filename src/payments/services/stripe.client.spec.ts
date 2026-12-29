@@ -181,6 +181,25 @@ describe('StripeClient', () => {
     });
   });
 
+  describe('retrievePaymentIntent', () => {
+    it('reads the intent Stripe holds under that id', async () => {
+      const intent = { id: 'pi_1', status: 'processing' };
+      const retrieve = jest
+        .spyOn(
+          Object.getPrototypeOf(
+            signer.paymentIntents,
+          ) as Stripe.PaymentIntentResource,
+          'retrieve',
+        )
+        .mockResolvedValue(intent as Stripe.Response<Stripe.PaymentIntent>);
+
+      await expect(clientWith().retrievePaymentIntent('pi_1')).resolves.toBe(
+        intent,
+      );
+      expect(retrieve.mock.calls).toEqual([['pi_1']]);
+    });
+  });
+
   describe('isPaymentRefunded', () => {
     it.each([
       ['a payment that is still whole', { amount_refunded: 0 }, false],

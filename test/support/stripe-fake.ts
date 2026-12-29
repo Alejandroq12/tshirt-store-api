@@ -8,6 +8,7 @@ export const fakeStripe = () =>
     createPaymentLink: jest.fn(),
     setPaymentLinkActive: jest.fn(),
     createPaymentIntent: jest.fn(),
+    retrievePaymentIntent: jest.fn(),
     cancelPaymentIntent: jest.fn(),
     refundPaymentIntent: jest.fn(),
     retrieveRefund: jest.fn(),
