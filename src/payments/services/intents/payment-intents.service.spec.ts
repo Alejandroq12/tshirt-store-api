@@ -68,7 +68,10 @@ describe('PaymentIntentsService', () => {
     jest.clearAllMocks();
     orderFindFirst.mockResolvedValue(orderFixture());
     orderUpdateMany.mockResolvedValue({ count: 1 });
-    orderFindUnique.mockResolvedValue({ stripePaymentIntentId: 'pi_1' });
+    orderFindUnique.mockResolvedValue({
+      status: OrderStatus.PENDING,
+      stripePaymentIntentId: 'pi_1',
+    });
     cancelPaymentIntent.mockResolvedValue({ id: 'pi_1' });
     createPaymentIntent.mockResolvedValue({
       id: 'pi_1',
@@ -434,35 +437,47 @@ describe('PaymentIntentsService', () => {
     logWarn.mockRestore();
   });
 
-  it.each([
-    ['a missing client secret', { id: 'pi_1', client_secret: null }, 1],
-    ['a concurrent claim', { id: 'pi_1', client_secret: 'secret' }, 0],
-  ])('does not return credentials after %s', async (_name, intent, count) => {
-    createPaymentIntent.mockResolvedValue(intent);
-    orderUpdateMany.mockResolvedValue({ count });
+  it('answers 502 and claims nothing when Stripe sends no client secret', async () => {
+    createPaymentIntent.mockResolvedValue({ id: 'pi_1', client_secret: null });
 
-    const expected = count === 0 ? ConflictException : BadGatewayException;
     await expect(service.create({ orderId: ORDER_ID }, CLIENT)).rejects.toThrow(
-      expected,
+      BadGatewayException,
     );
+    expect(orderUpdateMany).not.toHaveBeenCalled();
   });
 
   it('cancels the new intent at Stripe when the order was cancelled before the claim', async () => {
     orderUpdateMany.mockResolvedValue({ count: 0 });
-    orderFindUnique.mockResolvedValue({ stripePaymentIntentId: null });
+    orderFindUnique.mockResolvedValue({
+      status: OrderStatus.CANCELLED,
+      stripePaymentIntentId: null,
+    });
 
     await expect(service.create({ orderId: ORDER_ID }, CLIENT)).rejects.toThrow(
       ConflictException,
     );
     expect(orderFindUnique).toHaveBeenCalledWith({
       where: { id: ORDER_ID },
-      select: { stripePaymentIntentId: true },
+      select: { status: true, stripePaymentIntentId: true },
     });
     expect(cancelPaymentIntent).toHaveBeenCalledWith('pi_1');
   });
 
-  it('keeps the intent when a concurrent request already claimed the same one', async () => {
+  it('returns the intent that a concurrent request already gave the order', async () => {
     orderUpdateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      service.create({ orderId: ORDER_ID }, CLIENT),
+    ).resolves.toMatchObject({ intent: { id: 'pi_1' }, created: false });
+    expect(cancelPaymentIntent).not.toHaveBeenCalled();
+  });
+
+  it('refuses that intent when the order is no longer pending', async () => {
+    orderUpdateMany.mockResolvedValue({ count: 0 });
+    orderFindUnique.mockResolvedValue({
+      status: OrderStatus.CANCELLED,
+      stripePaymentIntentId: 'pi_1',
+    });
 
     await expect(service.create({ orderId: ORDER_ID }, CLIENT)).rejects.toThrow(
       ConflictException,
@@ -470,12 +485,28 @@ describe('PaymentIntentsService', () => {
     expect(cancelPaymentIntent).not.toHaveBeenCalled();
   });
 
+  it('cancels the new intent when the order holds another one', async () => {
+    orderUpdateMany.mockResolvedValue({ count: 0 });
+    orderFindUnique.mockResolvedValue({
+      status: OrderStatus.PENDING,
+      stripePaymentIntentId: 'pi_other',
+    });
+
+    await expect(service.create({ orderId: ORDER_ID }, CLIENT)).rejects.toThrow(
+      ConflictException,
+    );
+    expect(cancelPaymentIntent.mock.calls).toEqual([['pi_1']]);
+  });
+
   it('still answers 409 and logs without detail when Stripe refuses to cancel the unclaimed intent', async () => {
     const logError = jest
       .spyOn(Logger.prototype, 'error')
       .mockImplementation(() => undefined);
     orderUpdateMany.mockResolvedValue({ count: 0 });
-    orderFindUnique.mockResolvedValue({ stripePaymentIntentId: null });
+    orderFindUnique.mockResolvedValue({
+      status: OrderStatus.CANCELLED,
+      stripePaymentIntentId: null,
+    });
     cancelPaymentIntent.mockRejectedValue(
       new Error('provider secret detail pi_1_secret_safe'),
     );

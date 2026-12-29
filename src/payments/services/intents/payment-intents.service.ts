@@ -117,9 +117,9 @@ export class PaymentIntentsService {
 
     const intent = await this.createStripeIntent(order);
     const response = this.intentResponse(order, intent);
-    await this.claimOrder(order.id, user.id, intent.id);
+    const created = await this.claimOrder(order.id, user.id, intent.id);
 
-    return { intent: response, created: true };
+    return { intent: response, created };
   }
 
   // A client that lost the first answer, for example after a page reload, has no
@@ -218,11 +218,14 @@ export class PaymentIntentsService {
     }
   }
 
+  // Whether this request is the one that gave the order its intent. Requests at
+  // the same time get one intent from Stripe, through the idempotency key, so
+  // the ones that arrive second return it too.
   private async claimOrder(
     orderId: string,
     clientId: string,
     paymentIntentId: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const claimed = await this.prisma.order.updateMany({
       where: {
         id: orderId,
@@ -232,28 +235,28 @@ export class PaymentIntentsService {
       },
       data: { stripePaymentIntentId: paymentIntentId },
     });
+    if (claimed.count === 1) return true;
 
-    if (claimed.count !== 1) {
-      await this.releaseUnclaimedIntent(orderId, paymentIntentId);
+    const current = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      select: { status: true, stripePaymentIntentId: true },
+    });
+    if (current?.stripePaymentIntentId !== paymentIntentId) {
+      await this.cancelUnclaimedIntent(orderId, paymentIntentId);
       throw new ConflictException();
     }
+    if (current.status !== OrderStatus.PENDING) throw new ConflictException();
+
+    return false;
   }
 
-  // The claim fails when the order was cancelled, or already claimed, while
-  // Stripe was creating the intent. A cancellation that committed first saw no
-  // intent to cancel, so this one would stay open at Stripe with no local row.
-  // A concurrent request for the same order gets the same intent back through
-  // the idempotency key; that one belongs to the winning claim and is kept.
-  private async releaseUnclaimedIntent(
+  // The order was cancelled, or given another intent, while Stripe was creating
+  // this one. A cancellation that committed first saw no intent to cancel, so
+  // this one would stay open at Stripe with no local row.
+  private async cancelUnclaimedIntent(
     orderId: string,
     paymentIntentId: string,
   ): Promise<void> {
-    const current = await this.prisma.order.findUnique({
-      where: { id: orderId },
-      select: { stripePaymentIntentId: true },
-    });
-    if (current?.stripePaymentIntentId === paymentIntentId) return;
-
     try {
       await this.stripe.cancelPaymentIntent(paymentIntentId);
     } catch (error) {
