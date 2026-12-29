@@ -11,6 +11,7 @@ import { PrismaModule } from '../prisma/prisma.module';
 import { PaymentIntentsController } from './payment-intents.controller';
 import { PaymentLinksController } from './payment-links.controller';
 import { PaymentLinkAvailabilityService } from './services/payment-link-availability.service';
+import { PaymentIntentsService } from './services/intents/payment-intents.service';
 import { PaymentsService } from './services/payments.service';
 import { OrderRefundService } from './services/settlement/order-refund.service';
 import { PaidStockService } from './services/settlement/paid-stock.service';
@@ -40,6 +41,7 @@ class PaymentsAbilityRegistrar implements OnModuleInit {
     StripeWebhookController,
   ],
   providers: [
+    PaymentIntentsService,
     PaymentsService,
     PaymentLinkAvailabilityService,
     StripeWebhookService,
