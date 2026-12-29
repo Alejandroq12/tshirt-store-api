@@ -1,0 +1,141 @@
+import type { INestApplication } from '@nestjs/common';
+import { type ProductSku, type User } from '@prisma/client';
+import request from 'supertest';
+import type { App } from 'supertest/types';
+
+import { PrismaService } from '../src/prisma/prisma.service';
+import { createTestApp } from './support/create-test-app';
+import { truncateAll } from './support/database';
+import {
+  createClient,
+  createManager,
+  createProductWithSku,
+  KNOWN_PASSWORD,
+} from './support/fixtures';
+import { resetRateLimit } from './support/rate-limit';
+import { paymentIntentEvent, postStripeEvent } from './support/stripe-events';
+import { fakeStripe } from './support/stripe-fake';
+
+describe('Stock counts (e2e)', () => {
+  const stripe = fakeStripe();
+  let app: INestApplication<App>;
+  let prisma: PrismaService;
+  let managerToken: string;
+
+  beforeAll(async () => {
+    app = (await createTestApp({ stripe })) as INestApplication<App>;
+    prisma = app.get(PrismaService);
+  });
+
+  beforeEach(async () => {
+    await truncateAll(prisma);
+    resetRateLimit(app);
+    jest.clearAllMocks();
+    managerToken = await login(await createManager(prisma));
+  });
+
+  afterAll(async () => {
+    await truncateAll(prisma);
+    await app.close();
+  });
+
+  const login = async (user: User): Promise<string> => {
+    const response = await request(app.getHttpServer())
+      .post('/v1/auth/login')
+      .send({ email: user.email, password: KNOWN_PASSWORD })
+      .expect(200);
+
+    return (response.body as { accessToken: string }).accessToken;
+  };
+
+  const count = (skuId: string, body: object) =>
+    request(app.getHttpServer())
+      .patch(`/v1/skus/${skuId}`)
+      .set('Authorization', `Bearer ${managerToken}`)
+      .send(body);
+
+  const stockOf = async (skuId: string): Promise<number> =>
+    (await prisma.productSku.findUniqueOrThrow({ where: { id: skuId } }))
+      .stockQuantity;
+
+  // A pending order of one line at 10.00 a unit, paid through the webhook.
+  const sell = async (
+    client: User,
+    sku: ProductSku,
+    quantity: number,
+  ): Promise<string> => {
+    const totalAmount = `${quantity * 10}.00`;
+    const intentId = `pi_${sku.id}`;
+    const order = await prisma.order.create({
+      data: {
+        clientId: client.id,
+        paymentMethod: 'PAYMENT_INTENT',
+        totalAmount,
+        stripePaymentIntentId: intentId,
+        items: {
+          create: {
+            skuId: sku.id,
+            productId: sku.productId,
+            productName: 'Classic Crew',
+            skuCode: sku.skuCode,
+            size: sku.size,
+            color: sku.color,
+            unitPrice: '10.00',
+            quantity,
+            lineTotal: totalAmount,
+          },
+        },
+      },
+    });
+    await postStripeEvent(
+      app,
+      paymentIntentEvent(order.id, intentId, quantity * 1000),
+    ).expect(204);
+
+    return order.id;
+  };
+
+  const onSale = () =>
+    createProductWithSku(prisma, {
+      isActive: true,
+      price: '10.00',
+      stockQuantity: 10,
+    });
+
+  it('keeps a sale that a count made before it would erase', async () => {
+    const { sku } = await onSale();
+    await sell(await createClient(prisma), sku, 3);
+
+    const refused = await count(sku.id, {
+      stockQuantity: 10,
+      expectedStockQuantity: 10,
+      price: '12.00',
+    }).expect(409);
+
+    expect(refused.body).toMatchObject({
+      type: 'urn:tshirt-store:problem:stock-changed',
+      currentStockQuantity: 7,
+    });
+    const stored = await prisma.productSku.findUniqueOrThrow({
+      where: { id: sku.id },
+    });
+    expect(stored.stockQuantity).toBe(7);
+    expect(stored.price.toFixed(2)).toBe('10.00');
+
+    const counted = await count(sku.id, {
+      stockQuantity: 6,
+      expectedStockQuantity: 7,
+    }).expect(200);
+    expect(counted.body).toMatchObject({ stockQuantity: 6 });
+  });
+
+  it('refuses an expected stock that comes without a count', async () => {
+    const { sku } = await onSale();
+
+    await count(sku.id, { expectedStockQuantity: 10 }).expect(422);
+    await count(sku.id, { price: '12.00', expectedStockQuantity: 10 }).expect(
+      422,
+    );
+    await expect(stockOf(sku.id)).resolves.toBe(10);
+  });
+});
