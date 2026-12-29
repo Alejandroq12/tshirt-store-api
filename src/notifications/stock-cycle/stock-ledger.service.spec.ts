@@ -6,6 +6,8 @@ const PRODUCT_A_ID = 'b0000000-0000-4000-8000-000000000001';
 const PRODUCT_B_ID = 'a0000000-0000-4000-8000-000000000002';
 const SKU_A_ID = 'd0000000-0000-4000-8000-000000000001';
 const SKU_B_ID = 'c0000000-0000-4000-8000-000000000002';
+const ORDER_ID = 'e0000000-0000-4000-8000-000000000001';
+const MANAGER_ID = 'f0000000-0000-4000-8000-000000000001';
 
 describe('StockLedgerService', () => {
   const queryRaw = jest.fn();
@@ -79,6 +81,35 @@ describe('StockLedgerService', () => {
     expect(update.text).toContain('UPDATE product_skus');
     expect(update.text).toContain('updated_at = now()');
     expect(update.values).toEqual([SKU_B_ID, 3, SKU_A_ID, -3]);
+  });
+
+  it('records why the stock moved in the statement that moves it', async () => {
+    await ledger.move(transaction, [{ skuId: SKU_A_ID, quantity: -2 }], {
+      reason: 'SALE',
+      orderId: ORDER_ID,
+    });
+
+    expect(executeRaw).toHaveBeenCalledTimes(1);
+    const statement = sqlOf(executeRaw, 0);
+    expect(statement.text).toContain('UPDATE product_skus');
+    expect(statement.text).toContain('INSERT INTO stock_movements');
+    expect(statement.text).toContain('clock_timestamp()');
+    expect(statement.values).toEqual([SKU_A_ID, -2, 'SALE', ORDER_ID, null]);
+  });
+
+  it('records the manager who counted the stock', async () => {
+    await ledger.move(transaction, [{ skuId: SKU_A_ID, quantity: 4 }], {
+      reason: 'COUNT',
+      changedBy: MANAGER_ID,
+    });
+
+    expect(sqlOf(executeRaw, 0).values).toEqual([
+      SKU_A_ID,
+      4,
+      'COUNT',
+      null,
+      MANAGER_ID,
+    ]);
   });
 
   it('writes nothing when there is no change', async () => {

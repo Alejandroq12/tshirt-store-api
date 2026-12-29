@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, type StockMovementReason } from '@prisma/client';
 
 import { StockCycleService } from './stock-cycle.service';
 
@@ -18,6 +18,14 @@ export interface LockedStock {
 export interface StockChange {
   skuId: string;
   quantity: number;
+}
+
+// Why the stock moves. A sale and a cancellation name their order, a count the
+// manager who made it; chk_stock_movement refuses the wrong pair.
+export interface StockCause {
+  reason: StockMovementReason;
+  orderId?: string;
+  changedBy?: string;
 }
 
 export interface StockTransition {
@@ -96,12 +104,14 @@ export class StockLedgerService {
     return totals;
   }
 
-  // Every change in one statement. A raw UPDATE bypasses Prisma's @updatedAt,
-  // so updated_at is set here. Callers check the limits first: the column's
-  // CHECK and int range would otherwise fail the statement.
+  // Every change and its stock_movements row in one statement, so neither is
+  // stored without the other. A raw UPDATE bypasses Prisma's @updatedAt, so
+  // updated_at is set here. Callers check the limits first: the column's CHECK
+  // and int range would otherwise fail the statement.
   async move(
     transaction: Prisma.TransactionClient,
     changes: StockChange[],
+    cause?: StockCause,
   ): Promise<void> {
     const bySku = new Map<string, number>();
     for (const { skuId, quantity } of changes) {
@@ -116,13 +126,38 @@ export class StockLedgerService {
           ([skuId, quantity]) => Prisma.sql`(${skuId}::uuid, ${quantity}::int)`,
         ),
     );
+    const update = Prisma.sql`
+      UPDATE product_skus AS s
+      SET stock_quantity = s.stock_quantity + c.quantity,
+          updated_at = now()
+      FROM (VALUES ${values}) AS c(id, quantity)
+      WHERE s.id = c.id
+    `;
+    if (!cause) {
+      await transaction.$executeRaw(update);
+      return;
+    }
+
+    // now() is when the transaction started, which may be before the change
+    // this one waited for. clock_timestamp() runs under the lock, so the rows
+    // of a SKU keep the order of its changes.
     await transaction.$executeRaw(
       Prisma.sql`
-        UPDATE product_skus AS s
-        SET stock_quantity = s.stock_quantity + c.quantity,
-            updated_at = now()
-        FROM (VALUES ${values}) AS c(id, quantity)
-        WHERE s.id = c.id
+        WITH changed AS (
+          ${update}
+          RETURNING s.id, c.quantity, s.stock_quantity
+        )
+        INSERT INTO stock_movements
+          (sku_id, quantity, stock_after, reason, order_id, changed_by, created_at)
+        SELECT
+          id,
+          quantity,
+          stock_quantity,
+          ${cause.reason}::stock_movement_reason,
+          ${cause.orderId ?? null}::uuid,
+          ${cause.changedBy ?? null}::uuid,
+          clock_timestamp()
+        FROM changed
       `,
     );
   }
