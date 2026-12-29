@@ -67,11 +67,11 @@ describe('SkusController', () => {
     const update = { stockQuantity: 8 };
     const response = { location: jest.fn() };
 
-    await controller.createSku(create, response as never);
+    await controller.createSku(create, manager, response as never);
     await controller.getSku({ skuId: SKU.id }, manager);
     await controller.updateSku({ skuId: SKU.id }, update, manager);
 
-    expect(skus.create).toHaveBeenCalledWith(create);
+    expect(skus.create).toHaveBeenCalledWith(create, manager);
     expect(response.location).toHaveBeenCalledWith(`/v1/skus/${SKU.id}`);
     expect(skus.get).toHaveBeenCalledWith(SKU.id, manager);
     expect(skus.update).toHaveBeenCalledWith(SKU.id, update, manager);

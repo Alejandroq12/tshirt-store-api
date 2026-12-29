@@ -49,7 +49,18 @@ describe('seedSku', () => {
     expect(before).toContain('SUM(stock_quantity)');
     expect(after).toContain('SUM(stock_quantity)');
     expect(create).toHaveBeenCalledWith({
-      data: { productId: PRODUCT_ID, ...SKU },
+      data: {
+        productId: PRODUCT_ID,
+        ...SKU,
+        stockMovements: {
+          create: {
+            reason: 'INITIAL',
+            quantity: 10,
+            stockAfter: 10,
+            changedBy: null,
+          },
+        },
+      },
       select: { id: true },
     });
     expect(updateProduct).toHaveBeenCalledWith({

@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma, type StockMovementReason } from '@prisma/client';
+import { Prisma, StockMovementReason } from '@prisma/client';
 
 import { StockCycleService } from './stock-cycle.service';
 
@@ -33,6 +33,23 @@ export interface StockTransition {
   totalBefore: number;
   totalAfter: number;
 }
+
+// The first movement of a SKU, stored with the SKU itself. One created without
+// stock has none.
+export const initialStock = (
+  quantity: number,
+  changedBy: string | null = null,
+) =>
+  quantity === 0
+    ? undefined
+    : {
+        create: {
+          reason: StockMovementReason.INITIAL,
+          quantity,
+          stockAfter: quantity,
+          changedBy,
+        },
+      };
 
 const sortedUnique = (ids: Iterable<string>): string[] =>
   [...new Set(ids)].sort();

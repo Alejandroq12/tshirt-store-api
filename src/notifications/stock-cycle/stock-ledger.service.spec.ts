@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 
-import { StockLedgerService } from './stock-ledger.service';
+import { initialStock, StockLedgerService } from './stock-ledger.service';
 
 const PRODUCT_A_ID = 'b0000000-0000-4000-8000-000000000001';
 const PRODUCT_B_ID = 'a0000000-0000-4000-8000-000000000002';
@@ -8,6 +8,23 @@ const SKU_A_ID = 'd0000000-0000-4000-8000-000000000001';
 const SKU_B_ID = 'c0000000-0000-4000-8000-000000000002';
 const ORDER_ID = 'e0000000-0000-4000-8000-000000000001';
 const MANAGER_ID = 'f0000000-0000-4000-8000-000000000001';
+
+describe('initialStock', () => {
+  it('starts the history with the stock the SKU is created with', () => {
+    expect(initialStock(12, MANAGER_ID)).toEqual({
+      create: {
+        reason: 'INITIAL',
+        quantity: 12,
+        stockAfter: 12,
+        changedBy: MANAGER_ID,
+      },
+    });
+  });
+
+  it('writes no row for a SKU without stock', () => {
+    expect(initialStock(0, MANAGER_ID)).toBeUndefined();
+  });
+});
 
 describe('StockLedgerService', () => {
   const queryRaw = jest.fn();

@@ -9,7 +9,7 @@ import { StockLedgerService } from '../../notifications/stock-cycle/stock-ledger
 import type { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
 import type { PaymentLinkRefreshService } from '../../payments/services/links/payment-link-refresh.service';
 import type { PrismaService } from '../../prisma/prisma.service';
-import type { UpdateSkuRequest } from '../skus.dto';
+import type { CreateSkuRequest, UpdateSkuRequest } from '../skus.dto';
 import { SkusService } from './skus.service';
 
 const NOW = new Date('2026-08-28T12:00:00.000Z');
@@ -88,6 +88,7 @@ describe('SkusService', () => {
       get: () => 'USD',
     } as unknown as ConfigService<EnvironmentVariables, true>,
   );
+  const create = (input: CreateSkuRequest) => service.create(input, MANAGER);
   const update = (input: UpdateSkuRequest) =>
     service.update(SKU.id, input, MANAGER);
   const queryText = (call: number): string =>
@@ -142,9 +143,21 @@ describe('SkusService', () => {
       stockQuantity: 4,
     };
 
-    const response = await service.create(input);
+    const response = await create(input);
 
-    expect(skuCreate).toHaveBeenCalledWith({ data: input });
+    expect(skuCreate).toHaveBeenCalledWith({
+      data: {
+        ...input,
+        stockMovements: {
+          create: {
+            reason: 'INITIAL',
+            quantity: 4,
+            stockAfter: 4,
+            changedBy: MANAGER.id,
+          },
+        },
+      },
+    });
     expect(response).toEqual({
       id: SKU.id,
       productId: SKU.productId,
@@ -163,7 +176,7 @@ describe('SkusService', () => {
     lockedProducts = [];
 
     await expect(
-      service.create({
+      create({
         productId: SKU.productId,
         skuCode: SKU.skuCode,
         size: SKU.size,
@@ -179,7 +192,7 @@ describe('SkusService', () => {
   it('locks the product and evaluates the stock a new SKU adds in one transaction', async () => {
     productTotals = [2, 22];
 
-    await service.create({
+    await create({
       productId: SKU.productId,
       skuCode: 'CREW-RED-M',
       size: 'M',
@@ -212,7 +225,7 @@ describe('SkusService', () => {
     skuCreate.mockRejectedValue(duplicate);
 
     await expect(
-      service.create({
+      create({
         productId: SKU.productId,
         skuCode: SKU.skuCode,
         size: SKU.size,

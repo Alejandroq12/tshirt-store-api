@@ -19,7 +19,10 @@ import {
 } from '../../common/problems';
 import type { EnvironmentVariables } from '../../config/env.validation';
 import { IMAGE_INCLUDE, imageResponse } from '../../images/image-response';
-import { StockLedgerService } from '../../notifications/stock-cycle/stock-ledger.service';
+import {
+  initialStock,
+  StockLedgerService,
+} from '../../notifications/stock-cycle/stock-ledger.service';
 import { StockNotificationProducer } from '../../notifications/delivery/stock-notification.producer';
 import { PaymentLinkRefreshService } from '../../payments/services/links/payment-link-refresh.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -93,7 +96,10 @@ export class SkusService {
     this.currency = config.get('STORE_CURRENCY', { infer: true });
   }
 
-  async create(input: CreateSkuRequest): Promise<SkuResponse> {
+  async create(
+    input: CreateSkuRequest,
+    user: SessionPrincipal,
+  ): Promise<SkuResponse> {
     const sku = await this.prisma.$transaction(async (transaction) => {
       // A new SKU adds to the product's total stock, so it takes the same
       // product lock as every other stock change and can start a new cycle.
@@ -114,6 +120,7 @@ export class SkusService {
               color: input.color,
               price: input.price,
               stockQuantity: input.stockQuantity,
+              stockMovements: initialStock(input.stockQuantity, user.id),
             },
           }),
       );

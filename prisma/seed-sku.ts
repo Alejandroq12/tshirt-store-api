@@ -1,7 +1,10 @@
 import type { PrismaClient } from '@prisma/client';
 
 import { StockCycleService } from '../src/notifications/stock-cycle/stock-cycle.service';
-import { StockLedgerService } from '../src/notifications/stock-cycle/stock-ledger.service';
+import {
+  initialStock,
+  StockLedgerService,
+} from '../src/notifications/stock-cycle/stock-ledger.service';
 import type { SeedSku } from './catalog';
 
 const ledger = new StockLedgerService(new StockCycleService());
@@ -28,7 +31,11 @@ export async function seedSku(
 
     const { transitions } = await ledger.measure(transaction, [productId], () =>
       transaction.productSku.create({
-        data: { productId, ...sku },
+        data: {
+          productId,
+          ...sku,
+          stockMovements: initialStock(sku.stockQuantity),
+        },
         select: { id: true },
       }),
     );

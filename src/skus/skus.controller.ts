@@ -19,9 +19,10 @@ export class SkusController {
   @CheckAbilities({ action: 'create', subject: 'ProductSku' })
   async createSku(
     @Body() input: CreateSkuRequest,
+    @CurrentUser() user: SessionPrincipal,
     @Res({ passthrough: true }) response: Response,
   ): Promise<SkuResponse> {
-    const sku = await this.skus.create(input);
+    const sku = await this.skus.create(input, user);
     response.location(`/${API_PREFIX}/skus/${sku.id}`);
     return sku;
   }
