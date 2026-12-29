@@ -129,6 +129,27 @@ describe('Stock counts (e2e)', () => {
     expect(counted.body).toMatchObject({ stockQuantity: 6 });
   });
 
+  it('stores one of several counts sent at once', async () => {
+    const { sku } = await onSale();
+    const counts = [11, 12, 13, 14, 15];
+
+    const responses = await Promise.all(
+      counts.map((stockQuantity) =>
+        count(sku.id, { stockQuantity, expectedStockQuantity: 10 }),
+      ),
+    );
+
+    const stored = responses.filter(({ status }) => status === 200);
+    const refused = responses.filter(({ status }) => status === 409);
+    expect(stored).toHaveLength(1);
+    expect(refused).toHaveLength(4);
+    const { stockQuantity } = stored[0].body as { stockQuantity: number };
+    await expect(stockOf(sku.id)).resolves.toBe(stockQuantity);
+    for (const { body } of refused) {
+      expect(body).toMatchObject({ currentStockQuantity: stockQuantity });
+    }
+  });
+
   it('refuses an expected stock that comes without a count', async () => {
     const { sku } = await onSale();
 
