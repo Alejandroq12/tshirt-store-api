@@ -1418,6 +1418,50 @@ paths:
           $ref: '#/components/responses/PaymentProviderError'
 
   /payment-links:
+    get:
+      tags: [Payments]
+      summary: List the Payment Links
+      description: |
+        Returns a page of every Payment Link, newest first: `createdAt DESC,
+        id DESC`.
+      operationId: listPaymentLinks
+      x-requirement: Owner request - control the Payment Links
+      x-contract-status: ready-to-implement
+      x-authorization: manager
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Page of Payment Links
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentLinkPage'
+              example:
+                items:
+                  - id: 99999999-9999-4999-8999-999999999991
+                    skuId: bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1
+                    quantity: 1
+                    unitPrice: '19.99'
+                    currency: USD
+                    url: https://buy.stripe.com/example
+                    active: true
+                    disabledAt: null
+                    createdAt: '2026-08-26T14:50:00Z'
+                pagination:
+                  limit: 20
+                  offset: 0
+                  total: 1
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
     post:
       tags: [Payments]
       summary: Generate a shareable Payment Link for one SKU
@@ -1475,6 +1519,58 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '502':
           $ref: '#/components/responses/PaymentProviderError'
+
+  /payment-links/{paymentLinkId}:
+    patch:
+      tags: [Payments]
+      summary: Switch a Payment Link off or on
+      description: |
+        A link that is switched off stops selling until a manager switches it
+        on. One that is switched on sells only while its product is active, the
+        stock covers its quantity and the SKU still costs `unitPrice`. Stripe is
+        updated in the background, so `active` can change a moment later.
+        Repeating a request changes nothing.
+      operationId: updatePaymentLink
+      x-requirement: Owner request - control the Payment Links
+      x-contract-status: ready-to-implement
+      x-authorization: manager
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PaymentLinkId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentLinkUpdate'
+            example:
+              disabled: true
+      responses:
+        '200':
+          description: The Payment Link with its new state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentLink'
+              example:
+                id: 99999999-9999-4999-8999-999999999991
+                skuId: bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1
+                quantity: 1
+                unitPrice: '19.99'
+                currency: USD
+                url: https://buy.stripe.com/example
+                active: true
+                disabledAt: '2026-08-27T09:00:00Z'
+                createdAt: '2026-08-26T14:50:00Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/PaymentLinkNotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
 
   /payment-reviews:
     get:
@@ -1808,6 +1904,14 @@ components:
       schema:
         type: string
         format: uuid
+    PaymentLinkId:
+      name: paymentLinkId
+      in: path
+      required: true
+      example: 99999999-9999-4999-8999-999999999991
+      schema:
+        type: string
+        format: uuid
     PaymentReviewId:
       name: paymentReviewId
       in: path
@@ -1904,6 +2008,12 @@ components:
             $ref: '#/components/schemas/NotFoundProblem'
     OrderNotFound:
       description: Order does not exist or is not visible to the caller
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/NotFoundProblem'
+    PaymentLinkNotFound:
+      description: Payment Link not found
       content:
         application/problem+json:
           schema:
@@ -3139,6 +3249,26 @@ components:
           type: string
           format: date-time
           readOnly: true
+
+    PaymentLinkPage:
+      type: object
+      additionalProperties: false
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentLink'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+
+    PaymentLinkUpdate:
+      type: object
+      additionalProperties: false
+      required: [disabled]
+      properties:
+        disabled:
+          type: boolean
 
     PaymentReviewStatus:
       type: string
