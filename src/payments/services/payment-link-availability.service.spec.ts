@@ -15,6 +15,7 @@ interface LinkState {
   deletedAt?: Date | null;
   unitPrice?: string | null;
   price?: string;
+  disabledAt?: Date | null;
 }
 
 const link = ({
@@ -24,8 +25,10 @@ const link = ({
   deletedAt = null,
   unitPrice = '25.00',
   price = '25.00',
+  disabledAt = null,
 }: LinkState = {}) => ({
   quantity,
+  disabledAt,
   unitPrice: unitPrice === null ? null : new Prisma.Decimal(unitPrice),
   sku: {
     price: new Prisma.Decimal(price),
@@ -66,6 +69,10 @@ describe('isPaymentLinkLive', () => {
     },
   );
 
+  it('is not live while a manager has it switched off', () => {
+    expect(isPaymentLinkLive(link({ disabledAt: new Date() }))).toBe(false);
+  });
+
   it('is live at any price when the link has none stored', () => {
     expect(isPaymentLinkLive(link({ unitPrice: null, price: '40.00' }))).toBe(
       true,
@@ -93,6 +100,7 @@ describe('PaymentLinkAvailabilityService', () => {
     const text = sqlText(query);
     expect(text).toContain('FROM payment_links link');
     expect(text).toContain('link.stripe_active <> (');
+    expect(text).toContain('link.disabled_at IS NULL');
     expect(text).toContain('product.is_active');
     expect(text).toContain('product.deleted_at IS NULL');
     expect(text).toContain('sku.stock_quantity >= link.quantity');

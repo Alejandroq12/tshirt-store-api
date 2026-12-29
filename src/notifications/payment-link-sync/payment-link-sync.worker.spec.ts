@@ -22,12 +22,14 @@ const storedLink = ({
   isActive = true,
   deletedAt = null as Date | null,
   price = '25.00',
+  disabledAt = null as Date | null,
 } = {}) => ({
   id: LINK_ID,
   stripePaymentLinkId: 'plink_1',
   stripeActive,
   quantity,
   unitPrice: new Prisma.Decimal('25.00'),
+  disabledAt,
   sku: {
     price: new Prisma.Decimal(price),
     stockQuantity,
@@ -60,6 +62,7 @@ describe('PaymentLinkSyncWorker', () => {
     ['a retired product', { deletedAt: new Date() }],
     ['stock below the quantity', { stockQuantity: 1 }],
     ['a new price', { price: '40.00' }],
+    ['a link a manager switched off', { disabledAt: new Date() }],
   ])(
     'turns the link off at Stripe and then stores it for %s',
     async (_case, state) => {

@@ -128,6 +128,21 @@ describe('Payment Links (e2e)', () => {
     });
   });
 
+  it('keeps a link off while a manager has it switched off', async () => {
+    const { link } = await linkedSku();
+    await prisma.paymentLink.update({
+      where: { id: link.id },
+      data: { disabledAt: new Date() },
+    });
+
+    await scan();
+    await scan();
+
+    expect(setPaymentLinkActive.mock.calls).toEqual([
+      ['plink_checkout', false],
+    ]);
+  });
+
   it('leaves a link made before prices were stored selling', async () => {
     const { sku, link } = await linkedSku();
     await prisma.paymentLink.update({
