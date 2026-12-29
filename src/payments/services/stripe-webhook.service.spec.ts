@@ -304,6 +304,7 @@ describe('StripeWebhookService', () => {
       id: LINK_ID,
       skuId: SKU_A_ID,
       quantity: 2,
+      unitPrice: null,
       sku: { productId: PRODUCT_A_ID },
     });
     userFindFirst.mockResolvedValue({ id: CLIENT_ID });
@@ -1367,6 +1368,44 @@ describe('StripeWebhookService', () => {
     await expect(service.process(STORED_EVENT_ID)).resolves.toBeUndefined();
 
     expectReview('Checkout Session total is not a whole unit price');
+  });
+
+  it('sends a total other than the one of the link to review, even when the SKU is out of stock', async () => {
+    paymentLinkFindUnique.mockResolvedValue({
+      id: LINK_ID,
+      skuId: SKU_A_ID,
+      quantity: 2,
+      unitPrice: new Prisma.Decimal('20.00'),
+      sku: { productId: PRODUCT_A_ID },
+    });
+    eventFindUnique.mockResolvedValue(
+      storedEvent(checkoutEventWith({ payment_intent: 'pi_link' })),
+    );
+    orderFindUnique.mockResolvedValue(null);
+    skuFindMany.mockResolvedValue([{ ...inventory[0], stockQuantity: 0 }]);
+
+    await expect(service.process(STORED_EVENT_ID)).resolves.toBeUndefined();
+
+    expectReview('Checkout Session total is not the total of the Payment Link');
+  });
+
+  it('serves a sale at the price of the link whatever the SKU costs now', async () => {
+    paymentLinkFindUnique.mockResolvedValue({
+      id: LINK_ID,
+      skuId: SKU_A_ID,
+      quantity: 2,
+      unitPrice: new Prisma.Decimal('19.99'),
+      sku: { productId: PRODUCT_A_ID },
+    });
+    eventFindUnique.mockResolvedValue(storedEvent(checkoutEvent));
+    orderFindUnique.mockResolvedValue(null);
+    skuFindMany.mockResolvedValue([
+      { ...inventory[0], price: new Prisma.Decimal('40.00') },
+    ]);
+
+    await expect(service.process(STORED_EVENT_ID)).resolves.toBeUndefined();
+
+    expect(orderCreate).toHaveBeenCalledTimes(1);
   });
 
   it('settles a succeeded Payment Intent that matches no local order by id or by stored intent', async () => {

@@ -3,7 +3,10 @@ import { ConfigService } from '@nestjs/config';
 import { OrderStatus, PaymentMethod, Prisma, UserRole } from '@prisma/client';
 import type Stripe from 'stripe';
 
-import { fromMinorUnits } from '../../../common/money/minor-units';
+import {
+  fromMinorUnits,
+  toMinorUnits,
+} from '../../../common/money/minor-units';
 import type { EnvironmentVariables } from '../../../config/env.validation';
 import { StockLedgerService } from '../../../notifications/stock-cycle/stock-ledger.service';
 import { referencedId } from './event-payment';
@@ -28,6 +31,7 @@ const PAYMENT_LINK_SELECT = {
   id: true,
   skuId: true,
   quantity: true,
+  unitPrice: true,
   sku: { select: { productId: true } },
 } satisfies Prisma.PaymentLinkSelect;
 
@@ -86,9 +90,7 @@ export class PaymentLinkSettlementService {
     );
     // Checked before the stock, so a charge a person must review is never
     // refunded on its own.
-    if (chargedCents % link.quantity !== 0) {
-      throw mismatchFailure('Checkout Session total is not a whole unit price');
-    }
+    this.requireLinkTotal(link, chargedCents);
 
     return this.sell(transaction, session, {
       link,
@@ -120,6 +122,25 @@ export class PaymentLinkSettlementService {
     }
 
     return { email, chargedCents };
+  }
+
+  // Compared with the price of the link, which is what the buyer saw, and not
+  // with the SKU's price now. A link made before prices were stored has none.
+  private requireLinkTotal(
+    { quantity, unitPrice }: SoldLink,
+    chargedCents: number,
+  ): void {
+    if (chargedCents % quantity !== 0) {
+      throw mismatchFailure('Checkout Session total is not a whole unit price');
+    }
+    if (
+      unitPrice !== null &&
+      chargedCents !== toMinorUnits(unitPrice) * quantity
+    ) {
+      throw mismatchFailure(
+        'Checkout Session total is not the total of the Payment Link',
+      );
+    }
   }
 
   private async matchLocally(
