@@ -10,6 +10,7 @@ import type { SessionPrincipal } from '../../auth/types/session-principal';
 import { pageSize } from '../../common/pagination/page-size';
 import type { EnvironmentVariables } from '../../config/env.validation';
 import { IMAGE_INCLUDE, imageResponse } from '../../images/image-response';
+import { PaymentLinkRefreshService } from '../../payments/services/links/payment-link-refresh.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { skuImages, skuSummary } from '../../skus/sku-response';
 import { ON_SALE } from '../on-sale';
@@ -98,6 +99,7 @@ export class ProductsService {
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly paymentLinks: PaymentLinkRefreshService,
     config: ConfigService<EnvironmentVariables, true>,
   ) {
     this.currency = config.get('STORE_CURRENCY', { infer: true });
@@ -232,6 +234,9 @@ export class ProductsService {
       });
     });
 
+    if (input.status !== undefined) {
+      await this.paymentLinks.refresh(product.id);
+    }
     return productResponse(product);
   }
 

@@ -3,6 +3,7 @@ import { UserRole } from '@prisma/client';
 
 import { AuthorizationModule } from '../authorization/authorization.module';
 import { CaslAbilityFactory } from '../authorization/casl-ability.factory';
+import { PaymentsModule } from '../payments/payments.module';
 import { PrismaModule } from '../prisma/prisma.module';
 import { ProductsController } from './products.controller';
 import { ProductsService } from './services/products.service';
@@ -25,7 +26,7 @@ class ProductsAbilityRegistrar implements OnModuleInit {
 }
 
 @Module({
-  imports: [AuthorizationModule, PrismaModule],
+  imports: [AuthorizationModule, PaymentsModule, PrismaModule],
   controllers: [ProductsController],
   providers: [ProductsService, ProductsAbilityRegistrar],
 })
