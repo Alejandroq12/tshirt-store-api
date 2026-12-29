@@ -112,12 +112,26 @@ export class PaymentIntentsService {
     this.requirePayable(order);
 
     if (order.stripePaymentIntentId !== null) {
-      return this.resume(order, order.stripePaymentIntentId);
+      return this.resume(order, user.id, order.stripePaymentIntentId);
     }
 
-    const intent = await this.createStripeIntent(order);
+    return this.open(order, user.id, null);
+  }
+
+  // cancelledIntentId is the intent the new one takes the place of, if any.
+  private async open(
+    order: OrderForIntent,
+    clientId: string,
+    cancelledIntentId: string | null,
+  ): Promise<PaymentIntentResult> {
+    const intent = await this.createStripeIntent(order, cancelledIntentId);
     const response = this.intentResponse(order, intent);
-    const created = await this.claimOrder(order.id, user.id, intent.id);
+    const created = await this.claimOrder(
+      order.id,
+      clientId,
+      intent.id,
+      cancelledIntentId,
+    );
 
     return { intent: response, created };
   }
@@ -126,6 +140,7 @@ export class PaymentIntentsService {
   // other way to get the secret it needs to pay.
   private async resume(
     order: OrderForIntent,
+    clientId: string,
     paymentIntentId: string,
   ): Promise<PaymentIntentResult> {
     const intent = await this.retrieveStripeIntent(order.id, paymentIntentId);
@@ -134,8 +149,10 @@ export class PaymentIntentsService {
         return { intent: this.intentResponse(order, intent), created: false };
       case 'taken':
         throw paymentInProgress();
+      // Stripe cancels an intent after too many failed attempts to pay it. The
+      // order is still pending, so it gets another one.
       case 'cancelled':
-        throw new ConflictException();
+        return this.open(order, clientId, paymentIntentId);
     }
   }
 
@@ -179,6 +196,7 @@ export class PaymentIntentsService {
 
   private async createStripeIntent(
     order: OrderForIntent,
+    cancelledIntentId: string | null,
   ): Promise<Stripe.PaymentIntent> {
     try {
       return await this.stripe.createPaymentIntent(
@@ -192,7 +210,12 @@ export class PaymentIntentsService {
           // the webhook would then have to refund it.
           payment_method_types: ['card'],
         },
-        { idempotencyKey: order.id },
+        // Under the key of the cancelled intent Stripe would return that one.
+        {
+          idempotencyKey: cancelledIntentId
+            ? `${order.id}-${cancelledIntentId}`
+            : order.id,
+        },
       );
     } catch (error) {
       this.logger.warn(
@@ -225,13 +248,14 @@ export class PaymentIntentsService {
     orderId: string,
     clientId: string,
     paymentIntentId: string,
+    cancelledIntentId: string | null,
   ): Promise<boolean> {
     const claimed = await this.prisma.order.updateMany({
       where: {
         id: orderId,
         clientId,
         status: OrderStatus.PENDING,
-        stripePaymentIntentId: null,
+        stripePaymentIntentId: cancelledIntentId,
       },
       data: { stripePaymentIntentId: paymentIntentId },
     });

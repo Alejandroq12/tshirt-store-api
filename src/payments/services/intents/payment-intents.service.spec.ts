@@ -373,17 +373,55 @@ describe('PaymentIntentsService', () => {
       },
     );
 
-    it('refuses one that Stripe cancelled', async () => {
-      retrievePaymentIntent.mockResolvedValue({
-        id: 'pi_1',
-        status: 'canceled',
-        client_secret: 'pi_1_secret_safe',
+    describe('and Stripe cancelled it', () => {
+      beforeEach(() => {
+        retrievePaymentIntent.mockResolvedValue({
+          id: 'pi_1',
+          status: 'canceled',
+          client_secret: 'pi_1_secret_safe',
+        });
+        createPaymentIntent.mockResolvedValue({
+          id: 'pi_2',
+          client_secret: 'pi_2_secret_safe',
+        });
       });
 
-      await expect(
-        service.create({ orderId: ORDER_ID }, CLIENT),
-      ).rejects.toThrow(ConflictException);
-      expect(createPaymentIntent).not.toHaveBeenCalled();
+      it('replaces it under a key of its own', async () => {
+        await expect(
+          service.create({ orderId: ORDER_ID }, CLIENT),
+        ).resolves.toMatchObject({
+          intent: { id: 'pi_2', clientSecret: 'pi_2_secret_safe' },
+          created: true,
+        });
+        expect(createPaymentIntent.mock.calls).toEqual([
+          [
+            expect.objectContaining({ amount: 3998 }),
+            { idempotencyKey: `${ORDER_ID}-pi_1` },
+          ],
+        ]);
+        expect(orderUpdateMany).toHaveBeenCalledWith({
+          where: {
+            id: ORDER_ID,
+            clientId: CLIENT.id,
+            status: OrderStatus.PENDING,
+            stripePaymentIntentId: 'pi_1',
+          },
+          data: { stripePaymentIntentId: 'pi_2' },
+        });
+      });
+
+      it('cancels the new one when the order was cancelled meanwhile', async () => {
+        orderUpdateMany.mockResolvedValue({ count: 0 });
+        orderFindUnique.mockResolvedValue({
+          status: OrderStatus.CANCELLED,
+          stripePaymentIntentId: 'pi_1',
+        });
+
+        await expect(
+          service.create({ orderId: ORDER_ID }, CLIENT),
+        ).rejects.toThrow(ConflictException);
+        expect(cancelPaymentIntent.mock.calls).toEqual([['pi_2']]);
+      });
     });
 
     it('answers 502 without detail when Stripe does not return it', async () => {
