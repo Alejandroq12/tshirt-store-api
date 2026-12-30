@@ -308,10 +308,11 @@ export class OrdersService {
 
       if (!current) throw new NotFoundException();
 
+      const changedAt = new Date();
       let notificationIds: string[] = [];
       let refundEventId: string | null = null;
       if (input.status === OrderStatusUpdate.CANCELLED) {
-        notificationIds = await this.cancel(transaction, current);
+        notificationIds = await this.cancel(transaction, current, changedAt);
         // In this transaction, so a cancellation and its refund are stored
         // together or not at all.
         if (current.paidAt) {
@@ -325,13 +326,13 @@ export class OrdersService {
         const { from, to } = STATUS_MOVES[input.status];
         if (current.status !== from) throw new ConflictException();
         await this.changeStatus(transaction, orderId, from, to);
-        await recordStatusChange(transaction, {
-          orderId,
-          status: to,
-          changedBy: user.id,
-          changedAt: new Date(),
-        });
       }
+      await recordStatusChange(transaction, {
+        orderId,
+        status: PRISMA_STATUS[input.status],
+        changedBy: user.id,
+        changedAt,
+      });
 
       const order = await transaction.order.findUniqueOrThrow({
         where: { id: orderId },
@@ -423,6 +424,7 @@ export class OrdersService {
   private async cancel(
     transaction: Prisma.TransactionClient,
     order: OrderRecord,
+    cancelledAt: Date,
   ): Promise<string[]> {
     if (order.status === PrismaOrderStatus.PENDING) {
       await this.changeStatus(
@@ -430,7 +432,7 @@ export class OrdersService {
         order.id,
         PrismaOrderStatus.PENDING,
         PrismaOrderStatus.CANCELLED,
-        { cancelledAt: new Date() },
+        { cancelledAt },
       );
       return [];
     }
@@ -461,7 +463,6 @@ export class OrdersService {
       }
     }
 
-    const cancelledAt = new Date();
     const { transitions } = await this.ledger.measure(
       transaction,
       productIds,

@@ -785,6 +785,18 @@ describe('OrdersService', () => {
     expect(updateInput.data.cancelledAt).toBeInstanceOf(Date);
     expect(stockLocks()).toEqual([]);
     expect(executeRaw).not.toHaveBeenCalled();
+    expect(statusChangeCreate.mock.calls).toEqual([
+      [
+        {
+          data: {
+            orderId: ORDER_ID,
+            status: PrismaOrderStatus.CANCELLED,
+            changedBy: CLIENT_ID,
+            changedAt: updateInput.data.cancelledAt,
+          },
+        },
+      ],
+    ]);
   });
 
   describe('the Payment Intent of a cancelled order', () => {
@@ -953,6 +965,18 @@ describe('OrdersService', () => {
       expect(updateInput.where).toEqual({ id: ORDER_ID, status });
       expect(updateInput.data.status).toBe(PrismaOrderStatus.CANCELLED);
       expect(updateInput.data.cancelledAt).toBeInstanceOf(Date);
+      expect(statusChangeCreate.mock.calls).toEqual([
+        [
+          {
+            data: {
+              orderId: ORDER_ID,
+              status: PrismaOrderStatus.CANCELLED,
+              changedBy: CLIENT_ID,
+              changedAt: updateInput.data.cancelledAt,
+            },
+          },
+        ],
+      ]);
       expect(executeRaw).toHaveBeenCalledTimes(1);
       const [stockUpdate] = executeRaw.mock.calls[0];
       expect(stockUpdate.strings.join('')).toContain('UPDATE product_skus');
