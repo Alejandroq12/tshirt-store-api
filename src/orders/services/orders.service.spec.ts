@@ -715,6 +715,18 @@ describe('OrdersService', () => {
       where: { id: ORDER_ID, status: PrismaOrderStatus.PAID },
       data: { status: PrismaOrderStatus.PROCESSING },
     });
+    expect(statusChangeCreate.mock.calls).toEqual([
+      [
+        {
+          data: {
+            orderId: ORDER_ID,
+            status: PrismaOrderStatus.PROCESSING,
+            changedBy: MANAGER.id,
+            changedAt: expect.any(Date) as Date,
+          },
+        },
+      ],
+    ]);
     expect(executeRaw).not.toHaveBeenCalled();
   });
 
@@ -737,6 +749,18 @@ describe('OrdersService', () => {
       where: { id: ORDER_ID, status: PrismaOrderStatus.PROCESSING },
       data: { status: PrismaOrderStatus.SHIPPED },
     });
+    expect(statusChangeCreate.mock.calls).toEqual([
+      [
+        {
+          data: {
+            orderId: ORDER_ID,
+            status: PrismaOrderStatus.SHIPPED,
+            changedBy: MANAGER.id,
+            changedAt: expect.any(Date) as Date,
+          },
+        },
+      ],
+    ]);
   });
 
   it('cancels a pending order without restoring stock', async () => {

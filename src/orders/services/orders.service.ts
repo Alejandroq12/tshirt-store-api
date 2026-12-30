@@ -325,6 +325,12 @@ export class OrdersService {
         const { from, to } = STATUS_MOVES[input.status];
         if (current.status !== from) throw new ConflictException();
         await this.changeStatus(transaction, orderId, from, to);
+        await recordStatusChange(transaction, {
+          orderId,
+          status: to,
+          changedBy: user.id,
+          changedAt: new Date(),
+        });
       }
 
       const order = await transaction.order.findUniqueOrThrow({
