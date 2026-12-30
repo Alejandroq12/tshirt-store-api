@@ -128,4 +128,30 @@ describe('The limits of the costly operations (e2e)', () => {
 
     expect(stripe.createPaymentLink).toHaveBeenCalledTimes(30);
   });
+
+  it('stops one manager uploading without end, before the file is read', async () => {
+    const { product } = await createProductWithSku(prisma);
+    const upload = (token: string) =>
+      request(app.getHttpServer())
+        .post(`/v1/products/${product.id}/images`)
+        .set('Authorization', `Bearer ${token}`);
+    const token = await login(await createManager(prisma));
+
+    // An upload without a file counts too.
+    for (let attempt = 1; attempt <= 60; attempt += 1) {
+      await upload(token).field('primary', 'true').expect(422);
+    }
+
+    // Reading this file would answer 415.
+    const text = Buffer.from('not an image');
+    const file = { filename: 'notes.txt', contentType: 'text/plain' };
+    const refused = await upload(token).attach('file', text, file).expect(429);
+    expect(refused.body).toMatchObject({
+      detail: 'Too many image uploads. Try again later.',
+    });
+    await expect(prisma.productImage.count()).resolves.toBe(0);
+
+    const colleague = await login(await createManager(prisma));
+    await upload(colleague).attach('file', text, file).expect(415);
+  });
 });
