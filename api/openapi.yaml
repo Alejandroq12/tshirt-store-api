@@ -1116,6 +1116,13 @@ paths:
                     updatedAt: '2026-08-24T11:05:00Z'
                     paidAt: '2026-08-24T11:05:00Z'
                     cancelledAt: null
+                    statusHistory:
+                      - status: pending
+                        at: '2026-08-24T11:00:00Z'
+                        by: client
+                      - status: paid
+                        at: '2026-08-24T11:05:00Z'
+                        by: system
                 pagination:
                   limit: 10
                   offset: 0
@@ -1177,6 +1184,10 @@ paths:
                 updatedAt: '2026-08-26T14:40:00Z'
                 paidAt: null
                 cancelledAt: null
+                statusHistory:
+                  - status: pending
+                    at: '2026-08-26T14:40:00Z'
+                    by: client
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1247,6 +1258,16 @@ paths:
                     updatedAt: '2026-08-24T08:00:00Z'
                     paidAt: '2026-08-23T13:01:00Z'
                     cancelledAt: null
+                    statusHistory:
+                      - status: pending
+                        at: '2026-08-23T13:00:00Z'
+                        by: client
+                      - status: paid
+                        at: '2026-08-23T13:01:00Z'
+                        by: system
+                      - status: processing
+                        at: '2026-08-24T08:00:00Z'
+                        by: manager
                   - id: ffffffff-ffff-4fff-8fff-fffffffffff9
                     clientId: 11111111-1111-4111-8111-111111111111
                     status: paid
@@ -1268,6 +1289,10 @@ paths:
                     updatedAt: '2026-08-22T10:01:00Z'
                     paidAt: '2026-08-22T10:01:00Z'
                     cancelledAt: null
+                    statusHistory:
+                      - status: paid
+                        at: '2026-08-22T10:01:00Z'
+                        by: system
                 pagination:
                   limit: 20
                   offset: 0
@@ -1321,6 +1346,19 @@ paths:
                 updatedAt: '2026-08-22T16:00:00Z'
                 paidAt: '2026-08-21T09:03:00Z'
                 cancelledAt: null
+                statusHistory:
+                  - status: pending
+                    at: '2026-08-21T09:00:00Z'
+                    by: client
+                  - status: paid
+                    at: '2026-08-21T09:03:00Z'
+                    by: system
+                  - status: processing
+                    at: '2026-08-21T15:00:00Z'
+                    by: manager
+                  - status: shipped
+                    at: '2026-08-22T16:00:00Z'
+                    by: manager
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -1382,6 +1420,16 @@ paths:
                 updatedAt: '2026-08-26T14:45:00Z'
                 paidAt: '2026-08-24T11:05:00Z'
                 cancelledAt: null
+                statusHistory:
+                  - status: pending
+                    at: '2026-08-24T11:00:00Z'
+                    by: client
+                  - status: paid
+                    at: '2026-08-24T11:05:00Z'
+                    by: system
+                  - status: processing
+                    at: '2026-08-26T14:45:00Z'
+                    by: manager
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -3229,6 +3277,7 @@ components:
         - updatedAt
         - paidAt
         - cancelledAt
+        - statusHistory
       properties:
         id:
           type: string
@@ -3272,6 +3321,33 @@ components:
           format: date-time
           readOnly: true
           description: Always returned; set when status becomes cancelled.
+        statusHistory:
+          type: array
+          readOnly: true
+          description: |
+            Every status the order reached, once each, in the sequence of
+            `OrderStatus`. An order older than this history can lack
+            `processing` and `shipped`, whose dates were not stored.
+          items:
+            $ref: '#/components/schemas/OrderStatusChange'
+
+    OrderStatusChange:
+      type: object
+      additionalProperties: false
+      required: [status, at, by]
+      properties:
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        at:
+          type: string
+          format: date-time
+          description: When the order reached the status.
+        by:
+          type: string
+          enum: [client, manager, system]
+          description: |
+            Who moved the order. `system` is a payment webhook, which marks the
+            order paid or cancels one it cannot serve.
 
     OrderPage:
       type: object

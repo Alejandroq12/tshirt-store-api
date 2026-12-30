@@ -11,6 +11,12 @@ export interface OrderItemResponse {
   lineTotal: string;
 }
 
+export interface OrderStatusChangeResponse {
+  status: OrderResponse['status'];
+  at: string;
+  by: 'client' | 'manager' | 'system';
+}
+
 export interface OrderResponse {
   id: string;
   clientId: string;
@@ -23,6 +29,7 @@ export interface OrderResponse {
   updatedAt: string;
   paidAt: string | null;
   cancelledAt: string | null;
+  statusHistory: OrderStatusChangeResponse[];
 }
 
 export interface OrderPageResponse {

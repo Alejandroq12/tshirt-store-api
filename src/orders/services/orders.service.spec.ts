@@ -43,6 +43,13 @@ const SKU_B_ID = '99999999-9999-4999-8999-999999999999';
 
 const REFUND_EVENT_ID = '66666666-6666-4666-8666-666666666666';
 
+// By status and not by date: a payment dated by Stripe can look older than its
+// order.
+const ORDER_INCLUDE = {
+  items: { orderBy: { id: 'asc' } },
+  statusChanges: { orderBy: { status: 'asc' } },
+};
+
 const CLIENT: SessionPrincipal = {
   id: CLIENT_ID,
   role: 'CLIENT',
@@ -83,7 +90,9 @@ const ORDER_ITEMS = [
   },
 ];
 
-type OrderFixture = Prisma.OrderGetPayload<{ include: { items: true } }>;
+type OrderFixture = Prisma.OrderGetPayload<{
+  include: { items: true; statusChanges: true };
+}>;
 
 const orderFixture = (
   status: PrismaOrderStatus,
@@ -108,6 +117,7 @@ const orderFixture = (
   createdAt: NOW,
   updatedAt: NOW,
   items: ORDER_ITEMS,
+  statusChanges: [],
   ...overrides,
 });
 
@@ -279,6 +289,9 @@ describe('OrdersService', () => {
       updatedAt: NOW.toISOString(),
       paidAt: null,
       cancelledAt: null,
+      statusHistory: [
+        { status: 'pending', at: NOW.toISOString(), by: 'client' },
+      ],
     });
 
     const [createInput] = orderCreate.mock.calls[0];
@@ -465,7 +478,7 @@ describe('OrdersService', () => {
     );
     expect(orderFindFirst).toHaveBeenCalledWith({
       where: { id: ORDER_ID, clientId: CLIENT_ID },
-      include: { items: { orderBy: { id: 'asc' } } },
+      include: ORDER_INCLUDE,
     });
   });
 
@@ -490,7 +503,7 @@ describe('OrdersService', () => {
     });
     expect(orderFindFirst).toHaveBeenCalledWith({
       where: { id: ORDER_ID },
-      include: { items: { orderBy: { id: 'asc' } } },
+      include: ORDER_INCLUDE,
     });
   });
 
@@ -510,7 +523,7 @@ describe('OrdersService', () => {
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       skip: 10,
       take: 20,
-      include: { items: { orderBy: { id: 'asc' } } },
+      include: ORDER_INCLUDE,
     });
     expect(orderCount).toHaveBeenCalledWith({ where: undefined });
   });
@@ -555,7 +568,7 @@ describe('OrdersService', () => {
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       skip: 0,
       take: 10,
-      include: { items: { orderBy: { id: 'asc' } } },
+      include: ORDER_INCLUDE,
     });
     expect(orderCount).toHaveBeenCalledWith({
       where: { clientId: CLIENT_ID },
@@ -597,7 +610,7 @@ describe('OrdersService', () => {
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       skip: 0,
       take: 10,
-      include: { items: { orderBy: { id: 'asc' } } },
+      include: ORDER_INCLUDE,
     });
     expect(orderCount).toHaveBeenCalledWith({ where });
   });
@@ -709,7 +722,7 @@ describe('OrdersService', () => {
     });
     expect(orderFindFirst).toHaveBeenCalledWith({
       where: { id: ORDER_ID },
-      include: { items: { orderBy: { id: 'asc' } } },
+      include: ORDER_INCLUDE,
     });
     expect(orderUpdateMany).toHaveBeenCalledWith({
       where: { id: ORDER_ID, status: PrismaOrderStatus.PAID },
@@ -1367,7 +1380,7 @@ describe('OrdersService', () => {
     ).rejects.toThrow(NotFoundException);
     expect(orderFindFirst).toHaveBeenCalledWith({
       where: { id: ORDER_ID, clientId: CLIENT_ID },
-      include: { items: { orderBy: { id: 'asc' } } },
+      include: ORDER_INCLUDE,
     });
   });
 });

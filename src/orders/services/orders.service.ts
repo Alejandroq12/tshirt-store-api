@@ -245,14 +245,14 @@ export class OrdersService {
         if (isUniqueViolation(error)) throw pendingOrderProblem();
         throw error;
       }
-      await recordStatusChange(transaction, {
+      const change = await recordStatusChange(transaction, {
         orderId: created.id,
         status: created.status,
         changedBy: user.id,
         changedAt: created.createdAt,
       });
 
-      return created;
+      return { ...created, statusChanges: [change] };
     });
 
     return orderResponse(order, this.currency);

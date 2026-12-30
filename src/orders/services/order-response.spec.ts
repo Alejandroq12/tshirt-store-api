@@ -32,6 +32,7 @@ const ORDER: OrderRecord = {
       lineTotal: new Prisma.Decimal('40'),
     },
   ],
+  statusChanges: [],
 };
 
 describe('orderResponse', () => {
@@ -61,6 +62,35 @@ describe('orderResponse', () => {
       updatedAt: NOW.toISOString(),
       paidAt: null,
       cancelledAt: null,
+      statusHistory: [],
     });
+  });
+
+  it('says which side moved the order, never who', () => {
+    const change = (status: OrderStatus, changedBy: string | null) => ({
+      orderId: 'order',
+      status,
+      changedBy,
+      changedAt: NOW,
+    });
+
+    const response = orderResponse(
+      {
+        ...ORDER,
+        statusChanges: [
+          change(OrderStatus.PENDING, 'client'),
+          change(OrderStatus.PAID, null),
+          change(OrderStatus.PROCESSING, 'manager-id'),
+        ],
+      },
+      'USD',
+    );
+
+    expect(response.statusHistory).toEqual([
+      { status: 'pending', at: NOW.toISOString(), by: 'client' },
+      { status: 'paid', at: NOW.toISOString(), by: 'system' },
+      { status: 'processing', at: NOW.toISOString(), by: 'manager' },
+    ]);
+    expect(JSON.stringify(response)).not.toContain('manager-id');
   });
 });
