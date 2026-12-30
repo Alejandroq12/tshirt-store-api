@@ -476,6 +476,26 @@ describe('Authentication rate limits (e2e)', () => {
       .expect(202);
   });
 
+  it('stops one address creating accounts after the configured limit', async () => {
+    const signUp = (email: string) =>
+      request(app.getHttpServer())
+        .post('/v1/auth/sign-up')
+        .send({ ...CLIENT, email });
+    for (let account = 1; account <= 10; account += 1) {
+      await signUp(`account-${account}@example.com`).expect(201);
+    }
+    const before = await prisma.user.count();
+
+    const refused = await signUp('account-11@example.com').expect(429);
+
+    expect(refused.headers['retry-after']).toMatch(/^\d+$/);
+    expect(refused.body).toMatchObject({
+      status: 429,
+      detail: 'Too many new accounts. Try again later.',
+    });
+    await expect(prisma.user.count()).resolves.toBe(before);
+  });
+
   it('clears an exhausted in-memory quota', async () => {
     for (let attempt = 0; attempt < 5; attempt += 1) {
       await request(app.getHttpServer())
