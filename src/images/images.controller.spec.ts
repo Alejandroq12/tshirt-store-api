@@ -9,6 +9,7 @@ import {
   PayloadTooLargeException,
   UnsupportedMediaTypeException,
 } from '@nestjs/common';
+import { ThrottlerGuard } from '@nestjs/throttler';
 import {
   busboyExceptions,
   multerExceptions,
@@ -18,6 +19,7 @@ import { lastValueFrom, of, throwError } from 'rxjs';
 
 import { REQUIRED_ABILITIES } from '../authorization/required-abilities';
 import { AbilitiesGuard } from '../authorization/guards/abilities.guard';
+import { RATE_LIMIT } from '../security/rate-limits';
 import { ValidationProblemException } from '../common/problems';
 import { IMAGE_MAX_BYTES } from '../storage/image-upload.constants';
 import { ImagesController } from './images.controller';
@@ -71,6 +73,15 @@ describe('ImagesController', () => {
       { action: 'create', subject: 'ProductImage' },
     ]);
     expect(metadataFor(GUARDS_METADATA)).toContain(AbilitiesGuard);
+  });
+
+  // Guards run before the interceptor that reads the file.
+  it('limits uploads, after the ability', () => {
+    expect(metadataFor(RATE_LIMIT)).toBe('upload');
+    expect(metadataFor(GUARDS_METADATA)).toEqual([
+      AbilitiesGuard,
+      ThrottlerGuard,
+    ]);
   });
 
   it('delegates a supported upload to the service', async () => {

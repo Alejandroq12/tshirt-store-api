@@ -4,6 +4,7 @@ import { UserRole } from '@prisma/client';
 import { AuthorizationModule } from '../authorization/authorization.module';
 import { CaslAbilityFactory } from '../authorization/casl-ability.factory';
 import { PrismaModule } from '../prisma/prisma.module';
+import { RateLimitModule } from '../security/rate-limit.module';
 import { StorageModule } from '../storage/storage.module';
 import { ImagesController } from './images.controller';
 import { ImagesService } from './services/images.service';
@@ -20,7 +21,7 @@ class ImagesAbilityRegistrar implements OnModuleInit {
 }
 
 @Module({
-  imports: [AuthorizationModule, PrismaModule, StorageModule],
+  imports: [AuthorizationModule, PrismaModule, RateLimitModule, StorageModule],
   controllers: [ImagesController],
   providers: [ImagesService, ImagesAbilityRegistrar],
 })
