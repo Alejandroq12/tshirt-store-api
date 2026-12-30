@@ -3,6 +3,8 @@ import type { User } from '@prisma/client';
 import request from 'supertest';
 import type { App } from 'supertest/types';
 
+import { PAYMENT_REFUND_QUEUE } from '../src/notifications/payment-refund/payment-refund.queue';
+import { REFUND_EMAIL_QUEUE } from '../src/notifications/refund-email/refund-email.queue';
 import type {
   OrderPageResponse,
   OrderResponse,
@@ -16,8 +18,10 @@ import {
   createProductWithSku,
   KNOWN_PASSWORD,
 } from './support/fixtures';
+import { settleQueues } from './support/queues';
 import { resetRateLimit } from './support/rate-limit';
 import {
+  checkoutSessionEvent,
   paymentIntentEvent,
   postStripeEvent,
   repeatOf,
@@ -26,7 +30,7 @@ import { fakeStripe } from './support/stripe-fake';
 
 describe('The history of an order (e2e)', () => {
   const stripe = fakeStripe();
-  const { createPaymentIntent } = stripe;
+  const { createPaymentIntent, refundPaymentIntent } = stripe;
   let app: INestApplication<App>;
   let prisma: PrismaService;
 
@@ -44,6 +48,10 @@ describe('The history of an order (e2e)', () => {
     createPaymentIntent.mockResolvedValue({
       id: 'pi_timeline',
       client_secret: 'pi_timeline_secret_test',
+    });
+    refundPaymentIntent.mockResolvedValue({
+      id: 're_timeline',
+      status: 'succeeded',
     });
   });
 
@@ -137,5 +145,75 @@ describe('The history of an order (e2e)', () => {
       .set('Authorization', `Bearer ${token}`)
       .expect(200);
     expect((mine.body as OrderPageResponse).items).toEqual([shipped]);
+  });
+
+  it('ends with the client who cancels a paid order', async () => {
+    const { token, order } = await placeOrder();
+    await postStripeEvent(
+      app,
+      paymentIntentEvent(order.id, 'pi_timeline', 3998),
+    ).expect(204);
+
+    const cancelled = await moveTo('cancelled', token, order.id);
+    await settleQueues(app, PAYMENT_REFUND_QUEUE, REFUND_EMAIL_QUEUE);
+
+    expect(steps(cancelled)).toEqual([
+      ['pending', 'client'],
+      ['paid', 'system'],
+      ['cancelled', 'client'],
+    ]);
+    expect(cancelled.statusHistory[2].at).toBe(cancelled.cancelledAt);
+  });
+
+  it('ends with the system when a payment cannot be served', async () => {
+    const { token, sku, order } = await placeOrder();
+    await prisma.productSku.update({
+      where: { id: sku.id },
+      data: { stockQuantity: 1 },
+    });
+
+    await postStripeEvent(
+      app,
+      paymentIntentEvent(order.id, 'pi_timeline', 3998),
+    ).expect(204);
+    await settleQueues(app, PAYMENT_REFUND_QUEUE, REFUND_EMAIL_QUEUE);
+
+    const cancelled = await readOrder(token, order.id);
+    expect(steps(cancelled)).toEqual([
+      ['pending', 'client'],
+      ['cancelled', 'system'],
+    ]);
+    expect(cancelled.statusHistory[1].at).toBe(cancelled.cancelledAt);
+  });
+
+  it('starts paid for a Payment Link sale', async () => {
+    const client = await createClient(prisma);
+    const token = await login(client);
+    const manager = await createManager(prisma);
+    const { sku } = await createProductWithSku(prisma, {
+      isActive: true,
+      price: '25.00',
+    });
+    await prisma.paymentLink.create({
+      data: {
+        skuId: sku.id,
+        quantity: 2,
+        unitPrice: '25.00',
+        stripePaymentLinkId: 'plink_checkout',
+        url: 'https://buy.stripe.com/test_checkout',
+        createdBy: manager.id,
+      },
+    });
+
+    await postStripeEvent(
+      app,
+      checkoutSessionEvent(client.email, 'pi_session'),
+    ).expect(204);
+
+    const { id } = await prisma.order.findFirstOrThrow();
+    const sold = await readOrder(token, id);
+    expect(sold.statusHistory).toEqual([
+      { status: 'paid', at: sold.paidAt, by: 'system' },
+    ]);
   });
 });
