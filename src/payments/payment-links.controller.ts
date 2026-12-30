@@ -11,6 +11,7 @@ import {
 import type { SessionPrincipal } from '../auth/types/session-principal';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { CheckAbilities } from '../authorization/decorators/check-abilities.decorator';
+import { RateLimit } from '../security/rate-limits';
 import {
   ListPaymentLinksQuery,
   PaymentLinkCreateRequest,
@@ -36,6 +37,7 @@ export class PaymentLinksController {
   }
 
   @Post()
+  @RateLimit('payment')
   @CheckAbilities({ action: 'create', subject: 'PaymentLink' })
   createPaymentLink(
     @Body() input: PaymentLinkCreateRequest,
