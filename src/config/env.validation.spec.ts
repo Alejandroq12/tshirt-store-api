@@ -206,30 +206,58 @@ describe('validateEnvironment', () => {
     });
   });
 
-  describe.each(['PASSWORD_RESET_RATE_TTL_SECONDS', 'LOGIN_RATE_TTL_SECONDS'])(
-    '%s',
-    (variable) => {
-      const withWindow = (seconds: string) => ({
-        ...completeEnvironment(),
-        [variable]: seconds,
-      });
+  describe.each([
+    'PASSWORD_RESET_RATE_TTL_SECONDS',
+    'LOGIN_RATE_TTL_SECONDS',
+    'SIGN_UP_RATE_TTL_SECONDS',
+    'CHANGE_PASSWORD_RATE_TTL_SECONDS',
+    'PAYMENT_RATE_TTL_SECONDS',
+    'UPLOAD_RATE_TTL_SECONDS',
+  ])('%s', (variable) => {
+    const withWindow = (seconds: string) => ({
+      ...completeEnvironment(),
+      [variable]: seconds,
+    });
 
-      it.each(['2147484', '2592000'])(
-        'refuses %s, past the longest delay a timer can wait',
-        (seconds) => {
-          expect(() => validateEnvironment(withWindow(seconds))).toThrow(
-            `${variable} must not be greater than 2147483`,
-          );
-        },
-      );
+    it.each(['2147484', '2592000'])(
+      'refuses %s, past the longest delay a timer can wait',
+      (seconds) => {
+        expect(() => validateEnvironment(withWindow(seconds))).toThrow(
+          `${variable} must not be greater than 2147483`,
+        );
+      },
+    );
 
-      it('accepts 2147483, the longest window a timer can hold', () => {
-        expect(validateEnvironment(withWindow('2147483'))).toMatchObject({
-          [variable]: 2147483,
-        });
+    it('accepts 2147483, the longest window a timer can hold', () => {
+      expect(validateEnvironment(withWindow('2147483'))).toMatchObject({
+        [variable]: 2147483,
       });
-    },
-  );
+    });
+  });
+
+  it('limits the costly operations when their variables are absent', () => {
+    expect(validateEnvironment(completeEnvironment())).toMatchObject({
+      SIGN_UP_RATE_LIMIT: 10,
+      SIGN_UP_RATE_TTL_SECONDS: 3600,
+      CHANGE_PASSWORD_RATE_LIMIT: 5,
+      CHANGE_PASSWORD_RATE_TTL_SECONDS: 900,
+      PAYMENT_RATE_LIMIT: 30,
+      PAYMENT_RATE_TTL_SECONDS: 900,
+      UPLOAD_RATE_LIMIT: 60,
+      UPLOAD_RATE_TTL_SECONDS: 900,
+    });
+  });
+
+  it.each([
+    'SIGN_UP_RATE_LIMIT',
+    'CHANGE_PASSWORD_RATE_LIMIT',
+    'PAYMENT_RATE_LIMIT',
+    'UPLOAD_RATE_LIMIT',
+  ])('refuses %s=0, which would close the operation', (variable) => {
+    expect(() =>
+      validateEnvironment({ ...completeEnvironment(), [variable]: '0' }),
+    ).toThrow(variable);
+  });
 
   it('limits sign-in when the variables are absent, as in an older deployment', () => {
     const environment = completeEnvironment();

@@ -1,7 +1,9 @@
+import { HttpException, HttpStatus } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 
 import type { EnvironmentVariables } from '../../config/env.validation';
+import { HashSlots } from './hash-slots';
 import { PasswordService } from './password.service';
 
 const TEST_COST: Partial<EnvironmentVariables> = {
@@ -35,6 +37,30 @@ describe('PasswordService', () => {
     await expect(passwords.verify('example-password', digest)).resolves.toBe(
       true,
     );
+  });
+
+  it('waits for a slot to hash and to verify', async () => {
+    const run = jest.spyOn(HashSlots.prototype, 'run');
+
+    const digest = await passwords.hash('example-password');
+    expect(run).toHaveBeenCalledTimes(1);
+    await passwords.verify('example-password', digest);
+    expect(run).toHaveBeenCalledTimes(2);
+
+    run.mockRestore();
+  });
+
+  it('does not call a password wrong when the queue is full', async () => {
+    const full = new HttpException('full', HttpStatus.TOO_MANY_REQUESTS);
+    const run = jest
+      .spyOn(HashSlots.prototype, 'run')
+      .mockRejectedValueOnce(full);
+
+    await expect(passwords.verify('example-password', 'digest')).rejects.toBe(
+      full,
+    );
+
+    run.mockRestore();
   });
 
   it('rejects a different password', async () => {

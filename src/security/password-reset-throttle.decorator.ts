@@ -1,5 +1,4 @@
-import { applyDecorators, UseGuards } from '@nestjs/common';
-import { ThrottlerGuard } from '@nestjs/throttler';
+import { RateLimit } from './rate-limits';
 
 export const PasswordResetThrottle = (): MethodDecorator & ClassDecorator =>
-  applyDecorators(UseGuards(ThrottlerGuard));
+  RateLimit('passwordReset');

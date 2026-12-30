@@ -23,6 +23,7 @@ import {
   type ValidationProblemError,
 } from '../common/problems';
 import { ProductIdParams } from '../products/products.dto';
+import { RateLimit } from '../security/rate-limits';
 import {
   IMAGE_MAX_BYTES,
   isSupportedImageType,
@@ -98,6 +99,7 @@ export class ImagesController {
   constructor(private readonly images: ImagesService) {}
 
   @Post()
+  @RateLimit('upload')
   @CheckAbilities({ action: 'create', subject: 'ProductImage' })
   @UseInterceptors(
     INVALID_PART_AS_VALIDATION,

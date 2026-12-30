@@ -103,6 +103,8 @@ paths:
                 $ref: '#/components/schemas/ConflictProblem'
         '422':
           $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
 
   /auth/login:
     post:
@@ -297,6 +299,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '422':
           $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
 
   /products:
     get:
@@ -862,6 +866,8 @@ paths:
                 $ref: '#/components/schemas/UnsupportedMediaTypeProblem'
         '422':
           $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
 
   /products/{productId}/like:
     patch:
@@ -1533,6 +1539,8 @@ paths:
                     status: 409
         '422':
           $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
         '502':
           $ref: '#/components/responses/PaymentProviderError'
 
@@ -1636,6 +1644,8 @@ paths:
                 $ref: '#/components/schemas/ConflictProblem'
         '422':
           $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
         '502':
           $ref: '#/components/responses/PaymentProviderError'
 
@@ -2150,10 +2160,14 @@ components:
           schema:
             $ref: '#/components/schemas/ValidationProblem'
     TooManyRequests:
-      description: Rate limit of this operation exceeded
+      description: |
+        Rate limit of this operation exceeded, or too many password requests
+        are waiting for their turn.
       headers:
         Retry-After:
-          description: Seconds until the caller may retry.
+          description: |
+            Seconds until the caller may retry. Absent when password requests
+            are waiting, because the queue moves at once.
           schema:
             type: integer
             minimum: 0

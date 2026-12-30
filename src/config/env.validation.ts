@@ -289,6 +289,30 @@ export class EnvironmentVariables {
   @IsRateWindow()
   PASSWORD_RESET_RATE_TTL_SECONDS!: number;
 
+  @IsRateLimit()
+  SIGN_UP_RATE_LIMIT!: number;
+
+  @IsRateWindow()
+  SIGN_UP_RATE_TTL_SECONDS!: number;
+
+  @IsRateLimit()
+  CHANGE_PASSWORD_RATE_LIMIT!: number;
+
+  @IsRateWindow()
+  CHANGE_PASSWORD_RATE_TTL_SECONDS!: number;
+
+  @IsRateLimit()
+  PAYMENT_RATE_LIMIT!: number;
+
+  @IsRateWindow()
+  PAYMENT_RATE_TTL_SECONDS!: number;
+
+  @IsRateLimit()
+  UPLOAD_RATE_LIMIT!: number;
+
+  @IsRateWindow()
+  UPLOAD_RATE_TTL_SECONDS!: number;
+
   @Matches(/^[A-Z]{3}$/, {
     message: 'STORE_CURRENCY must be an ISO 4217 code such as USD',
   })
@@ -385,6 +409,14 @@ const DEFAULTS: Record<string, string> = {
   LOGIN_RATE_TTL_SECONDS: '900',
   PASSWORD_RESET_RATE_LIMIT: '5',
   PASSWORD_RESET_RATE_TTL_SECONDS: '900',
+  SIGN_UP_RATE_LIMIT: '10',
+  SIGN_UP_RATE_TTL_SECONDS: '3600',
+  CHANGE_PASSWORD_RATE_LIMIT: '5',
+  CHANGE_PASSWORD_RATE_TTL_SECONDS: '900',
+  PAYMENT_RATE_LIMIT: '30',
+  PAYMENT_RATE_TTL_SECONDS: '900',
+  UPLOAD_RATE_LIMIT: '60',
+  UPLOAD_RATE_TTL_SECONDS: '900',
   SMTP_SECURE: 'false',
 };
 

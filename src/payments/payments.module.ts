@@ -8,6 +8,7 @@ import { PaymentLinkSyncWorker } from '../notifications/payment-link-sync/paymen
 import { PaymentRefundWorker } from '../notifications/payment-refund/payment-refund.worker';
 import { ReconciliationWorker } from '../notifications/reconciliation/reconciliation.worker';
 import { PrismaModule } from '../prisma/prisma.module';
+import { RateLimitModule } from '../security/rate-limit.module';
 import { PaymentIntentsController } from './payment-intents.controller';
 import { PaymentLinksController } from './payment-links.controller';
 import { PaymentLinkAvailabilityService } from './services/payment-link-availability.service';
@@ -38,7 +39,12 @@ class PaymentsAbilityRegistrar implements OnModuleInit {
 }
 
 @Module({
-  imports: [AuthorizationModule, NotificationsModule, PrismaModule],
+  imports: [
+    AuthorizationModule,
+    NotificationsModule,
+    PrismaModule,
+    RateLimitModule,
+  ],
   controllers: [
     PaymentLinksController,
     PaymentIntentsController,

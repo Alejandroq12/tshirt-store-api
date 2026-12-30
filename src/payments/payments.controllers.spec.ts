@@ -5,12 +5,14 @@ import {
   METHOD_METADATA,
   PATH_METADATA,
 } from '@nestjs/common/constants';
+import { ThrottlerGuard } from '@nestjs/throttler';
 import type { Response } from 'express';
 
 import type { SessionPrincipal } from '../auth/types/session-principal';
 import { IS_PUBLIC } from '../auth/decorators/public.decorator';
 import { REQUIRED_ABILITIES } from '../authorization/required-abilities';
 import { AbilitiesGuard } from '../authorization/guards/abilities.guard';
+import { RATE_LIMIT } from '../security/rate-limits';
 import { PaymentIntentsController } from './payment-intents.controller';
 import { PaymentLinksController } from './payment-links.controller';
 import type { PaymentIntentsService } from './services/intents/payment-intents.service';
@@ -106,6 +108,20 @@ describe('payment controllers', () => {
     expect(Reflect.getMetadata(METHOD_METADATA, intentTarget)).toBe(
       RequestMethod.POST,
     );
+  });
+
+  // The ability first: a caller who may not pay is refused without a count.
+  it('limits the two operations that ask Stripe for a payment', () => {
+    for (const target of [
+      methodTarget(links, 'createPaymentLink'),
+      methodTarget(intents, 'createPaymentIntent'),
+    ]) {
+      expect(Reflect.getMetadata(RATE_LIMIT, target)).toBe('payment');
+      expect(Reflect.getMetadata(GUARDS_METADATA, target)).toEqual([
+        AbilitiesGuard,
+        ThrottlerGuard,
+      ]);
+    }
   });
 
   it('requires the PaymentLink ability on manager link creation', () => {
