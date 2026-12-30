@@ -866,6 +866,8 @@ paths:
                 $ref: '#/components/schemas/UnsupportedMediaTypeProblem'
         '422':
           $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
 
   /products/{productId}/like:
     patch:
@@ -1537,6 +1539,8 @@ paths:
                     status: 409
         '422':
           $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
         '502':
           $ref: '#/components/responses/PaymentProviderError'
 
@@ -1640,6 +1644,8 @@ paths:
                 $ref: '#/components/schemas/ConflictProblem'
         '422':
           $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
         '502':
           $ref: '#/components/responses/PaymentProviderError'
 
