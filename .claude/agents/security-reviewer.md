@@ -62,8 +62,8 @@ you have.
 
 13. `helmet()` and the CORS allow-list are applied in `configureApp`, so the
     e2e harness exercises the same configuration as production.
-14. The sign-in rate limit is applied to login, the password-reset one to the
-    two reset routes, and neither to anything else.
+14. Each rule of `src/security/rate-limits.ts` is applied where
+    `docs/data-lifecycle.md` says, under "Request limits", and nowhere else.
 15. Upload content type and size are checked before the file reaches storage.
 
 ## Report

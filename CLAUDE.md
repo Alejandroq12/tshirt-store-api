@@ -40,7 +40,8 @@ Manager flow:
 4. Activate the product (needs a fallback primary image), deactivate or retire it.
 5. Change price or stock by updating a SKU. A count can name the stock the
    manager saw, so it never erases a sale. The history says why stock moved.
-6. Read all orders, or only those in one status, and move them `paid` → `processing` → `shipped`.
+6. Read all orders, or only those in one status, and move them `paid` →
+   `processing` → `shipped`.
 7. Create a Payment Link for one SKU and quantity. The order exists only after
    Stripe reports payment; the buyer is matched to a client by checkout email.
    The link stops selling when the price changes or the manager switches it off.
@@ -175,7 +176,7 @@ src/
   logging/         pino, redaction paths, secret scrubber
   mail/            SMTP transport
   prisma/          PrismaService
-  security/        rate-limit module
+  security/        the table of rate limits, its decorator and its module
   storage/         S3 primitive
   bootstrap.ts     configureApp() — shared by main.ts and the e2e harness
   main.ts          NestFactory, listen, and a startup-failure handler
@@ -214,8 +215,12 @@ specs live in `test/` as `*.e2e-spec.ts` with their own Jest config.
 - **Security is on by default.** `JwtAuthGuard` is registered as `APP_GUARD`
   from `AuthModule`, so every route is authenticated unless it opts out with
   `@Public()` or `@OptionalAuth()`.
-- **Sign-in and the two password-reset routes are rate limited** per IP address,
-  through `@LoginThrottle()` and `@PasswordResetThrottle()`.
+- **Eight operations are rate limited.** Sign-up, sign-in and the two
+  password-reset routes count per IP address; change-password, the two
+  operations that ask Stripe for a payment and image upload count per user.
+  Every rule is a row of `src/security/rate-limits.ts`, applied with
+  `@RateLimit('name')`, `@LoginThrottle()` or `@PasswordResetThrottle()`. A new
+  one needs its 429 in the contract.
 - **CASL rules are registered by the feature that owns them,** through a private
   `@Injectable()` registrar implementing `OnModuleInit` that calls
   `CaslAbilityFactory.register`. `src/authorization/` holds the mechanism and no

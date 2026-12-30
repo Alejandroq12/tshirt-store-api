@@ -375,6 +375,30 @@ operation; it does not expose a DELETE unlike operation.
   `MailService` waits for every send in progress before it closes the SMTP
   transport.
 
+## Request limits
+
+| Operation | Limit | Counted by |
+| --- | --- | --- |
+| `signUp` | 10 an hour | address |
+| `login` | 10 every 15 minutes | address |
+| `forgotPassword`, `resetPassword` | 5 every 15 minutes | address |
+| `changePassword` | 5 every 15 minutes | user |
+| `createPaymentIntent`, `createPaymentLink` | 30 every 15 minutes | user |
+| `uploadProductImage` | 60 every 15 minutes | user |
+
+- Each operation counts apart, and every request counts, successful or not. The
+  next one answers 429 with `Retry-After`. The numbers are the defaults of the
+  `*_RATE_LIMIT` and `*_RATE_TTL_SECONDS` variables.
+- The limit is checked before the work it protects: before the password is
+  hashed, before Stripe is asked, before the image is read. On payments and
+  uploads the role is checked first, so a caller who may not use the operation
+  gets 403 and is not counted.
+- Passwords are hashed two at a time, because each hash takes 19 MiB and a
+  thread Node also needs for other work. The others wait in order. When 100
+  wait, the next sign-up, sign-in, reset or change answers 429 without
+  `Retry-After`; a sign-in refused this way is never reported as a wrong
+  password.
+
 ## Low-stock notifications
 
 - Webhook decrements, stock restorations on cancelling a paid or processing
