@@ -1219,6 +1219,8 @@ paths:
       summary: List all client orders
       description: |
         Returns a page across all clients using `createdAt DESC, id DESC`.
+        `status` returns only the orders in that status, such as `paid` for the
+        ones waiting to be prepared.
       operationId: listOrders
       x-requirement: Manager shows client orders and may view all orders
       x-contract-status: ready-to-implement
@@ -1228,6 +1230,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Offset'
+        - $ref: '#/components/parameters/OrderStatusFilter'
       responses:
         '200':
           description: Page of client orders
