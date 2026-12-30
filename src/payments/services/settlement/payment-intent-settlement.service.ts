@@ -224,9 +224,16 @@ export class PaymentIntentSettlementService {
     paymentIntentId: string,
     failure: FinalPaymentFailure,
   ): Promise<ProcessedPayment> {
+    const cancelledAt = new Date();
     await this.updatePendingOrder(transaction, orderId, paymentIntentId, {
       status: OrderStatus.CANCELLED,
-      cancelledAt: new Date(),
+      cancelledAt,
+    });
+    await recordStatusChange(transaction, {
+      orderId,
+      status: OrderStatus.CANCELLED,
+      changedBy: null,
+      changedAt: cancelledAt,
     });
 
     return {

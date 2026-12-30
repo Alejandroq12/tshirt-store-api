@@ -882,6 +882,21 @@ describe('StripeWebhookService', () => {
         cancelledAt: expect.any(Date) as Date,
       },
     });
+    const [[{ data }]] = orderUpdateMany.mock.calls as [
+      [{ data: { cancelledAt: Date } }],
+    ];
+    expect(statusChangeCreate.mock.calls).toEqual([
+      [
+        {
+          data: {
+            orderId: ORDER_ID,
+            status: OrderStatus.CANCELLED,
+            changedBy: null,
+            changedAt: data.cancelledAt,
+          },
+        },
+      ],
+    ]);
     expect(eventUpdate).toHaveBeenCalledWith({
       where: { id: STORED_EVENT_ID },
       data: {
