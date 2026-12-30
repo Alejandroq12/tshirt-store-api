@@ -71,6 +71,7 @@ export class AuthController {
   }
 
   @Post('change-password')
+  @RateLimit('changePassword')
   @HttpCode(HttpStatus.NO_CONTENT)
   changePassword(
     @CurrentUser() user: SessionPrincipal,

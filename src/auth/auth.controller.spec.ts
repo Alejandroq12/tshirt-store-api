@@ -106,12 +106,13 @@ describe('AuthController', () => {
     ['login', 'login'],
     ['forgotPassword', 'passwordReset'],
     ['resetPassword', 'passwordReset'],
+    ['changePassword', 'changePassword'],
   ] as const)('limits %s with the rule %s', (method, rule) => {
     expect(metadataFor(GUARDS_METADATA, method)).toEqual([ThrottlerGuard]);
     expect(metadataFor(RATE_LIMIT, method)).toBe(rule);
   });
 
-  it.each(['logout', 'refreshAccessToken', 'changePassword'] as const)(
+  it.each(['logout', 'refreshAccessToken'] as const)(
     'does not limit %s',
     (method) => {
       expect(metadataFor(GUARDS_METADATA, method)).toBeUndefined();
