@@ -169,6 +169,45 @@ describe('Orders (e2e)', () => {
     });
   });
 
+  it('lists the orders waiting to be prepared, or every order', async () => {
+    const token = await login(await createManager(prisma));
+    const { product, sku } = await createProductWithSku(prisma);
+    const statuses = [
+      OrderStatus.PAID,
+      OrderStatus.PROCESSING,
+      OrderStatus.PAID,
+      OrderStatus.CANCELLED,
+    ];
+    const ids: string[] = [];
+    for (const [index, status] of statuses.entries()) {
+      const client = await createClient(prisma);
+      const order = await createOrder({
+        clientId: client.id,
+        product,
+        sku,
+        status,
+        totalAmount: '19.99',
+        createdAt: new Date(Date.UTC(2026, 8, 1 + index)),
+      });
+      ids.push(order.id);
+    }
+    const list = (query: string) =>
+      request(app.getHttpServer())
+        .get(`/v1/orders?limit=10&offset=0${query}`)
+        .set('Authorization', `Bearer ${token}`);
+
+    const paid = (await list('&status=paid').expect(200))
+      .body as OrderPageResponse;
+    expect(paid.items.map(({ id }) => id)).toEqual([ids[2], ids[0]]);
+    expect(paid.pagination.total).toBe(2);
+
+    const all = (await list('').expect(200)).body as OrderPageResponse;
+    expect(all.items.map(({ id }) => id)).toEqual([...ids].reverse());
+    expect(all.pagination.total).toBe(4);
+
+    await list('&status=refunded').expect(422);
+  });
+
   it('refuses a skipped step, a finished order and paid as a target', async () => {
     const client = await createClient(prisma);
     const manager = await createManager(prisma);
