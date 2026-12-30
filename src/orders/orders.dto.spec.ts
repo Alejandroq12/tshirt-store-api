@@ -63,6 +63,17 @@ describe.each([
     ]);
   });
 
+  it.each(['pending', 'paid', 'processing', 'shipped', 'cancelled'])(
+    'accepts the status %s',
+    (status) => {
+      expect(failedProperties(cls, { ...PAGE, status })).toEqual([]);
+    },
+  );
+
+  it.each(['PAID', 'refunded', ''])('rejects the status %p', (status) => {
+    expect(failedProperties(cls, { ...PAGE, status })).toEqual(['status']);
+  });
+
   it.each([
     [{ limit: '0', offset: '0' }, 'limit'],
     [{ offset: '0' }, 'limit'],

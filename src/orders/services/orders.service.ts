@@ -136,6 +136,9 @@ const inclusiveRange = <Bound>(
         ...(lte === undefined ? {} : { lte }),
       };
 
+const statusWhere = (status?: OrderStatusFilter): Prisma.OrderWhereInput =>
+  status === undefined ? {} : { status: PRISMA_STATUS[status] };
+
 const historyWhere = (
   { from, to, minPrice, maxPrice, status }: ListMyOrdersQuery,
   clientId: string,
@@ -164,7 +167,7 @@ const historyWhere = (
   return {
     clientId,
     ...(createdAt ? { createdAt } : {}),
-    ...(status === undefined ? {} : { status: PRISMA_STATUS[status] }),
+    ...statusWhere(status),
     ...(totalAmount ? { totalAmount } : {}),
   };
 };
@@ -272,7 +275,7 @@ export class OrdersService {
   }
 
   async list(query: ListOrdersQuery): Promise<OrderPageResponse> {
-    return this.page(query);
+    return this.page(query, statusWhere(query.status));
   }
 
   async listMine(
@@ -373,7 +376,7 @@ export class OrdersService {
 
   private async page(
     { limit: requested, offset }: ListOrdersQuery,
-    where?: Prisma.OrderWhereInput,
+    where: Prisma.OrderWhereInput,
   ): Promise<OrderPageResponse> {
     const limit = pageSize(requested);
     const [orders, total] = await this.prisma.$transaction([

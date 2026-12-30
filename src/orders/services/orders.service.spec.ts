@@ -520,12 +520,27 @@ describe('OrdersService', () => {
       pagination: { limit: 20, offset: 10, total: 1 },
     });
     expect(orderFindMany).toHaveBeenCalledWith({
+      where: {},
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       skip: 10,
       take: 20,
       include: ORDER_INCLUDE,
     });
-    expect(orderCount).toHaveBeenCalledWith({ where: undefined });
+    expect(orderCount).toHaveBeenCalledWith({ where: {} });
+  });
+
+  it('lists and counts only the orders in the status a manager asks for', async () => {
+    await service.list({
+      limit: 20,
+      offset: 0,
+      status: OrderStatusFilter.PAID,
+    });
+
+    const where = { status: PrismaOrderStatus.PAID };
+    expect(orderFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where }),
+    );
+    expect(orderCount).toHaveBeenCalledWith({ where });
   });
 
   it.each([
