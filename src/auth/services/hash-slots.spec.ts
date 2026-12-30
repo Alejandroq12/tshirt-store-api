@@ -61,4 +61,23 @@ describe('HashSlots', () => {
       'digest',
     );
   });
+
+  it('refuses a hash when a hundred wait, and serves those that wait', async () => {
+    const slots = new HashSlots();
+    const hashes = Array.from({ length: 102 }, controlledHash);
+    const results = hashes.map(({ hash }) => slots.run(hash));
+    const late = jest.fn(() => Promise.resolve());
+
+    await expect(slots.run(late)).rejects.toMatchObject({
+      status: 429,
+      message: 'Too many password requests are waiting. Try again later.',
+    });
+    expect(late).not.toHaveBeenCalled();
+
+    hashes.forEach(({ finish }) => finish());
+    await Promise.all(results);
+    expect(running(hashes)).toEqual(hashes.map(() => 1));
+    await slots.run(late);
+    expect(late).toHaveBeenCalledTimes(1);
+  });
 });

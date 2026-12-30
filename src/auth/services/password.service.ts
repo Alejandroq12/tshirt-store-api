@@ -23,6 +23,8 @@ export class PasswordService {
     return this.slots.run(() => argon2.hash(plainText, this.options));
   }
 
+  // The refusal of a full queue leaves outside the try: a request that never
+  // had its turn is not a wrong password.
   verify(plainText: string, digest: string): Promise<boolean> {
     return this.slots.run(async () => {
       try {

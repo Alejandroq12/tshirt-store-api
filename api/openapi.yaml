@@ -2154,10 +2154,14 @@ components:
           schema:
             $ref: '#/components/schemas/ValidationProblem'
     TooManyRequests:
-      description: Rate limit of this operation exceeded
+      description: |
+        Rate limit of this operation exceeded, or too many password requests
+        are waiting for their turn.
       headers:
         Retry-After:
-          description: Seconds until the caller may retry.
+          description: |
+            Seconds until the caller may retry. Absent when password requests
+            are waiting, because the queue moves at once.
           schema:
             type: integer
             minimum: 0

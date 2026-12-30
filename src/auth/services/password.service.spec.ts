@@ -1,3 +1,4 @@
+import { HttpException, HttpStatus } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 
@@ -45,6 +46,19 @@ describe('PasswordService', () => {
     expect(run).toHaveBeenCalledTimes(1);
     await passwords.verify('example-password', digest);
     expect(run).toHaveBeenCalledTimes(2);
+
+    run.mockRestore();
+  });
+
+  it('does not call a password wrong when the queue is full', async () => {
+    const full = new HttpException('full', HttpStatus.TOO_MANY_REQUESTS);
+    const run = jest
+      .spyOn(HashSlots.prototype, 'run')
+      .mockRejectedValueOnce(full);
+
+    await expect(passwords.verify('example-password', 'digest')).rejects.toBe(
+      full,
+    );
 
     run.mockRestore();
   });
