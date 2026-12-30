@@ -522,6 +522,10 @@ Editor.
   HAVING s.stock_quantity <> COALESCE(SUM(m.quantity), 0);
   ```
 
+- `statusHistory` of an order older than the feature lacks `processing` and
+  `shipped`, because the store never kept those dates. Its `pending`, `paid` and
+  `cancelled` come from the dates of the order. An order moved by the previous
+  version while the deploy that adds the history runs lacks that step.
 - A cart's `updatedAt` is the cart row's own timestamp. Adding, changing, or
   removing an item writes only `cart_items`, so it does not move; the contract
   does not say what the field tracks.
