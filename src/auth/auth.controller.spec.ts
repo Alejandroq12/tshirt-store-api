@@ -102,6 +102,7 @@ describe('AuthController', () => {
   });
 
   it.each([
+    ['signUp', 'signUp'],
     ['login', 'login'],
     ['forgotPassword', 'passwordReset'],
     ['resetPassword', 'passwordReset'],
@@ -110,14 +111,12 @@ describe('AuthController', () => {
     expect(metadataFor(RATE_LIMIT, method)).toBe(rule);
   });
 
-  it.each([
-    'signUp',
-    'logout',
-    'refreshAccessToken',
-    'changePassword',
-  ] as const)('does not limit %s', (method) => {
-    expect(metadataFor(GUARDS_METADATA, method)).toBeUndefined();
-  });
+  it.each(['logout', 'refreshAccessToken', 'changePassword'] as const)(
+    'does not limit %s',
+    (method) => {
+      expect(metadataFor(GUARDS_METADATA, method)).toBeUndefined();
+    },
+  );
 
   it('uses the response status codes declared by the contract', () => {
     expect(metadataFor(HTTP_CODE_METADATA, 'signUp')).toBeUndefined();

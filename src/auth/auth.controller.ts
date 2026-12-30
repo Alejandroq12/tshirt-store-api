@@ -2,6 +2,7 @@ import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
 
 import { LoginThrottle } from '../security/login-throttle.decorator';
 import { PasswordResetThrottle } from '../security/password-reset-throttle.decorator';
+import { RateLimit } from '../security/rate-limits';
 import type { SessionPrincipal } from './types/session-principal';
 import {
   ChangePasswordRequest,
@@ -25,6 +26,7 @@ export class AuthController {
 
   @Post('sign-up')
   @Public()
+  @RateLimit('signUp')
   signUp(@Body() input: SignUpRequest): Promise<AuthSessionResponse> {
     return this.auth.signUp(input);
   }
