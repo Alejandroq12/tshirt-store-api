@@ -7,6 +7,7 @@ import { takePaidItems } from '../../../cart/paid-items';
 import { toMinorUnits } from '../../../common/money/minor-units';
 import type { EnvironmentVariables } from '../../../config/env.validation';
 import { StockLedgerService } from '../../../notifications/stock-cycle/stock-ledger.service';
+import { recordStatusChange } from '../../../orders/order-status-change';
 import { orderIdOf } from './event-payment';
 import { PaidStockService } from './paid-stock.service';
 import {
@@ -200,6 +201,12 @@ export class PaymentIntentSettlementService {
       stripePaymentIntentId: paymentIntentId,
       paidAt,
     });
+    await recordStatusChange(transaction, {
+      orderId: order.id,
+      status: OrderStatus.PAID,
+      changedBy: null,
+      changedAt: paidAt,
+    });
     await takePaidItems(transaction, order.clientId, order.items);
 
     return {
@@ -217,9 +224,16 @@ export class PaymentIntentSettlementService {
     paymentIntentId: string,
     failure: FinalPaymentFailure,
   ): Promise<ProcessedPayment> {
+    const cancelledAt = new Date();
     await this.updatePendingOrder(transaction, orderId, paymentIntentId, {
       status: OrderStatus.CANCELLED,
-      cancelledAt: new Date(),
+      cancelledAt,
+    });
+    await recordStatusChange(transaction, {
+      orderId,
+      status: OrderStatus.CANCELLED,
+      changedBy: null,
+      changedAt: cancelledAt,
     });
 
     return {

@@ -65,6 +65,10 @@ export class ListOrdersQuery {
   @IntegerQuery()
   @Min(0)
   offset!: number;
+
+  @IsOptional()
+  @IsEnum(OrderStatusFilter)
+  status?: OrderStatusFilter;
 }
 
 export class ListMyOrdersQuery extends ListOrdersQuery {
@@ -83,10 +87,6 @@ export class ListMyOrdersQuery extends ListOrdersQuery {
   })
   @InFourDigitUtcYear()
   to?: string;
-
-  @IsOptional()
-  @IsEnum(OrderStatusFilter)
-  status?: OrderStatusFilter;
 
   @IsOptional()
   @Matches(AMOUNT_PATTERN)

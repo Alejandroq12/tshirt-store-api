@@ -9,6 +9,7 @@ import {
 } from '../../../common/money/minor-units';
 import type { EnvironmentVariables } from '../../../config/env.validation';
 import { StockLedgerService } from '../../../notifications/stock-cycle/stock-ledger.service';
+import { recordStatusChange } from '../../../orders/order-status-change';
 import { referencedId } from './event-payment';
 import { type InventorySku, PaidStockService } from './paid-stock.service';
 import {
@@ -190,6 +191,12 @@ export class PaymentLinkSettlementService {
 
     // The movement of the stock names the order, so the order comes first.
     const orderId = await this.createOrder(transaction, session.id, sale, sku);
+    await recordStatusChange(transaction, {
+      orderId,
+      status: OrderStatus.PAID,
+      changedBy: null,
+      changedAt: sale.paidAt,
+    });
     const transitions = await this.paidStock.take(transaction, lines, orderId);
 
     return {

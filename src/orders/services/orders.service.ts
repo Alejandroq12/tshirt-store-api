@@ -34,6 +34,7 @@ import { StripeClient } from '../../payments/services/stripe.client';
 import { isUniqueViolation } from '../../prisma/prisma-errors';
 import { providerErrorLog } from '../../logging/provider-error';
 import { PrismaService } from '../../prisma/prisma.service';
+import { recordStatusChange } from '../order-status-change';
 import {
   ListMyOrdersQuery,
   ListOrdersQuery,
@@ -41,15 +42,12 @@ import {
   OrderStatusUpdate,
   OrderStatusUpdateRequest,
 } from '../orders.dto';
-import type {
-  OrderItemResponse,
-  OrderResponse,
-  OrderPageResponse,
-} from '../types/orders.types';
-
-const ORDER_INCLUDE = {
-  items: { orderBy: { id: 'asc' } },
-} satisfies Prisma.OrderInclude;
+import type { OrderPageResponse, OrderResponse } from '../types/orders.types';
+import {
+  ORDER_INCLUDE,
+  type OrderRecord,
+  orderResponse,
+} from './order-response';
 
 const CART_SNAPSHOT_SELECT = {
   items: {
@@ -70,17 +68,6 @@ const CART_SNAPSHOT_SELECT = {
     },
   },
 } satisfies Prisma.CartSelect;
-
-type OrderRecord = Prisma.OrderGetPayload<{ include: typeof ORDER_INCLUDE }>;
-type OrderItemRecord = OrderRecord['items'][number];
-
-const RESPONSE_STATUS = {
-  [PrismaOrderStatus.PENDING]: 'pending',
-  [PrismaOrderStatus.PAID]: 'paid',
-  [PrismaOrderStatus.PROCESSING]: 'processing',
-  [PrismaOrderStatus.SHIPPED]: 'shipped',
-  [PrismaOrderStatus.CANCELLED]: 'cancelled',
-} as const satisfies Record<PrismaOrderStatus, OrderResponse['status']>;
 
 const PRISMA_STATUS = {
   [OrderStatusFilter.PENDING]: PrismaOrderStatus.PENDING,
@@ -104,14 +91,6 @@ const STATUS_MOVES = {
 } as const satisfies Record<
   Exclude<OrderStatusUpdate, OrderStatusUpdate.CANCELLED>,
   { from: PrismaOrderStatus; to: PrismaOrderStatus }
->;
-
-const RESPONSE_PAYMENT_METHOD = {
-  [PrismaPaymentMethod.PAYMENT_LINK]: 'payment_link',
-  [PrismaPaymentMethod.PAYMENT_INTENT]: 'payment_intent',
-} as const satisfies Record<
-  PrismaPaymentMethod,
-  OrderResponse['paymentMethod']
 >;
 
 const emptyCartProblem = (): ProblemException =>
@@ -157,6 +136,9 @@ const inclusiveRange = <Bound>(
         ...(lte === undefined ? {} : { lte }),
       };
 
+const statusWhere = (status?: OrderStatusFilter): Prisma.OrderWhereInput =>
+  status === undefined ? {} : { status: PRISMA_STATUS[status] };
+
 const historyWhere = (
   { from, to, minPrice, maxPrice, status }: ListMyOrdersQuery,
   clientId: string,
@@ -185,7 +167,7 @@ const historyWhere = (
   return {
     clientId,
     ...(createdAt ? { createdAt } : {}),
-    ...(status === undefined ? {} : { status: PRISMA_STATUS[status] }),
+    ...statusWhere(status),
     ...(totalAmount ? { totalAmount } : {}),
   };
 };
@@ -250,8 +232,9 @@ export class OrdersService {
       // Every line is positive, so a line past the bound takes the total too.
       if (exceedsMaxAmount(totalAmount)) throw orderTotalProblem();
 
+      let created: OrderRecord;
       try {
-        return await transaction.order.create({
+        created = await transaction.order.create({
           data: {
             clientId: user.id,
             status: PrismaOrderStatus.PENDING,
@@ -265,9 +248,17 @@ export class OrdersService {
         if (isUniqueViolation(error)) throw pendingOrderProblem();
         throw error;
       }
+      const change = await recordStatusChange(transaction, {
+        orderId: created.id,
+        status: created.status,
+        changedBy: user.id,
+        changedAt: created.createdAt,
+      });
+
+      return { ...created, statusChanges: [change] };
     });
 
-    return this.orderResponse(order);
+    return orderResponse(order, this.currency);
   }
 
   async get(orderId: string, user: SessionPrincipal): Promise<OrderResponse> {
@@ -280,11 +271,11 @@ export class OrdersService {
     });
 
     if (!order) throw new NotFoundException();
-    return this.orderResponse(order);
+    return orderResponse(order, this.currency);
   }
 
   async list(query: ListOrdersQuery): Promise<OrderPageResponse> {
-    return this.page(query);
+    return this.page(query, statusWhere(query.status));
   }
 
   async listMine(
@@ -320,10 +311,11 @@ export class OrdersService {
 
       if (!current) throw new NotFoundException();
 
+      const changedAt = new Date();
       let notificationIds: string[] = [];
       let refundEventId: string | null = null;
       if (input.status === OrderStatusUpdate.CANCELLED) {
-        notificationIds = await this.cancel(transaction, current);
+        notificationIds = await this.cancel(transaction, current, changedAt);
         // In this transaction, so a cancellation and its refund are stored
         // together or not at all.
         if (current.paidAt) {
@@ -338,6 +330,12 @@ export class OrdersService {
         if (current.status !== from) throw new ConflictException();
         await this.changeStatus(transaction, orderId, from, to);
       }
+      await recordStatusChange(transaction, {
+        orderId,
+        status: PRISMA_STATUS[input.status],
+        changedBy: user.id,
+        changedAt,
+      });
 
       const order = await transaction.order.findUniqueOrThrow({
         where: { id: orderId },
@@ -373,12 +371,12 @@ export class OrdersService {
     if (result.openIntentId) {
       await this.cancelPaymentIntent(orderId, result.openIntentId);
     }
-    return this.orderResponse(result.order);
+    return orderResponse(result.order, this.currency);
   }
 
   private async page(
     { limit: requested, offset }: ListOrdersQuery,
-    where?: Prisma.OrderWhereInput,
+    where: Prisma.OrderWhereInput,
   ): Promise<OrderPageResponse> {
     const limit = pageSize(requested);
     const [orders, total] = await this.prisma.$transaction([
@@ -393,7 +391,7 @@ export class OrdersService {
     ]);
 
     return {
-      items: orders.map((order) => this.orderResponse(order)),
+      items: orders.map((order) => orderResponse(order, this.currency)),
       pagination: { limit, offset, total },
     };
   }
@@ -429,6 +427,7 @@ export class OrdersService {
   private async cancel(
     transaction: Prisma.TransactionClient,
     order: OrderRecord,
+    cancelledAt: Date,
   ): Promise<string[]> {
     if (order.status === PrismaOrderStatus.PENDING) {
       await this.changeStatus(
@@ -436,7 +435,7 @@ export class OrdersService {
         order.id,
         PrismaOrderStatus.PENDING,
         PrismaOrderStatus.CANCELLED,
-        { cancelledAt: new Date() },
+        { cancelledAt },
       );
       return [];
     }
@@ -467,7 +466,6 @@ export class OrdersService {
       }
     }
 
-    const cancelledAt = new Date();
     const { transitions } = await this.ledger.measure(
       transaction,
       productIds,
@@ -512,36 +510,5 @@ export class OrdersService {
     });
 
     if (result.count !== 1) throw new ConflictException();
-  }
-
-  private orderResponse(order: OrderRecord): OrderResponse {
-    return {
-      id: order.id,
-      clientId: order.clientId,
-      status: RESPONSE_STATUS[order.status],
-      paymentMethod: RESPONSE_PAYMENT_METHOD[order.paymentMethod],
-      items: order.items.map((item) => this.orderItemResponse(item)),
-      totalAmount: order.totalAmount.toFixed(2),
-      currency: this.currency,
-      createdAt: order.createdAt.toISOString(),
-      updatedAt: order.updatedAt.toISOString(),
-      paidAt: order.paidAt?.toISOString() ?? null,
-      cancelledAt: order.cancelledAt?.toISOString() ?? null,
-    };
-  }
-
-  private orderItemResponse(item: OrderItemRecord): OrderItemResponse {
-    return {
-      id: item.id,
-      productId: item.productId,
-      skuId: item.skuId,
-      productName: item.productName,
-      skuCode: item.skuCode,
-      size: item.size,
-      color: item.color,
-      unitPrice: item.unitPrice.toFixed(2),
-      quantity: item.quantity,
-      lineTotal: item.lineTotal.toFixed(2),
-    };
   }
 }

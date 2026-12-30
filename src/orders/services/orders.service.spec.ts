@@ -43,6 +43,13 @@ const SKU_B_ID = '99999999-9999-4999-8999-999999999999';
 
 const REFUND_EVENT_ID = '66666666-6666-4666-8666-666666666666';
 
+// By status and not by date: a payment dated by Stripe can look older than its
+// order.
+const ORDER_INCLUDE = {
+  items: { orderBy: { id: 'asc' } },
+  statusChanges: { orderBy: { status: 'asc' } },
+};
+
 const CLIENT: SessionPrincipal = {
   id: CLIENT_ID,
   role: 'CLIENT',
@@ -83,7 +90,9 @@ const ORDER_ITEMS = [
   },
 ];
 
-type OrderFixture = Prisma.OrderGetPayload<{ include: { items: true } }>;
+type OrderFixture = Prisma.OrderGetPayload<{
+  include: { items: true; statusChanges: true };
+}>;
 
 const orderFixture = (
   status: PrismaOrderStatus,
@@ -108,6 +117,7 @@ const orderFixture = (
   createdAt: NOW,
   updatedAt: NOW,
   items: ORDER_ITEMS,
+  statusChanges: [],
   ...overrides,
 });
 
@@ -148,6 +158,7 @@ describe('OrdersService', () => {
     [Prisma.OrderUpdateManyArgs]
   >();
   const orderFindUniqueOrThrow = jest.fn();
+  const statusChangeCreate = jest.fn();
   const executeRaw = jest.fn<Promise<number>, [Prisma.Sql]>();
   const queryRaw = jest.fn<Promise<unknown>, [Prisma.Sql]>();
   const transaction = jest.fn();
@@ -168,6 +179,7 @@ describe('OrdersService', () => {
       updateMany: orderUpdateMany,
       findUniqueOrThrow: orderFindUniqueOrThrow,
     },
+    orderStatusChange: { create: statusChangeCreate },
     $queryRaw: queryRaw,
     $executeRaw: executeRaw,
   };
@@ -223,6 +235,9 @@ describe('OrdersService', () => {
       orderFixture(PrismaOrderStatus.PROCESSING),
     );
     executeRaw.mockResolvedValue(2);
+    statusChangeCreate.mockImplementation(({ data }: { data: object }) =>
+      Promise.resolve(data),
+    );
     queryRaw.mockResolvedValue([]);
     evaluateStockCycle.mockResolvedValue([]);
     enqueueNotifications.mockResolvedValue(undefined);
@@ -274,6 +289,9 @@ describe('OrdersService', () => {
       updatedAt: NOW.toISOString(),
       paidAt: null,
       cancelledAt: null,
+      statusHistory: [
+        { status: 'pending', at: NOW.toISOString(), by: 'client' },
+      ],
     });
 
     const [createInput] = orderCreate.mock.calls[0];
@@ -325,6 +343,23 @@ describe('OrdersService', () => {
         unitPrice: '19.99',
         lineTotal: '39.98',
       },
+    ]);
+  });
+
+  it('records when the order was created, at the time the order keeps', async () => {
+    await service.createFromCart(CLIENT);
+
+    expect(statusChangeCreate.mock.calls).toEqual([
+      [
+        {
+          data: {
+            orderId: ORDER_ID,
+            status: PrismaOrderStatus.PENDING,
+            changedBy: CLIENT_ID,
+            changedAt: NOW,
+          },
+        },
+      ],
     ]);
   });
 
@@ -443,7 +478,7 @@ describe('OrdersService', () => {
     );
     expect(orderFindFirst).toHaveBeenCalledWith({
       where: { id: ORDER_ID, clientId: CLIENT_ID },
-      include: { items: { orderBy: { id: 'asc' } } },
+      include: ORDER_INCLUDE,
     });
   });
 
@@ -468,7 +503,7 @@ describe('OrdersService', () => {
     });
     expect(orderFindFirst).toHaveBeenCalledWith({
       where: { id: ORDER_ID },
-      include: { items: { orderBy: { id: 'asc' } } },
+      include: ORDER_INCLUDE,
     });
   });
 
@@ -485,12 +520,27 @@ describe('OrdersService', () => {
       pagination: { limit: 20, offset: 10, total: 1 },
     });
     expect(orderFindMany).toHaveBeenCalledWith({
+      where: {},
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       skip: 10,
       take: 20,
-      include: { items: { orderBy: { id: 'asc' } } },
+      include: ORDER_INCLUDE,
     });
-    expect(orderCount).toHaveBeenCalledWith({ where: undefined });
+    expect(orderCount).toHaveBeenCalledWith({ where: {} });
+  });
+
+  it('lists and counts only the orders in the status a manager asks for', async () => {
+    await service.list({
+      limit: 20,
+      offset: 0,
+      status: OrderStatusFilter.PAID,
+    });
+
+    const where = { status: PrismaOrderStatus.PAID };
+    expect(orderFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where }),
+    );
+    expect(orderCount).toHaveBeenCalledWith({ where });
   });
 
   it.each([
@@ -533,7 +583,7 @@ describe('OrdersService', () => {
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       skip: 0,
       take: 10,
-      include: { items: { orderBy: { id: 'asc' } } },
+      include: ORDER_INCLUDE,
     });
     expect(orderCount).toHaveBeenCalledWith({
       where: { clientId: CLIENT_ID },
@@ -575,7 +625,7 @@ describe('OrdersService', () => {
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       skip: 0,
       take: 10,
-      include: { items: { orderBy: { id: 'asc' } } },
+      include: ORDER_INCLUDE,
     });
     expect(orderCount).toHaveBeenCalledWith({ where });
   });
@@ -687,12 +737,24 @@ describe('OrdersService', () => {
     });
     expect(orderFindFirst).toHaveBeenCalledWith({
       where: { id: ORDER_ID },
-      include: { items: { orderBy: { id: 'asc' } } },
+      include: ORDER_INCLUDE,
     });
     expect(orderUpdateMany).toHaveBeenCalledWith({
       where: { id: ORDER_ID, status: PrismaOrderStatus.PAID },
       data: { status: PrismaOrderStatus.PROCESSING },
     });
+    expect(statusChangeCreate.mock.calls).toEqual([
+      [
+        {
+          data: {
+            orderId: ORDER_ID,
+            status: PrismaOrderStatus.PROCESSING,
+            changedBy: MANAGER.id,
+            changedAt: expect.any(Date) as Date,
+          },
+        },
+      ],
+    ]);
     expect(executeRaw).not.toHaveBeenCalled();
   });
 
@@ -715,6 +777,18 @@ describe('OrdersService', () => {
       where: { id: ORDER_ID, status: PrismaOrderStatus.PROCESSING },
       data: { status: PrismaOrderStatus.SHIPPED },
     });
+    expect(statusChangeCreate.mock.calls).toEqual([
+      [
+        {
+          data: {
+            orderId: ORDER_ID,
+            status: PrismaOrderStatus.SHIPPED,
+            changedBy: MANAGER.id,
+            changedAt: expect.any(Date) as Date,
+          },
+        },
+      ],
+    ]);
   });
 
   it('cancels a pending order without restoring stock', async () => {
@@ -739,6 +813,18 @@ describe('OrdersService', () => {
     expect(updateInput.data.cancelledAt).toBeInstanceOf(Date);
     expect(stockLocks()).toEqual([]);
     expect(executeRaw).not.toHaveBeenCalled();
+    expect(statusChangeCreate.mock.calls).toEqual([
+      [
+        {
+          data: {
+            orderId: ORDER_ID,
+            status: PrismaOrderStatus.CANCELLED,
+            changedBy: CLIENT_ID,
+            changedAt: updateInput.data.cancelledAt,
+          },
+        },
+      ],
+    ]);
   });
 
   describe('the Payment Intent of a cancelled order', () => {
@@ -907,6 +993,18 @@ describe('OrdersService', () => {
       expect(updateInput.where).toEqual({ id: ORDER_ID, status });
       expect(updateInput.data.status).toBe(PrismaOrderStatus.CANCELLED);
       expect(updateInput.data.cancelledAt).toBeInstanceOf(Date);
+      expect(statusChangeCreate.mock.calls).toEqual([
+        [
+          {
+            data: {
+              orderId: ORDER_ID,
+              status: PrismaOrderStatus.CANCELLED,
+              changedBy: CLIENT_ID,
+              changedAt: updateInput.data.cancelledAt,
+            },
+          },
+        ],
+      ]);
       expect(executeRaw).toHaveBeenCalledTimes(1);
       const [stockUpdate] = executeRaw.mock.calls[0];
       expect(stockUpdate.strings.join('')).toContain('UPDATE product_skus');
@@ -1297,7 +1395,7 @@ describe('OrdersService', () => {
     ).rejects.toThrow(NotFoundException);
     expect(orderFindFirst).toHaveBeenCalledWith({
       where: { id: ORDER_ID, clientId: CLIENT_ID },
-      include: { items: { orderBy: { id: 'asc' } } },
+      include: ORDER_INCLUDE,
     });
   });
 });

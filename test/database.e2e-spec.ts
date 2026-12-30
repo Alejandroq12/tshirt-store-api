@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import { INestApplication } from '@nestjs/common';
 import { Prisma, PrismaClient, type StockMovementReason } from '@prisma/client';
 
@@ -99,6 +101,119 @@ describe('Database (e2e)', () => {
       expect(sku.price).toBeInstanceOf(Prisma.Decimal);
       expect(sku.price.toString()).toBe('19.99');
     });
+  });
+
+  it('fills the history of old orders only with what they keep', async () => {
+    const client = await createClient(prisma);
+    const manager = await createManager(prisma);
+    const { sku } = await createProductWithSku(prisma);
+    const link = await prisma.paymentLink.create({
+      data: {
+        skuId: sku.id,
+        quantity: 1,
+        stripePaymentLinkId: 'plink_old',
+        url: 'https://buy.stripe.com/test_old',
+        createdBy: manager.id,
+      },
+    });
+    const createdAt = new Date('2026-09-01T10:00:00.000Z');
+    const paidAt = new Date('2026-09-01T10:05:00.000Z');
+    const cancelledAt = new Date('2026-09-01T10:10:00.000Z');
+    const store = async (
+      name: string,
+      order: object,
+      refundReason?: string,
+    ) => {
+      const { id } = await prisma.order.create({
+        data: {
+          clientId: client.id,
+          paymentMethod: 'PAYMENT_INTENT',
+          totalAmount: '19.99',
+          stripePaymentIntentId: `pi_${name}`,
+          createdAt,
+          ...order,
+        },
+      });
+      if (refundReason) {
+        await prisma.stripeWebhookEvent.create({
+          data: {
+            stripeEventId: `evt_${name}`,
+            eventType: 'payment_intent.succeeded',
+            payload: {},
+            orderId: id,
+            processedAt: cancelledAt,
+            refundPaymentIntentId: `pi_${name}`,
+            errorMessage: refundReason,
+          },
+        });
+      }
+      return id;
+    };
+    const cancelled = { status: 'CANCELLED', cancelledAt };
+    const ids = {
+      pending: await store('pending', {}),
+      shipped: await store('shipped', { status: 'SHIPPED', paidAt }),
+      bySystem: await store(
+        'system',
+        cancelled,
+        'Insufficient stock; the order was cancelled and the payment is refunded; refunded',
+      ),
+      beforePayment: await store(
+        'before',
+        cancelled,
+        'Payment Intent order was already cancelled; the payment is refunded',
+      ),
+      afterPayment: await store(
+        'after',
+        { ...cancelled, paidAt },
+        'The client cancelled the paid order; the payment is refunded',
+      ),
+      byLink: await store('link', {
+        status: 'PAID',
+        paymentMethod: 'PAYMENT_LINK',
+        paymentLinkId: link.id,
+        stripePaymentIntentId: null,
+        stripeCheckoutSessionId: 'cs_old',
+        paidAt,
+      }),
+    };
+
+    await prisma.$executeRawUnsafe(
+      readFileSync(
+        'prisma/migrations/20261229040000_order_status_changes_backfill/migration.sql',
+        'utf8',
+      ),
+    );
+
+    const history = async (orderId: string) =>
+      (
+        await prisma.orderStatusChange.findMany({
+          where: { orderId },
+          orderBy: { status: 'asc' },
+        })
+      ).map(({ status, changedBy, changedAt }) => [
+        status,
+        changedBy,
+        changedAt,
+      ]);
+    const pending = ['PENDING', client.id, createdAt];
+    const paid = ['PAID', null, paidAt];
+    await expect(history(ids.pending)).resolves.toEqual([pending]);
+    await expect(history(ids.shipped)).resolves.toEqual([pending, paid]);
+    await expect(history(ids.bySystem)).resolves.toEqual([
+      pending,
+      ['CANCELLED', null, cancelledAt],
+    ]);
+    await expect(history(ids.beforePayment)).resolves.toEqual([
+      pending,
+      ['CANCELLED', client.id, cancelledAt],
+    ]);
+    await expect(history(ids.afterPayment)).resolves.toEqual([
+      pending,
+      paid,
+      ['CANCELLED', client.id, cancelledAt],
+    ]);
+    await expect(history(ids.byLink)).resolves.toEqual([paid]);
   });
 
   describe('constraints the application relies on instead of re-checking', () => {
@@ -223,6 +338,29 @@ describe('Database (e2e)', () => {
       await expect(store('SALE', order.id)).rejects.toThrow(
         /uq_stock_movement_order|Unique constraint/i,
       );
+    });
+
+    it('stores each status of an order once', async () => {
+      const client = await createClient(prisma);
+      const order = await prisma.order.create({
+        data: {
+          clientId: client.id,
+          paymentMethod: 'PAYMENT_INTENT',
+          totalAmount: '19.99',
+        },
+      });
+      const pending = {
+        orderId: order.id,
+        status: 'PENDING' as const,
+        changedBy: client.id,
+        changedAt: order.createdAt,
+      };
+
+      await prisma.orderStatusChange.create({ data: pending });
+
+      await expect(
+        prisma.orderStatusChange.create({ data: pending }),
+      ).rejects.toThrow(/order_status_changes_pkey|Unique constraint/i);
     });
 
     it('keeps when, who and the note of a settled review together, and only in review', async () => {

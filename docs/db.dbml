@@ -410,6 +410,25 @@ Table orders {
 }
 
 
+Table order_status_changes {
+  order_id uuid [not null]
+  status OrderStatus [not null]
+  changed_by uuid
+  changed_at timestamptz [not null]
+
+  Indexes {
+    (order_id, status) [pk]
+  }
+
+  Note: '''
+    When an order reached each status. The key allows one row per status,
+    because no status is reached twice. A Payment Link order starts in PAID.
+
+    changed_by is the client or the manager who moved the order, and null when
+    a webhook did. The API returns the side, never the id.
+  '''
+}
+
 Table order_items {
   id uuid [pk, default: `gen_random_uuid()`]
   order_id uuid [not null]
@@ -627,6 +646,8 @@ Ref: orders.client_id > users.id [delete: restrict]
 Ref: orders.payment_link_id >? payment_links.id [delete: restrict]
 
 Ref: order_items.order_id > orders.id [delete: cascade]
+Ref: order_status_changes.order_id > orders.id [delete: restrict]
+Ref: order_status_changes.changed_by >? users.id [delete: restrict]
 Ref: order_items.(product_id, sku_id) > product_skus.(product_id, id) [delete: restrict]
 
 Ref: payment_links.sku_id > product_skus.id [delete: restrict]
@@ -660,6 +681,7 @@ TableGroup shopping {
 
 TableGroup ordering {
   orders
+  order_status_changes
   order_items
 }
 

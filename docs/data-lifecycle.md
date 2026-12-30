@@ -101,6 +101,29 @@ operation; it does not expose a DELETE unlike operation.
   stock and refunds the payment, as described below. No field of the order
   represents the refund.
 
+### The history of an order
+
+- `order_status_changes` keeps when an order reached each status and who moved
+  it. The row is written in the transaction that stores the status. Its key is
+  the order and the status, because no status is reached twice; a repeated
+  Stripe event finds the order settled and writes nothing.
+
+| Status | Date | `by` |
+| --- | --- | --- |
+| `pending` | `created_at` | `client` |
+| `paid` | `paid_at`, the date of the Stripe event | `system` |
+| `processing`, `shipped` | when a manager moved it | `manager` |
+| `cancelled` | `cancelled_at` | `client`, or `system` when a payment could not be served |
+
+- A Payment Link order starts in `paid`; it was never `pending`.
+- The API returns the history as `statusHistory`, with the side that moved the
+  order and never the id of a manager, because the client reads it too. It is
+  sorted by status, not by date: Stripe dates an event in whole seconds, so a
+  quick payment can carry an earlier date than its order.
+- Orders older than the table have the rows their own dates allow: `pending`,
+  `paid` and `cancelled`. One cancelled by the webhook is recognised because it
+  was never paid and its event carries the refund.
+
 ### Counts and the history of the stock
 
 - `updateSku` stores the number a manager counted. With `expectedStockQuantity`

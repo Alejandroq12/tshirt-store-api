@@ -44,7 +44,9 @@ column and no SQL-only object, then `..._stripe_event_refund_email`, then
 then `..._order_cancellation_alert`, then
 `..._stripe_event_review_settlement`, then `..._payment_link_price` and
 `..._payment_link_switch`, which add one column each and no SQL-only object,
-then `..._stock_movements`.
+then `..._stock_movements`, then `..._order_status_changes`, which adds a table
+and no SQL-only object, then `..._order_status_changes_backfill`, which only
+writes rows.
 `prisma migrate deploy` follows that order in CI and in production.
 
 ## Two things that must not be broken
