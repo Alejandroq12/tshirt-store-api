@@ -7,6 +7,7 @@ import { takePaidItems } from '../../../cart/paid-items';
 import { toMinorUnits } from '../../../common/money/minor-units';
 import type { EnvironmentVariables } from '../../../config/env.validation';
 import { StockLedgerService } from '../../../notifications/stock-cycle/stock-ledger.service';
+import { recordStatusChange } from '../../../orders/order-status-change';
 import { orderIdOf } from './event-payment';
 import { PaidStockService } from './paid-stock.service';
 import {
@@ -199,6 +200,12 @@ export class PaymentIntentSettlementService {
       status: OrderStatus.PAID,
       stripePaymentIntentId: paymentIntentId,
       paidAt,
+    });
+    await recordStatusChange(transaction, {
+      orderId: order.id,
+      status: OrderStatus.PAID,
+      changedBy: null,
+      changedAt: paidAt,
     });
     await takePaidItems(transaction, order.clientId, order.items);
 

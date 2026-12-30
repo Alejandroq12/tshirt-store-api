@@ -146,6 +146,7 @@ describe('StripeWebhookService', () => {
   const paymentLinkFindUnique = jest.fn();
   const userFindFirst = jest.fn();
   const skuFindMany = jest.fn();
+  const statusChangeCreate = jest.fn();
   const executeRaw = jest.fn();
   const cartItemDeleteMany = jest.fn();
   const queryRaw = jest.fn();
@@ -188,6 +189,7 @@ describe('StripeWebhookService', () => {
     user: { findFirst: userFindFirst },
     productSku: { findMany: skuFindMany },
     cartItem: { deleteMany: cartItemDeleteMany },
+    orderStatusChange: { create: statusChangeCreate },
     $queryRaw: queryRaw,
     $executeRaw: executeRaw,
   };
@@ -510,6 +512,18 @@ describe('StripeWebhookService', () => {
         paidAt: new Date(EVENT_TIME * 1000),
       },
     });
+    expect(statusChangeCreate.mock.calls).toEqual([
+      [
+        {
+          data: {
+            orderId: ORDER_ID,
+            status: OrderStatus.PAID,
+            changedBy: null,
+            changedAt: new Date(EVENT_TIME * 1000),
+          },
+        },
+      ],
+    ]);
     const eventUpdateCalls = eventUpdate.mock.calls as unknown as Array<
       [EventUpdateFixture]
     >;
@@ -894,6 +908,21 @@ describe('StripeWebhookService', () => {
     expect(transaction.mock.invocationCallOrder[0]).toBeLessThan(
       enqueueRefunds.mock.invocationCallOrder[0],
     );
+  });
+
+  it('sells exactly the last units of every line', async () => {
+    skuFindMany.mockResolvedValue(
+      inventory.map((sku) => ({
+        ...sku,
+        stockQuantity: intentOrder.items.find(({ skuId }) => skuId === sku.id)!
+          .quantity,
+      })),
+    );
+
+    await service.process(STORED_EVENT_ID);
+
+    expect(rawWrites('product_skus')).toHaveLength(1);
+    expect(enqueueRefunds.mock.calls).toEqual([[[]]]);
   });
 
   it('enqueues no refund for a payment that became an order', async () => {
