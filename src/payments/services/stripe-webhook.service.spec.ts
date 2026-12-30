@@ -1069,6 +1069,18 @@ describe('StripeWebhookService', () => {
       },
       select: { id: true },
     });
+    expect(statusChangeCreate.mock.calls).toEqual([
+      [
+        {
+          data: {
+            orderId: ORDER_ID,
+            status: OrderStatus.PAID,
+            changedBy: null,
+            changedAt: new Date(EVENT_TIME * 1000),
+          },
+        },
+      ],
+    ]);
     expect(
       queryRaw.mock.calls.some(([query]: [Prisma.Sql]) =>
         query.strings.join('').includes('FROM cart_items'),
