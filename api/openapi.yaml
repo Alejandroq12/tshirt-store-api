@@ -103,6 +103,8 @@ paths:
                 $ref: '#/components/schemas/ConflictProblem'
         '422':
           $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
 
   /auth/login:
     post:
