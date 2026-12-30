@@ -496,6 +496,38 @@ describe('Authentication rate limits (e2e)', () => {
     await expect(prisma.user.count()).resolves.toBe(before);
   });
 
+  it('stops one user guessing the current password, and only that user', async () => {
+    const signUp = async (email: string) => {
+      const response = await request(app.getHttpServer())
+        .post('/v1/auth/sign-up')
+        .send({ ...CLIENT, email })
+        .expect(201);
+      return (response.body as { accessToken: string }).accessToken;
+    };
+    const change = (token: string, currentPassword: string) =>
+      request(app.getHttpServer())
+        .post('/v1/auth/change-password')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ currentPassword, newPassword: 'replacement-password' });
+    const guessed = await signUp('guessed@example.com');
+    const neighbour = await signUp('neighbour@example.com');
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await change(guessed, 'wrong-password').expect(400);
+    }
+
+    const refused = await change(guessed, CLIENT.password).expect(429);
+    expect(refused.body).toMatchObject({
+      detail: 'Too many password changes. Try again later.',
+    });
+    await request(app.getHttpServer())
+      .post('/v1/auth/login')
+      .send({ email: 'guessed@example.com', password: CLIENT.password })
+      .expect(200);
+    // Same address, another user.
+    await change(neighbour, CLIENT.password).expect(204);
+  });
+
   it('clears an exhausted in-memory quota', async () => {
     for (let attempt = 0; attempt < 5; attempt += 1) {
       await request(app.getHttpServer())
