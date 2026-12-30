@@ -87,7 +87,7 @@ src/notifications/     stock-cycle/, queue/ for what every queue shares, and
                        reconciliation/
 src/health/            health check for an uptime monitor
 src/authorization/     CASL permissions
-src/security/          sign-in and password-reset rate limits
+src/security/          rate limits by address or by user
 src/common/            validation and Problem Details errors
 src/config,logging/    validated configuration and safe logs
 src/prisma,mail,storage/ database, SMTP, and S3 adapters
@@ -434,8 +434,14 @@ Editor.
   one would let anybody lock a user out.
 - Rate limits are stored in the memory of the web dyno, so a restart clears
   them and a second dyno would keep its own.
-- Change-password is not rate limited. It needs a valid session, and each
-  attempt costs one Argon2id hash.
+- Sign-up accepts 10 requests per IP address an hour, so a school or an office
+  behind one address can run out; `SIGN_UP_RATE_LIMIT` raises it. Change-password
+  accepts 5 per user every 15 minutes, payments 30 and uploads 60, each with its
+  own pair of variables. The two password-reset operations accept 5 per IP
+  address every 15 minutes. No other operation has a limit.
+- Passwords are hashed two at a time and up to 100 requests wait for their turn;
+  the next one answers 429. The wait is per process, so a second dyno would add
+  its own two.
 - The password-changed email is a queued job with five attempts. When Redis is
   not connected, or does not take the job within 2 s, it is sent once from
   memory, and a failed send is logged by its SMTP code and lost. Only a
