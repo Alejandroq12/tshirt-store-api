@@ -3,10 +3,12 @@ import { ConfigService } from '@nestjs/config';
 import * as argon2 from 'argon2';
 
 import type { EnvironmentVariables } from '../../config/env.validation';
+import { HashSlots } from './hash-slots';
 
 @Injectable()
 export class PasswordService {
   private readonly options: argon2.HashOptions;
+  private readonly slots = new HashSlots();
 
   constructor(config: ConfigService<EnvironmentVariables, true>) {
     this.options = {
@@ -18,14 +20,16 @@ export class PasswordService {
   }
 
   hash(plainText: string): Promise<string> {
-    return argon2.hash(plainText, this.options);
+    return this.slots.run(() => argon2.hash(plainText, this.options));
   }
 
-  async verify(plainText: string, digest: string): Promise<boolean> {
-    try {
-      return await argon2.verify(digest, plainText);
-    } catch {
-      return false;
-    }
+  verify(plainText: string, digest: string): Promise<boolean> {
+    return this.slots.run(async () => {
+      try {
+        return await argon2.verify(digest, plainText);
+      } catch {
+        return false;
+      }
+    });
   }
 }
