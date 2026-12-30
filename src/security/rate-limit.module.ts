@@ -4,42 +4,33 @@ import { Reflector } from '@nestjs/core';
 import { ThrottlerModule } from '@nestjs/throttler';
 
 import type { EnvironmentVariables } from '../config/env.validation';
-import { IS_LOGIN_THROTTLE } from './login-throttle.decorator';
+import { RATE_LIMIT, RATE_LIMITS, type RateLimitName } from './rate-limits';
 
 const reflector = new Reflector();
 
-const isLogin = (context: ExecutionContext): boolean =>
-  reflector.get<boolean | undefined>(
-    IS_LOGIN_THROTTLE,
-    context.getHandler(),
-  ) === true;
+// The class counts too: a controller can carry the limit for all its routes.
+const ruleFor = (context: ExecutionContext) =>
+  RATE_LIMITS[
+    reflector.getAllAndOverride<RateLimitName>(RATE_LIMIT, [
+      context.getHandler(),
+      context.getClass(),
+    ])
+  ];
 
 export const buildThrottlerOptions = (
   config: ConfigService<EnvironmentVariables, true>,
 ) => {
-  const login = {
-    limit: config.get('LOGIN_RATE_LIMIT', { infer: true }),
-    ttl: config.get('LOGIN_RATE_TTL_SECONDS', { infer: true }) * 1000,
-    message: 'Too many sign-in attempts. Try again later.',
-  };
-  const passwordReset = {
-    limit: config.get('PASSWORD_RESET_RATE_LIMIT', { infer: true }),
-    ttl: config.get('PASSWORD_RESET_RATE_TTL_SECONDS', { infer: true }) * 1000,
-    message: 'Too many password-reset requests. Try again later.',
-  };
-  const ruleFor = (context: ExecutionContext) =>
-    isLogin(context) ? login : passwordReset;
-
   return {
     errorMessage: (context: ExecutionContext) => ruleFor(context).message,
     throttlers: [
       {
-        // A custom name changes the contract's `Retry-After` header, so both
-        // rules share this throttler instead of having one each. The library
-        // still counts every operation apart.
+        // A custom name changes the contract's `Retry-After` header, so every
+        // rule shares this throttler instead of having one each.
         name: 'default',
-        limit: (context: ExecutionContext) => ruleFor(context).limit,
-        ttl: (context: ExecutionContext) => ruleFor(context).ttl,
+        limit: (context: ExecutionContext) =>
+          config.get(ruleFor(context).limit, { infer: true }),
+        ttl: (context: ExecutionContext) =>
+          config.get(ruleFor(context).window, { infer: true }) * 1000,
       },
     ],
   };

@@ -2,7 +2,7 @@ import { GUARDS_METADATA, HTTP_CODE_METADATA } from '@nestjs/common/constants';
 import { ThrottlerGuard } from '@nestjs/throttler';
 
 import type { SessionPrincipal } from './types/session-principal';
-import { IS_LOGIN_THROTTLE } from '../security/login-throttle.decorator';
+import { RATE_LIMIT } from '../security/rate-limits';
 import { AuthController } from './auth.controller';
 import type { AuthService } from './services/auth.service';
 import { IS_PUBLIC } from './decorators/public.decorator';
@@ -101,24 +101,22 @@ describe('AuthController', () => {
     }
   });
 
-  it('throttles sign-in and the two password-reset operations only', () => {
-    const throttled = ['login', 'forgotPassword', 'resetPassword'] as const;
-    const unthrottled = [
-      'signUp',
-      'logout',
-      'refreshAccessToken',
-      'changePassword',
-    ] as const;
+  it.each([
+    ['login', 'login'],
+    ['forgotPassword', 'passwordReset'],
+    ['resetPassword', 'passwordReset'],
+  ] as const)('limits %s with the rule %s', (method, rule) => {
+    expect(metadataFor(GUARDS_METADATA, method)).toEqual([ThrottlerGuard]);
+    expect(metadataFor(RATE_LIMIT, method)).toBe(rule);
+  });
 
-    for (const method of throttled) {
-      expect(metadataFor(GUARDS_METADATA, method)).toContain(ThrottlerGuard);
-    }
-    for (const method of unthrottled) {
-      expect(metadataFor(GUARDS_METADATA, method)).toBeUndefined();
-    }
-    expect(metadataFor(IS_LOGIN_THROTTLE, 'login')).toBe(true);
-    expect(metadataFor(IS_LOGIN_THROTTLE, 'forgotPassword')).toBeUndefined();
-    expect(metadataFor(IS_LOGIN_THROTTLE, 'resetPassword')).toBeUndefined();
+  it.each([
+    'signUp',
+    'logout',
+    'refreshAccessToken',
+    'changePassword',
+  ] as const)('does not limit %s', (method) => {
+    expect(metadataFor(GUARDS_METADATA, method)).toBeUndefined();
   });
 
   it('uses the response status codes declared by the contract', () => {

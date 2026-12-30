@@ -6,17 +6,22 @@ import { LoginThrottle } from './login-throttle.decorator';
 import { PasswordResetThrottle } from './password-reset-throttle.decorator';
 import { buildThrottlerOptions } from './rate-limit.module';
 
+@PasswordResetThrottle()
 class Routes {
   @LoginThrottle()
   login(this: void) {}
 
   @PasswordResetThrottle()
   reset(this: void) {}
+
+  // Takes the limit of its class.
+  bare(this: void) {}
 }
 
 const contextOf = (route: keyof Routes) =>
   ({
     getHandler: () => Routes.prototype[route],
+    getClass: () => Routes,
   }) as unknown as ExecutionContext;
 
 const VALUES: Partial<EnvironmentVariables> = {
@@ -41,6 +46,7 @@ describe('buildThrottlerOptions', () => {
   it.each([
     ['login', 10, 60_000, 'Too many sign-in attempts. Try again later.'],
     ['reset', 5, 900_000, 'Too many password-reset requests. Try again later.'],
+    ['bare', 5, 900_000, 'Too many password-reset requests. Try again later.'],
   ] as const)(
     'gives %s its own configured limit, window and message',
     (route, limit, ttl, message) => {
