@@ -28,7 +28,7 @@ Client flow:
 5. Create a Payment Intent. Stock is checked again; the amount comes from the order.
 6. Stripe sends a signed webhook. The order becomes `paid`, stock drops, and the
    paid quantities leave the cart.
-7. Confirmation is the order showing `paid`. A confirmation email is not defined.
+7. Confirmation is the order showing `paid`, with when it reached each status. A confirmation email is not defined.
 8. When a liked product's total stock drops to 3 or less, clients who have not
    bought it get one email with a product image.
 
@@ -40,7 +40,7 @@ Manager flow:
 4. Activate the product (needs a fallback primary image), deactivate or retire it.
 5. Change price or stock by updating a SKU. A count can name the stock the
    manager saw, so it never erases a sale. The history says why stock moved.
-6. Read all orders and move them `paid` → `processing` → `shipped`.
+6. Read all orders, or only those in one status, and move them `paid` → `processing` → `shipped`.
 7. Create a Payment Link for one SKU and quantity. The order exists only after
    Stripe reports payment; the buyer is matched to a client by checkout email.
    The link stops selling when the price changes or the manager switches it off.
@@ -161,7 +161,7 @@ src/
   skus/            variants, money as decimal strings
   images/          S3 upload, fallback vs. per-SKU assignment
   cart/            client cart and current-price totals
-  orders/          order snapshots, history and status lifecycle
+  orders/          order snapshots, lists, status lifecycle and its history
   health/          GET /health, whether PostgreSQL answers
   payments/        Stripe: Payment Links and Intents, the signed webhook, the SDK façade
   payment-reviews/ the payments a manager has to settle or try again
